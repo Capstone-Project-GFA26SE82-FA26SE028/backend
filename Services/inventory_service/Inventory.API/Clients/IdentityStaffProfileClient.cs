@@ -9,15 +9,45 @@ public sealed class IdentityStaffProfileClient(UserGrpc.UserGrpcClient client, I
 {
     public async Task<string?> GetFullNameAsync(Guid restaurantId, Guid userId, CancellationToken ct)
     {
-        if (restaurantId == Guid.Empty || userId == Guid.Empty)
+        if (userId == Guid.Empty)
         {
             return null;
+        }
+
+        var profiles = await GetProfilesAsync(restaurantId, [userId], ct);
+        var profile = profiles.FirstOrDefault(item => Guid.TryParse(item.UserId, out var id) && id == userId);
+        return string.IsNullOrWhiteSpace(profile?.FullName) ? null : profile.FullName.Trim();
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>> GetDisplayNamesAsync(Guid restaurantId,
+        IReadOnlyCollection<Guid> userIds, CancellationToken ct)
+    {
+        var profiles = await GetProfilesAsync(restaurantId, userIds, ct);
+        var displayNames = new Dictionary<Guid, string>();
+        foreach (var profile in profiles)
+        {
+            var name = string.IsNullOrWhiteSpace(profile.FullName) ? profile.UserName : profile.FullName;
+            if (Guid.TryParse(profile.UserId, out var userId) && !string.IsNullOrWhiteSpace(name))
+            {
+                displayNames[userId] = name.Trim();
+            }
+        }
+
+        return displayNames;
+    }
+
+    private async Task<IReadOnlyList<UserInfo>> GetProfilesAsync(Guid restaurantId,
+        IReadOnlyCollection<Guid> userIds, CancellationToken ct)
+    {
+        if (restaurantId == Guid.Empty || userIds.Count == 0)
+        {
+            return [];
         }
 
         var key = configuration["StaffProvisioning:ServiceKey"];
         if (string.IsNullOrEmpty(key) || key.Length < 32)
         {
-            return null;
+            return [];
         }
 
         try
@@ -26,7 +56,7 @@ public sealed class IdentityStaffProfileClient(UserGrpc.UserGrpcClient client, I
             {
                 RestaurantId = restaurantId.ToString()
             };
-            request.UserIds.Add(userId.ToString());
+            request.UserIds.AddRange(userIds.Select(id => id.ToString()));
             var reply = await client.GetStaffProfilesAsync(
                 request,
                 new Metadata
@@ -35,23 +65,11 @@ public sealed class IdentityStaffProfileClient(UserGrpc.UserGrpcClient client, I
                 },
                 DateTime.UtcNow.AddSeconds(5),
                 ct);
-            if (!reply.IsSuccess)
-            {
-                return null;
-            }
-
-            var profile = reply.Items.FirstOrDefault(item =>
-                string.Equals(item.UserId, userId.ToString(), StringComparison.OrdinalIgnoreCase));
-            if (profile is null || !profile.HasFullName || string.IsNullOrWhiteSpace(profile.FullName))
-            {
-                return null;
-            }
-
-            return profile.FullName.Trim();
+            return reply.IsSuccess ? reply.Items : [];
         }
-        catch (RpcException)
+        catch (RpcException) when (!ct.IsCancellationRequested)
         {
-            return null;
+            return [];
         }
     }
 }

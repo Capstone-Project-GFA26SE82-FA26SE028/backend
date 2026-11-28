@@ -18,6 +18,7 @@ public sealed class StockIssueWriteDTO
 public sealed class StockLotDTO
 {
     public Guid GoodsReceiptItemId { get; set; }
+    public string? ReceiptCode { get; set; }
     public Guid IngredientId { get; set; }
     public DateTime ReceivedAt { get; set; }
     public DateOnly? ExpiryDate { get; set; }

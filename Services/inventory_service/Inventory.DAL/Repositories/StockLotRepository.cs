@@ -13,6 +13,7 @@ public sealed class StockLotRepository(InventoryDbContext db)
             .Select(x => new
             {
                 x.GoodsReceiptItemId,
+                x.GoodsReceipt.ReceiptCode,
                 x.IngredientId,
                 x.ExpiryDate,
                 x.ReceivedQuantity,
@@ -22,6 +23,7 @@ public sealed class StockLotRepository(InventoryDbContext db)
         return rows.Select(x => new StockLotDTO
         {
             GoodsReceiptItemId = x.GoodsReceiptItemId,
+            ReceiptCode = x.ReceiptCode,
             IngredientId = x.IngredientId,
             ExpiryDate = x.ExpiryDate,
             ReceivedAt = x.ReceivedAt,

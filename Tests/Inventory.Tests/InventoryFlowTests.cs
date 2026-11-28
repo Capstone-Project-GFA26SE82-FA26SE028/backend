@@ -7,6 +7,7 @@ using Inventory.DAL.Models;
 using Inventory.DAL.Repositories;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Shared.Persistence.RestaurantIsolation;
 using Shared.Persistence.UnitOfWorks;
 using Xunit;
 
@@ -43,6 +44,56 @@ public sealed class InventoryFlowTests
         Assert.Equal(10000, Assert.Single(await f.Db.StockMovements.ToListAsync()).QuantityChange);
         request.Items[0].UnitId = null;
         await Error(409, () => f.Receipts.Create(request, default));
+    }
+
+    [Fact]
+    public async Task MovementNamesUseVerifiedRestaurantAndOnlyDistinctPerformersOnCurrentPage()
+    {
+        using var f = new Fixture();
+        var ingredient = await f.AddIngredient();
+        var otherUser = Guid.NewGuid();
+        var restaurantId = Guid.NewGuid();
+        f.Scope.Select(restaurantId);
+        f.StaffProfiles.Names[f.Access.Actor] = "Nhân viên kho";
+        var performers = new Guid?[] { otherUser, f.Access.Actor, f.Access.Actor, null };
+        for (var i = 0; i < performers.Length; i++)
+        {
+            f.Db.StockMovements.Add(new StockMovement
+            {
+                StockMovementId = Guid.NewGuid(),
+                IngredientId = ingredient.IngredientId,
+                MovementType = "Issue",
+                QuantityChange = -1,
+                CreatedAt = new DateTime(2026, 10, 1, 12, i, 0, DateTimeKind.Utc),
+                PerformedByRef = performers[i]
+            });
+        }
+
+        await f.Db.SaveChangesAsync();
+        var page = await f.Movements.GetAll(ingredient.IngredientId, 1, 3, default);
+        Assert.Equal(4, page.TotalCount);
+
+        var names = await f.Movements.GetPerformerNamesAsync(page.Items, default);
+        Assert.Equal("Nhân viên kho", Assert.Single(names).Value);
+        var lookup = Assert.Single(f.StaffProfiles.Lookups);
+        Assert.Equal(restaurantId, lookup.RestaurantId);
+        Assert.Equal(new[] { f.Access.Actor }, lookup.UserIds);
+    }
+
+    [Fact]
+    public async Task StockLotsReturnOriginalReceiptCodeAndExcludeDraftReceipts()
+    {
+        using var f = new Fixture();
+        var ingredient = await f.AddIngredient();
+        var confirmed = await f.Receipts.Create(Receipt(ingredient.IngredientId), default);
+        await f.Receipts.Confirm(confirmed.GoodsReceiptId, default);
+        await f.Receipts.Create(Receipt(ingredient.IngredientId), default);
+
+        var page = await f.Lots.GetAll(ingredient.IngredientId, 1, 20, default);
+        var lot = Assert.Single(page.Items);
+        Assert.Equal(1, page.TotalCount);
+        Assert.Equal(confirmed.ReceiptCode, lot.ReceiptCode);
+        Assert.Equal(Assert.Single(confirmed.GoodsReceiptItems).GoodsReceiptItemId, lot.GoodsReceiptItemId);
     }
 
     [Fact]
@@ -506,6 +557,26 @@ public sealed class InventoryFlowTests
         }
     }
 
+    private sealed class StaffProfileLookup : IInventoryStaffProfileClient
+    {
+        public Dictionary<Guid, string> Names { get; } = new();
+        public List<(Guid RestaurantId, Guid[] UserIds)> Lookups { get; } = [];
+
+        public Task<string?> GetFullNameAsync(Guid restaurantId, Guid userId, CancellationToken ct)
+        {
+            return Task.FromResult(Names.GetValueOrDefault(userId));
+        }
+
+        public Task<IReadOnlyDictionary<Guid, string>> GetDisplayNamesAsync(Guid restaurantId,
+            IReadOnlyCollection<Guid> userIds, CancellationToken ct)
+        {
+            Lookups.Add((restaurantId, userIds.ToArray()));
+            IReadOnlyDictionary<Guid, string> result = userIds.Where(Names.ContainsKey)
+                .ToDictionary(id => id, id => Names[id]);
+            return Task.FromResult(result);
+        }
+    }
+
     private sealed class TestDb(DbContextOptions<InventoryDbContext> options) : InventoryDbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder builder)
@@ -524,6 +595,9 @@ public sealed class InventoryFlowTests
         public IngredientUnitService Conversions { get; }
         public GoodsReceiptService Receipts { get; }
         public StockMovementService Movements { get; }
+        public StockLotService Lots { get; }
+        public RestaurantDataScope Scope { get; } = new();
+        public StaffProfileLookup StaffProfiles { get; } = new();
 
         public Fixture(TimeProvider? clock = null)
         {
@@ -545,7 +619,8 @@ public sealed class InventoryFlowTests
             Conversions = new IngredientUnitService(ingredients, units, new IngredientUnitRepository(Db), transaction, Access);
             Ingredients = new IngredientService(ingredients, transaction, Access, units, time);
             Receipts = new GoodsReceiptService(new GoodsReceiptRepository(Db), ingredients, movements, transaction, Access, time, Conversions);
-            Movements = new StockMovementService(movements, ingredients, Access);
+            Movements = new StockMovementService(movements, ingredients, Access, StaffProfiles, Scope);
+            Lots = new StockLotService(new StockLotRepository(Db), ingredients, Access, transaction, time);
         }
 
         public Task<Ingredient> AddIngredient()

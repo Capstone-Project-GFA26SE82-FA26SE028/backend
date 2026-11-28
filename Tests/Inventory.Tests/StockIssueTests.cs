@@ -459,6 +459,16 @@ public sealed class StockIssueTests
             Names.TryGetValue((restaurantId, userId), out var name);
             return Task.FromResult(name);
         }
+
+        public Task<IReadOnlyDictionary<Guid, string>> GetDisplayNamesAsync(Guid restaurantId,
+            IReadOnlyCollection<Guid> userIds, CancellationToken ct)
+        {
+            IReadOnlyDictionary<Guid, string> names = Names
+                .Where(entry => entry.Key.RestaurantId == restaurantId && userIds.Contains(entry.Key.UserId)
+                    && !string.IsNullOrWhiteSpace(entry.Value))
+                .ToDictionary(entry => entry.Key.UserId, entry => entry.Value!);
+            return Task.FromResult(names);
+        }
     }
 
     private sealed class TestCallContext : ServerCallContext

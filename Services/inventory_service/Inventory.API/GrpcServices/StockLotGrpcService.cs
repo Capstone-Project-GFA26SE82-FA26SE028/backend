@@ -19,6 +19,8 @@ public sealed class StockLotGrpcService(StockLotService service) : StockLotGrpc.
         reply.Items.AddRange(page.Items.Select(lot => new StockLotInfo
         {
             ReceiptItemId = lot.GoodsReceiptItemId.ToString(),
+            ReceiptCode = lot.ReceiptCode ?? "",
+            LotCode = $"LOT-{lot.GoodsReceiptItemId.ToString("N")[^12..].ToUpperInvariant()}",
             IngredientId = lot.IngredientId.ToString(),
             ReceivedAt = DateTime.SpecifyKind(lot.ReceivedAt, DateTimeKind.Utc).ToString("O"),
             ExpiryDate = lot.ExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",

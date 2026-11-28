@@ -56,6 +56,7 @@ internal static class InventoryMapping
             value.MovementType,
             QuantityChange = decimal.Parse(value.QuantityChange, CultureInfo.InvariantCulture),
             PerformedByRef = value.PerformedBy,
+            PerformedByName = value.HasPerformedByName ? value.PerformedByName : null,
             value.Reason,
             value.CreatedAt
         };

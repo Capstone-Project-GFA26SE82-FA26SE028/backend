@@ -114,6 +114,7 @@ message MovementInfo {
   optional string order_item_ref = 11;
   optional string received_at = 12;
   optional string expiry_date = 13;
+  optional string performed_by_name = 14;
 }
 
 service StockLotGrpc {
@@ -133,6 +134,8 @@ message StockLotInfo {
   string remaining_quantity = 6;
   string expiry_status = 7;
   bool can_issue = 8;
+  optional string receipt_code = 9;
+  optional string lot_code = 10;
 }
 message StockLotPage {
   repeated StockLotInfo items = 1;
