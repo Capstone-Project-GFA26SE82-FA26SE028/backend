@@ -7,6 +7,7 @@ namespace ApiGateway.Controllers.Inventory;
 
 [ApiController]
 [Route("api/ingredients/{ingredientId:guid}/lots")]
+[Route("api/ingredients/{ingredientId:guid}/stock-lots")]
 [RequireBearerToken]
 public sealed class StockLotController(StockLotGrpc.StockLotGrpcClient client) : InventoryControllerBase
 {
@@ -26,6 +27,8 @@ public sealed class StockLotController(StockLotGrpc.StockLotGrpcClient client) :
                 Items = reply.Items.Select(lot => new
                 {
                     GoodsReceiptItemId = lot.ReceiptItemId,
+                    ReceiptCode = string.IsNullOrWhiteSpace(lot.ReceiptCode) ? null : lot.ReceiptCode,
+                    LotCode = lot.HasLotCode ? lot.LotCode : null,
                     lot.IngredientId,
                     lot.ReceivedAt,
                     ExpiryDate = string.IsNullOrEmpty(lot.ExpiryDate) ? null : lot.ExpiryDate,

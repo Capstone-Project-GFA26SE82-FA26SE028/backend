@@ -9,6 +9,13 @@ namespace Restaurant.DAL.Implements;
 
 public sealed class TableRepository(RestaurantDbContext db) : GenericRepository<global::Restaurant.DAL.Models.Table, RestaurantDbContext>(db), ITableRepository
 {
+    public Task<Dictionary<Guid, string>> GetDisplayCodesAsync(Guid restaurantId, Guid[] ids, CancellationToken ct)
+    {
+        return _context.Tables.AsNoTracking()
+            .Where(table => table.Area.RestaurantId == restaurantId && ids.Contains(table.TableId))
+            .ToDictionaryAsync(table => table.TableId, table => table.TableCode, ct);
+    }
+
     public Task<TableEntity?> LockForReservationAsync(Guid id, CancellationToken ct)
     {
         if (_context.Database.CurrentTransaction is null)

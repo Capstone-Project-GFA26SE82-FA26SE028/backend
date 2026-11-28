@@ -10,6 +10,11 @@ public sealed class UnitRepository(InventoryDbContext db)
         return db.Units.SingleOrDefaultAsync(x => x.UnitId == id, ct);
     }
 
+    public Task<List<Unit>> GetByIdsAsync(Guid[] ids, CancellationToken ct)
+    {
+        return db.Units.AsNoTracking().Where(unit => ids.Contains(unit.UnitId)).ToListAsync(ct);
+    }
+
     public Task<Unit?> GetByCodeAsync(string code, CancellationToken ct)
     {
         return db.Units.SingleOrDefaultAsync(x => x.Code == code, ct);

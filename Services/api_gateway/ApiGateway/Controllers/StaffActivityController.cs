@@ -5,6 +5,7 @@ using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
 using Backend.Contracts.Identity;
 using Backend.Contracts.Ordering;
+using Backend.Contracts.Restaurant;
 using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using Shared.Common.DTOs;
@@ -17,19 +18,49 @@ namespace ApiGateway.Controllers;
 public sealed class StaffActivityController(
     AuditLogGrpc.AuditLogGrpcClient auditClient,
     CancellationRequestGrpc.CancellationRequestGrpcClient cancellationClient,
-    BillGrpc.BillGrpcClient billClient) : IdentityControllerBase
+    BillGrpc.BillGrpcClient billClient,
+    RestaurantAccessGrpc.RestaurantAccessGrpcClient restaurantAccess) : IdentityControllerBase
 {
     [HttpGet("/api/restaurants/{restaurantId:guid}/staff-activities")]
     [HttpGet("/api/staff-activities")]
     [ProducesResponseType(typeof(ResponseDTO<PagedResult<StaffActivityDTO>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetAll(
+    public Task<IActionResult> GetAll(
         [FromRoute] Guid? restaurantId,
         [FromQuery] StaffActivityQueryDTO query,
         CancellationToken ct)
     {
-        var targetRestaurantId = restaurantId;
-        var activities = new List<StaffActivityDTO>();
+        return Execute(() => GetActivities(restaurantId, query, ct), ct);
+    }
+
+    private async Task<IActionResult> GetActivities(Guid? restaurantId, StaffActivityQueryDTO query, CancellationToken ct)
+    {
         var options = Options(ct);
+        var header = Request.Headers["x-restaurant-id"].ToString();
+        if (!string.IsNullOrWhiteSpace(header)
+            && (!Guid.TryParse(header, out var selectedRestaurant) || selectedRestaurant == Guid.Empty
+                || (restaurantId.HasValue && restaurantId != selectedRestaurant)))
+        {
+            return BadRequest(new ResponseDTO("Nhà hàng trong yêu cầu không khớp với nhà hàng đang chọn.", 400));
+        }
+
+        var targetRestaurantId = restaurantId;
+        var requestedScope = restaurantId?.ToString() ?? header;
+        if (!string.IsNullOrWhiteSpace(requestedScope))
+        {
+            var scope = await restaurantAccess.ResolveDataScopeAsync(new RestaurantDataScopeRequest
+            {
+                RestaurantId = requestedScope
+            }, options);
+            if (!Guid.TryParse(scope.RestaurantId, out var verifiedRestaurant) || verifiedRestaurant == Guid.Empty)
+            {
+                return StatusCode(503, new ResponseDTO("Không thể xác minh nhà hàng.", 503));
+            }
+
+            targetRestaurantId = verifiedRestaurant;
+            options.Headers!.Add("x-restaurant-id", verifiedRestaurant.ToString());
+        }
+
+        var activities = new List<StaffActivityDTO>();
 
         // 1. Fetch Audit Logs (Account & user management events)
         try
@@ -37,17 +68,13 @@ public sealed class StaffActivityController(
             var auditRequest = new ActivityListRequest
             {
                 Page = 1,
-                PageSize = 100
+                PageSize = 100,
+                IncludeTargetName = true
             };
 
             if (targetRestaurantId.HasValue)
             {
                 auditRequest.RestaurantId = targetRestaurantId.Value.ToString();
-            }
-
-            if (!string.IsNullOrWhiteSpace(query.Search))
-            {
-                auditRequest.Search = query.Search;
             }
 
             if (query.From.HasValue)
@@ -74,7 +101,7 @@ public sealed class StaffActivityController(
                         StaffId = log.HasUserId ? Guid.Parse(log.UserId) : null,
                         StaffName = log.HasFullName ? log.FullName : log.UserName,
                         StaffRole = "Staff",
-                        Target = log.HasEntityName ? $"{log.EntityName} ({log.EntityId})" : "Tài khoản",
+                        Target = FormatAuditTarget(log),
                         ActionDescription = log.HasAction ? log.Action : "Hoạt động tài khoản",
                         Reason = null,
                         Metadata = new Dictionary<string, string>
@@ -95,13 +122,14 @@ public sealed class StaffActivityController(
         // 2. Fetch Item Cancellation Requests
         try
         {
-            var cancelReply = await cancellationClient.GetAllAsync(new CancellationListRequest
+            var cancellationRequest = new CancellationListRequest
             {
-                Access = new OrderingAccess(),
-                Status = "",
                 Page = 1,
                 PageSize = 100
-            }, options);
+            };
+            var cancelReply = targetRestaurantId.HasValue
+                ? await cancellationClient.GetAllForStaffActivityAsync(cancellationRequest, options)
+                : await cancellationClient.GetAllAsync(cancellationRequest, options);
 
             if (cancelReply.Items.Count > 0)
             {
@@ -118,7 +146,7 @@ public sealed class StaffActivityController(
                         Timestamp = itemTime,
                         ActivityType = "ItemCancellation",
                         StaffId = Guid.TryParse(item.RequestedByRef, out var reqId) ? reqId : null,
-                        StaffName = !string.IsNullOrWhiteSpace(item.RequestedByRef) ? $"Nhân viên {item.RequestedByRef[..8]}" : "Nhân viên",
+                        StaffName = "Không rõ nhân viên",
                         StaffRole = "Waiter",
                         Target = $"Món {item.ItemName} (x{item.Quantity})",
                         ActionDescription = $"Yêu cầu hủy món - Trạng thái: {item.Status}",
@@ -143,12 +171,17 @@ public sealed class StaffActivityController(
         // 3. Fetch Bill Adjustments (Voucher & Manual Discounts)
         try
         {
-            var billReply = await billClient.GetAllAsync(new BillListRequest
+            var billRequest = new BillListRequest
             {
-                RestaurantId = targetRestaurantId?.ToString(),
                 Page = 1,
                 PageSize = 50
-            }, options);
+            };
+            if (targetRestaurantId.HasValue)
+            {
+                billRequest.RestaurantId = targetRestaurantId.Value.ToString();
+            }
+
+            var billReply = await billClient.GetAllAsync(billRequest, options);
 
             if (billReply.Items.Count > 0)
             {
@@ -164,8 +197,8 @@ public sealed class StaffActivityController(
                                 RestaurantId = Guid.Parse(bill.RestaurantId),
                                 Timestamp = DateTime.UtcNow,
                                 ActivityType = "BillAdjustment",
-                                StaffId = adj.HasActorUserRef ? Guid.Parse(adj.ActorUserRef) : null,
-                                StaffName = "Thu ngân / Quản lý",
+                                StaffId = Guid.TryParse(adj.ActorUserRef, out var actorId) ? actorId : null,
+                                StaffName = "Không rõ nhân viên",
                                 StaffRole = "Cashier",
                                 Target = $"Hóa đơn {bill.BillNumber}",
                                 ActionDescription = $"Giảm giá {adj.Amount} đ ({adj.Type})",
@@ -196,6 +229,8 @@ public sealed class StaffActivityController(
                 .Where(a => a.ActivityType.Equals(query.ActivityType, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
+
+        await FillStaffNames(activities, ct);
 
         // Filter by Search if specified
         if (!string.IsNullOrWhiteSpace(query.Search))
@@ -233,5 +268,66 @@ public sealed class StaffActivityController(
 
         var result = new PagedResult<StaffActivityDTO>(pagedItems, totalCount, page, pageSize);
         return Ok(new ResponseDTO("Thành công.", 200, true, result));
+    }
+
+    private async Task FillStaffNames(IEnumerable<StaffActivityDTO> activities, CancellationToken ct)
+    {
+        var groups = activities.Where(activity => activity.StaffId.HasValue && activity.RestaurantId != Guid.Empty
+                && activity.ActivityType is "ItemCancellation" or "BillAdjustment")
+            .GroupBy(activity => activity.RestaurantId);
+        foreach (var group in groups)
+        {
+            var names = new Dictionary<Guid, string>();
+            foreach (var ids in group.Select(activity => activity.StaffId!.Value).Distinct().Chunk(100))
+            {
+                var request = new StaffProfilesRequest
+                {
+                    RestaurantId = group.Key.ToString()
+                };
+                request.UserIds.AddRange(ids.Select(id => id.ToString()));
+                try
+                {
+                    var reply = await auditClient.GetActivityStaffNamesAsync(request, Options(ct));
+                    foreach (var item in reply.Items)
+                    {
+                        if (Guid.TryParse(item.UserId, out var id) && !string.IsNullOrWhiteSpace(item.DisplayName))
+                        {
+                            names[id] = item.DisplayName;
+                        }
+                    }
+                }
+                catch (RpcException) when (!ct.IsCancellationRequested)
+                {
+                    // Activity rows are still usable when staff profiles cannot be read.
+                }
+            }
+
+            foreach (var activity in group)
+            {
+                if (names.TryGetValue(activity.StaffId!.Value, out var name))
+                {
+                    activity.StaffName = name;
+                }
+            }
+        }
+    }
+
+    private static string FormatAuditTarget(AuditLogInfo log)
+    {
+        var label = log.EntityName switch
+        {
+            "User" or "" => "Tài khoản",
+            "UserSession" => "Phiên đăng nhập",
+            "Announcement" => "Thông báo nội bộ",
+            "NotificationSetting" => "Cấu hình thông báo",
+            "CashShift" => "Ca thu ngân",
+            _ => "Đối tượng thao tác"
+        };
+        if (string.IsNullOrWhiteSpace(log.TargetName))
+        {
+            return label;
+        }
+
+        return $"{label} {log.TargetName}";
     }
 }

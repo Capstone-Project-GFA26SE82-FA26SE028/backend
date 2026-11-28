@@ -260,6 +260,16 @@ public sealed class RecipeFlowTests
         Assert.Equal(2, items.GetArrayLength());
         Assert.Equal(2, items[0].GetProperty("version").GetInt32());
         Assert.Equal(1, items[1].GetProperty("version").GetInt32());
+        foreach (var recipe in items.EnumerateArray())
+        {
+            var ingredient = recipe.GetProperty("ingredients")[0];
+            Assert.Equal(ing, ingredient.GetProperty("ingredientRef").GetGuid());
+            Assert.Equal(unit, ingredient.GetProperty("unitRef").GetGuid());
+            Assert.Equal("TEST-ING", ingredient.GetProperty("ingredientCode").GetString());
+            Assert.Equal("Nguyên liệu thử", ingredient.GetProperty("ingredientName").GetString());
+            Assert.Equal("g", ingredient.GetProperty("unitCode").GetString());
+            Assert.Equal("Gram", ingredient.GetProperty("unitName").GetString());
+        }
     }
 
     [Fact]

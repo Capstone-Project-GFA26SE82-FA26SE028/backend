@@ -8,6 +8,7 @@ service IngredientGrpc {
   rpc SetStatus (IngredientStatusRequest) returns (IngredientInfo);
   rpc GetById (InventoryIdRequest) returns (IngredientInfo);
   rpc GetAll (IngredientListRequest) returns (IngredientPage);
+  rpc GetRecipeReferences (RecipeReferenceRequest) returns (RecipeReferenceReply);
 }
 service GoodsReceiptGrpc {
   rpc Create (ReceiptWriteRequest) returns (ReceiptInfo);
@@ -44,6 +45,19 @@ message IngredientInfo {
   bool is_active = 7;
   bool is_low_stock = 8;
   string stock_version = 9;
+}
+message RecipeReferenceRequest {
+  repeated string ingredient_ids = 1;
+  repeated string unit_ids = 2;
+}
+message IngredientReferenceInfo {
+  string id = 1;
+  string code = 2;
+  string name = 3;
+}
+message RecipeReferenceReply {
+  repeated IngredientReferenceInfo ingredients = 1;
+  repeated UnitInfo units = 2;
 }
 message IngredientPage {
   repeated IngredientInfo items = 1;
@@ -114,6 +128,7 @@ message MovementInfo {
   optional string order_item_ref = 11;
   optional string received_at = 12;
   optional string expiry_date = 13;
+  optional string performed_by_name = 14;
 }
 
 service StockLotGrpc {
@@ -133,6 +148,8 @@ message StockLotInfo {
   string remaining_quantity = 6;
   string expiry_status = 7;
   bool can_issue = 8;
+  optional string receipt_code = 9;
+  optional string lot_code = 10;
 }
 message StockLotPage {
   repeated StockLotInfo items = 1;

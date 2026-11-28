@@ -74,6 +74,20 @@ public sealed class IngredientService(
         return await Find(id, ct);
     }
 
+    public async Task<(List<Ingredient> Ingredients, List<Unit> Units)> GetRecipeReferences(
+        Guid[] ingredientIds, Guid[] unitIds, CancellationToken ct)
+    {
+        await access.RequireAsync("Read", ct);
+        if (ingredientIds.Length > 100 || unitIds.Length > 100)
+        {
+            throw new InventoryException(400, "Chỉ tra cứu tối đa 100 nguyên liệu và 100 đơn vị mỗi lần.");
+        }
+
+        var ingredients = ingredientIds.Length == 0 ? [] : await repository.GetByIdsAsync(ingredientIds, ct);
+        var recipeUnits = unitIds.Length == 0 ? [] : await units.GetByIdsAsync(unitIds, ct);
+        return (ingredients, recipeUnits);
+    }
+
     public async Task<PageDTO<IngredientSummaryDTO>> GetAll(int page, int pageSize, string? search, bool? active, bool lowStock, CancellationToken ct)
     {
         await access.RequireAsync("Read", ct);

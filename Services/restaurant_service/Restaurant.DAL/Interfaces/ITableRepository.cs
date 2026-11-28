@@ -15,6 +15,8 @@ public interface ITableRepository : IGenericRepository<global::Restaurant.DAL.Mo
 
     Task<PageResult<global::Restaurant.DAL.Models.Table>> GetPageAsync(ListQuery query, CancellationToken ct);
 
+    Task<Dictionary<Guid, string>> GetDisplayCodesAsync(Guid restaurantId, Guid[] ids, CancellationToken ct);
+
     Task<bool> CodeExistsAsync(Guid restaurantId, string code, Guid exceptId, CancellationToken ct);
 
     Task<bool> HasOpenSessionAsync(Guid id, CancellationToken ct);

@@ -49,6 +49,27 @@ public sealed class IngredientGrpcService(IngredientService service) : Ingredien
         return reply;
     }
 
+    public override async Task<RecipeReferenceReply> GetRecipeReferences(RecipeReferenceRequest request, ServerCallContext context)
+    {
+        var references = await service.GetRecipeReferences(
+            request.IngredientIds.Select(InventoryMapping.Id).ToArray(),
+            request.UnitIds.Select(InventoryMapping.Id).ToArray(), context.CancellationToken);
+        var reply = new RecipeReferenceReply();
+        reply.Ingredients.AddRange(references.Ingredients.Select(ingredient => new IngredientReferenceInfo
+        {
+            Id = ingredient.IngredientId.ToString(),
+            Code = ingredient.IngredientCode,
+            Name = ingredient.IngredientName
+        }));
+        reply.Units.AddRange(references.Units.Select(unit => new UnitInfo
+        {
+            Id = unit.UnitId.ToString(),
+            Code = unit.Code,
+            Name = unit.Name
+        }));
+        return reply;
+    }
+
     private static IngredientWriteDTO Write(IngredientWriteRequest request)
     {
         return new IngredientWriteDTO

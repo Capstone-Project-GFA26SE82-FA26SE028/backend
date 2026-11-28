@@ -41,6 +41,16 @@ public sealed class CancellationRequestGrpcService(ICancellationRequestService s
         var result = await service.GetAll(string.IsNullOrEmpty(request.Access?.TableSessionId)
                 ? null : Id(request.Access.TableSessionId), request.Status, request.Page, request.PageSize,
             request.Access?.GuestToken ?? "", context.CancellationToken);
+        return Map(result);
+    }
+
+    public override async Task<CancellationPage> GetAllForStaffActivity(CancellationListRequest request, ServerCallContext context)
+    {
+        return Map(await service.GetAllForStaffActivity(request.Page, request.PageSize, context.CancellationToken));
+    }
+
+    private static CancellationPage Map(Shared.Common.Pagination.PagedResult<CancellationRequestDTO> result)
+    {
         var reply = new CancellationPage
         {
             TotalCount = result.TotalCount,

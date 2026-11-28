@@ -24,6 +24,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Shared.Persistence.Interfaces;
 using Shared.Persistence.UnitOfWorks;
 using Xunit;
+using RecipeInventory = gateway::Backend.Contracts.Inventory;
 using GatewayItemController = gateway::ApiGateway.Controllers.CatalogController.ItemController;
 using GatewayItemGrpc = gateway::Backend.Contracts.Catalog.ItemGrpc;
 using GatewayCatalogClientSettings = gateway::ApiGateway.Settings.CatalogClientSettings;
@@ -169,6 +170,7 @@ internal sealed class ItemTestApplication : IDisposable
                 {
                     options.Address = new Uri("http://catalog.test");
                 }).ConfigurePrimaryHttpMessageHandler(catalog.CreateHandler);
+                services.AddSingleton<RecipeInventory.IngredientGrpc.IngredientGrpcClient>(new RecipeReferencesClient());
                 services.AddGrpcClient<gateway::Backend.Contracts.Catalog.RecipeGrpc.RecipeGrpcClient>(options =>
                 {
                     options.Address = new Uri("http://catalog.test");
@@ -270,6 +272,31 @@ internal sealed class ItemTestApplication : IDisposable
         public override DateTimeOffset GetUtcNow()
         {
             return Now;
+        }
+    }
+
+    private sealed class RecipeReferencesClient : RecipeInventory.IngredientGrpc.IngredientGrpcClient
+    {
+        public override AsyncUnaryCall<RecipeInventory.RecipeReferenceReply> GetRecipeReferencesAsync(
+            RecipeInventory.RecipeReferenceRequest request, CallOptions options)
+        {
+            var reply = new RecipeInventory.RecipeReferenceReply();
+            reply.Ingredients.AddRange(request.IngredientIds.Select(id => new RecipeInventory.IngredientReferenceInfo
+            {
+                Id = id,
+                Code = "TEST-ING",
+                Name = "Nguyên liệu thử"
+            }));
+            reply.Units.AddRange(request.UnitIds.Select(id => new RecipeInventory.UnitInfo
+            {
+                Id = id,
+                Code = "g",
+                Name = "Gram"
+            }));
+            return new AsyncUnaryCall<RecipeInventory.RecipeReferenceReply>(Task.FromResult(reply),
+                Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => new Metadata(), () =>
+                {
+                });
         }
     }
 
