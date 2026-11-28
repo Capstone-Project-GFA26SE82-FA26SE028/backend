@@ -25,6 +25,7 @@ public sealed class ReceiptLineDTO
     public Guid? UnitId { get; set; }
     public Guid IngredientId { get; set; }
     public decimal ReceivedQuantity { get; set; }
+    public decimal? PurchaseUnitPrice { get; set; }
     public DateOnly? ExpiryDate { get; set; }
 }
 

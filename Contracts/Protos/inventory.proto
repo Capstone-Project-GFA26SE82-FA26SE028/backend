@@ -73,6 +73,8 @@ message ReceiptLine {
   optional string unit_id = 5;
   optional string input_quantity = 6;
   optional string conversion_factor = 7;
+  optional string purchase_unit_price = 8;
+  optional string purchase_amount = 9;
 }
 
 service UnitGrpc {

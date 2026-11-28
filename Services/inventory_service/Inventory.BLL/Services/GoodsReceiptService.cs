@@ -10,16 +10,19 @@ namespace Inventory.BLL.Services;
 public sealed class GoodsReceiptService(GoodsReceiptRepository repository, IngredientRepository ingredients,
     StockMovementRepository movements, InventoryTransaction transaction, IInventoryAccess access, TimeProvider clock, IngredientUnitService conversions)
 {
+    private const decimal MaximumPurchaseAmount = 9999999999999999.99m;
+
     public async Task<GoodsReceipt> Create(ReceiptWriteDTO request, CancellationToken ct)
     {
         var actor = await access.RequireAsync("Receive", ct);
         Validate(request);
+        var purchaseAmounts = request.Items.ToDictionary(line => (line.IngredientId, line.ExpiryDate), CalculatePurchaseAmount);
         return await transaction.ExecuteAsync(async () =>
         {
             var existing = await repository.GetByIdAsync(request.GoodsReceiptId, ct);
             if (existing is not null)
             {
-                if (existing.CreatedByRef != actor || !Same(existing, request))
+                if (existing.CreatedByRef != actor || !Same(existing, request, purchaseAmounts))
                 {
                     throw new InventoryException(409, "Mã phiếu nhập đã được dùng với dữ liệu khác hoặc bởi tài khoản khác.");
                 }
@@ -56,6 +59,7 @@ public sealed class GoodsReceiptService(GoodsReceiptRepository repository, Ingre
                     InputQuantity = line.ReceivedQuantity,
                     InputUnitId = line.UnitId,
                     ConversionFactorSnapshot = factor,
+                    PurchaseAmount = purchaseAmounts[(line.IngredientId, line.ExpiryDate)],
                     ExpiryDate = line.ExpiryDate
                 });
             }
@@ -161,12 +165,34 @@ public sealed class GoodsReceiptService(GoodsReceiptRepository repository, Ingre
         }
     }
 
-    private static bool Same(GoodsReceipt receipt, ReceiptWriteDTO request)
+    private static decimal? CalculatePurchaseAmount(ReceiptLineDTO line)
+    {
+        if (line.PurchaseUnitPrice is not decimal price)
+        {
+            return null;
+        }
+
+        if (price < 0 || price > MaximumPurchaseAmount || decimal.Round(price, 2) != price)
+        {
+            throw new InventoryException(400, "Đơn giá nhập phải không âm và có tối đa 2 chữ số thập phân.");
+        }
+
+        if (line.ReceivedQuantity >= 1m && price > MaximumPurchaseAmount / line.ReceivedQuantity)
+        {
+            throw new InventoryException(400, "Tổng tiền dòng phiếu nhập vượt quá phạm vi hỗ trợ.");
+        }
+
+        return decimal.Round(line.ReceivedQuantity * price, 2, MidpointRounding.AwayFromZero);
+    }
+
+    private static bool Same(GoodsReceipt receipt, ReceiptWriteDTO request,
+        IReadOnlyDictionary<(Guid IngredientId, DateOnly? ExpiryDate), decimal?> purchaseAmounts)
     {
         return (receipt.Note ?? "") == (request.Note?.Trim() ?? "")
             && receipt.GoodsReceiptItems.Count == request.Items.Count
             && request.Items.All(line => receipt.GoodsReceiptItems.Any(x => x.IngredientId == line.IngredientId
                 && (x.InputQuantity ?? x.ReceivedQuantity) == line.ReceivedQuantity
-                && x.InputUnitId == line.UnitId && x.ExpiryDate == line.ExpiryDate));
+                && x.InputUnitId == line.UnitId && x.ExpiryDate == line.ExpiryDate
+                && x.PurchaseAmount == purchaseAmounts[(line.IngredientId, line.ExpiryDate)]));
     }
 }

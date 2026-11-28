@@ -40,7 +40,10 @@ internal static class InventoryMapping
                 ConversionFactorSnapshot = line.HasConversionFactor ? decimal.Parse(line.ConversionFactor, CultureInfo.InvariantCulture) : 1m,
                 line.IngredientId,
                 ReceivedQuantity = decimal.Parse(line.ReceivedQuantity, CultureInfo.InvariantCulture),
-                line.ExpiryDate
+                line.ExpiryDate,
+                PurchaseAmount = line.HasPurchaseAmount
+                    ? (decimal?)decimal.Parse(line.PurchaseAmount, CultureInfo.InvariantCulture)
+                    : null
             }).ToList()
         };
     }

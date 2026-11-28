@@ -18,6 +18,7 @@ public sealed class GoodsReceiptGrpcService(GoodsReceiptService service) : Goods
                 IngredientId = InventoryMapping.Id(line.IngredientId),
                 UnitId = !string.IsNullOrEmpty(line.UnitId) ? InventoryMapping.Id(line.UnitId) : null,
                 ReceivedQuantity = InventoryMapping.Decimal(line.ReceivedQuantity),
+                PurchaseUnitPrice = line.HasPurchaseUnitPrice ? InventoryMapping.Decimal(line.PurchaseUnitPrice) : null,
                 ExpiryDate = InventoryMapping.Date(line.ExpiryDate)
             }).ToList()
         }, context.CancellationToken));

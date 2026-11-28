@@ -51,18 +51,46 @@ public sealed class InventoryFlowTests
         var request = Receipt(ingredient.IngredientId);
         request.Items[0].UnitId = kg.UnitId;
         request.Items[0].ReceivedQuantity = 10;
+        request.Items[0].PurchaseUnitPrice = 24500;
         var receipt = await f.Receipts.Create(request, default);
         var line = Assert.Single(receipt.GoodsReceiptItems);
         Assert.Equal(10000, line.ReceivedQuantity);
         Assert.Equal(10, line.InputQuantity);
         Assert.Equal(1000, line.ConversionFactorSnapshot);
+        Assert.Equal(245000m, line.PurchaseAmount);
         await f.Conversions.Update(ingredient.IngredientId, kg.UnitId, 2000, default);
         await f.Receipts.Create(request, default);
+        request.Items[0].PurchaseUnitPrice = 25000;
+        await Error(409, () => f.Receipts.Create(request, default));
         await f.Receipts.Confirm(receipt.GoodsReceiptId, default);
         Assert.Equal(10000, ingredient.StockQuantity);
         Assert.Equal(10000, Assert.Single(await f.Db.StockMovements.ToListAsync()).QuantityChange);
         request.Items[0].UnitId = null;
         await Error(409, () => f.Receipts.Create(request, default));
+    }
+
+    [Fact]
+    public async Task ReceiptPricesDistinguishMissingFromExplicitZeroAndRejectInvalidAmounts()
+    {
+        using var f = new Fixture();
+        var ingredient = await f.AddIngredient();
+        var request = Receipt(ingredient.IngredientId);
+        var unpriced = await f.Receipts.Create(request, default);
+        Assert.Null(Assert.Single(unpriced.GoodsReceiptItems).PurchaseAmount);
+
+        request = Receipt(ingredient.IngredientId);
+        request.Items[0].PurchaseUnitPrice = -1;
+        await Error(400, () => f.Receipts.Create(request, default));
+        request.Items[0].PurchaseUnitPrice = 1.001m;
+        await Error(400, () => f.Receipts.Create(request, default));
+        request.Items[0].PurchaseUnitPrice = 9999999999999999.99m;
+        request.Items[0].ReceivedQuantity = 2;
+        await Error(400, () => f.Receipts.Create(request, default));
+        Assert.Single(await f.Db.GoodsReceipts.ToListAsync());
+
+        request.Items[0].PurchaseUnitPrice = 0;
+        var free = await f.Receipts.Create(request, default);
+        Assert.Equal(0m, Assert.Single(free.GoodsReceiptItems).PurchaseAmount);
     }
 
     [Fact]
