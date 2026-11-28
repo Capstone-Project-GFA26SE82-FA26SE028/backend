@@ -164,18 +164,21 @@ internal static class OrderingMapping
         return result;
     }
 
-    public static object Map(KitchenTaskInfo value)
+    public static object Map(KitchenTaskInfo value, IReadOnlyDictionary<string, string>? tableCodes = null)
     {
+        var taskId = Guid.Parse(value.KitchenTaskId);
         return new
         {
             value.Channel,
-            KitchenTaskId = Guid.Parse(value.KitchenTaskId),
+            KitchenTaskId = taskId,
+            TaskCode = $"KT-{ShortSuffix(taskId)}",
             KitchenStationId = Guid.Parse(value.KitchenStationId),
             value.KitchenStationCode,
             value.KitchenStationName,
             OrderItemId = Guid.Parse(value.OrderItemId),
             OrderId = Guid.Parse(value.OrderId),
-            value.OrderNumber,
+            OrderNumber = ShortOrderNumber(value.OrderNumber),
+            TableCode = tableCodes?.GetValueOrDefault(value.OriginalTableId),
             TableSessionId = string.IsNullOrEmpty(value.TableSessionId) ? null : (Guid?)Guid.Parse(value.TableSessionId),
             OriginalTableId = value.HasOriginalTableId ? Guid.Parse(value.OriginalTableId) : (Guid?)null,
             ItemId = Guid.Parse(value.ItemId),
@@ -198,6 +201,23 @@ internal static class OrderingMapping
                 o.Quantity
             }).ToList()
         };
+    }
+
+    private static string ShortOrderNumber(string number)
+    {
+        var separator = number.IndexOf('-');
+        if (separator < 0 || number[..separator] is not ("ORD" or "TR")
+            || !Guid.TryParseExact(number[(separator + 1)..], "N", out var code))
+        {
+            return number;
+        }
+
+        return $"{number[..separator]}-{ShortSuffix(code)}";
+    }
+
+    private static string ShortSuffix(Guid id)
+    {
+        return id.ToString("N")[^12..].ToUpperInvariant();
     }
 
     public static object Map(KitchenSummaryReply value)

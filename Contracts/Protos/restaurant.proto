@@ -185,7 +185,19 @@ message ServiceTableInfo {
   repeated string open_session_ids = 7;
 }
 message ServiceTablePage { repeated ServiceTableInfo items = 1; int32 total_count = 2; int32 page = 3; int32 page_size = 4; }
+message TableCodeListRequest {
+  optional string restaurant_id = 1;
+  repeated string table_ids = 2;
+}
+message TableCodeInfo {
+  string table_id = 1;
+  string table_code = 2;
+}
+message TableCodeListReply {
+  repeated TableCodeInfo items = 1;
+}
 service TableGrpc {
+  rpc GetDisplayCodes(TableCodeListRequest) returns (TableCodeListReply);
   rpc GetServiceTables(ListRequest) returns (ServiceTablePage);
   rpc GetAll(ListRequest) returns (TablePage);
   rpc GetById(IdRequest) returns (TableInfo);

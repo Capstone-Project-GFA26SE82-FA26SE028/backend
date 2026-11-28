@@ -8,7 +8,7 @@ namespace Restaurant.BLL.Implements;
 
 public sealed class TableService(ITableRepository repository, IAreaRepository areas,
     IManagementTransaction transaction, ILayoutManagementAccess access, ITableSessionOrderAccess waiterAccess,
-    IRestaurantStaffRepository staff, IStaffIdentity identity) : ITableService
+    IRestaurantStaffRepository staff, IStaffIdentity identity, IRestaurantDataScopeService dataScope) : ITableService
 {
     public async Task<PageResult<ServiceTableDto>> GetServiceTables(ListQuery query, CancellationToken ct)
     {
@@ -64,6 +64,22 @@ public sealed class TableService(ITableRepository repository, IAreaRepository ar
     {
         await access.RequireManager(ct);
         return Map(await Find(id, ct));
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>> GetDisplayCodes(Guid? restaurantId, Guid[] ids, CancellationToken ct)
+    {
+        if (ids.Length > 100 || ids.Contains(Guid.Empty))
+        {
+            throw new ManagementException(400, "Chỉ tra cứu tối đa 100 mã bàn hợp lệ mỗi lần.");
+        }
+
+        var scope = await dataScope.Resolve(restaurantId, null, "", false, ct);
+        if (ids.Length == 0)
+        {
+            return new Dictionary<Guid, string>();
+        }
+
+        return await repository.GetDisplayCodesAsync(scope, ids, ct);
     }
 
     public Task<TableDto> Create(TableWriteDto body, CancellationToken ct)
