@@ -164,6 +164,7 @@ message ActivityListRequest {
   google.protobuf.Timestamp to_utc = 9;
   optional string action = 10;
   optional string restaurant_id = 11;
+  bool include_target_name = 12;
 }
 
 message AuditLogInfo {
@@ -171,6 +172,7 @@ message AuditLogInfo {
   optional string user_name = 11;
   optional string email = 12;
   optional string avatar_url = 13;
+  optional string target_name = 14;
   string audit_log_id = 1;
   optional string user_id = 2;
   optional string action = 3;
@@ -220,6 +222,16 @@ message SessionListReply {
 
 service AuditLogGrpc {
   rpc ListAuditLogs (ActivityListRequest) returns (AuditLogListReply);
+  rpc GetActivityStaffNames (StaffProfilesRequest) returns (ActivityStaffNamesReply);
+}
+
+message ActivityStaffName {
+  string user_id = 1;
+  string display_name = 2;
+}
+
+message ActivityStaffNamesReply {
+  repeated ActivityStaffName items = 1;
 }
 
 service SessionGrpc {

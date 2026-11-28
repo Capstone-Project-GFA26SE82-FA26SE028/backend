@@ -19,7 +19,8 @@ public sealed class AuditLogGrpcService(IAuditLogService service) : AuditLogGrpc
             Action = request.HasAction ? request.Action : null,
             FromUtc = request.FromUtc?.ToDateTime(),
             ToUtc = request.ToUtc?.ToDateTime(),
-            RestaurantId = request.HasRestaurantId ? ParseId(request.RestaurantId) : null
+            RestaurantId = request.HasRestaurantId ? ParseId(request.RestaurantId) : null,
+            IncludeTargetName = request.IncludeTargetName
         });
         var reply = new AuditLogListReply
         {
@@ -54,6 +55,11 @@ public sealed class AuditLogGrpcService(IAuditLogService service) : AuditLogGrpc
                 if (item.EntityName is { } entityName)
                 {
                     info.EntityName = entityName;
+                }
+
+                if (item.TargetName is { } targetName)
+                {
+                    info.TargetName = targetName;
                 }
 
                 if (item.EntityId is { } entityId)
@@ -100,6 +106,31 @@ public sealed class AuditLogGrpcService(IAuditLogService service) : AuditLogGrpc
             }
         }
 
+        return reply;
+    }
+
+    public override async Task<ActivityStaffNamesReply> GetActivityStaffNames(
+        StaffProfilesRequest request, ServerCallContext context)
+    {
+        var actor = await GrpcAuthentication.RequireUser(context);
+        if (request.UserIds.Count > 100)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Chỉ tra cứu tối đa 100 nhân viên mỗi lần."));
+        }
+
+        var names = await service.GetActivityStaffNames(actor.UserId, ParseId(request.RestaurantId),
+            request.UserIds.Select(ParseId).Distinct().ToArray(), context.CancellationToken);
+        if (names is null)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Không có quyền xem nhân viên của nhà hàng."));
+        }
+
+        var reply = new ActivityStaffNamesReply();
+        reply.Items.AddRange(names.Select(name => new ActivityStaffName
+        {
+            UserId = name.Key.ToString(),
+            DisplayName = name.Value
+        }));
         return reply;
     }
 

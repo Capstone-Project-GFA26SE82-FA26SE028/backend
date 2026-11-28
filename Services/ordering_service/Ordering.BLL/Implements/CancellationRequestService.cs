@@ -149,6 +149,18 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
             await staffAccess.RequireAsync(ct);
         }
 
+        return await ListAsync(sessionId, status, page, pageSize, ct);
+    }
+
+    public async Task<PagedResult<CancellationRequestDTO>> GetAllForStaffActivity(int page, int pageSize, CancellationToken ct)
+    {
+        await staffAccess.RequireActivityReadAsync(ct);
+        return await ListAsync(null, null, page, pageSize, ct);
+    }
+
+    private async Task<PagedResult<CancellationRequestDTO>> ListAsync(
+        Guid? sessionId, string? status, int page, int pageSize, CancellationToken ct)
+    {
         status = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
         if (page < 1 || pageSize is < 1 or > 100 || page > int.MaxValue / pageSize
             || status is not (null or "Pending" or "Approved" or "Rejected"))

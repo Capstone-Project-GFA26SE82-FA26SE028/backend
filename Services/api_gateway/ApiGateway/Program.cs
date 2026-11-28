@@ -197,6 +197,10 @@ builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantRegistrati
 {
     options.Address = new Uri(restaurantAddress);
 });
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
+{
+    options.Address = new Uri(restaurantAddress);
+});
 builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantGrpc.RestaurantGrpcClient>(options =>
 {
     options.Address = new Uri(restaurantAddress);

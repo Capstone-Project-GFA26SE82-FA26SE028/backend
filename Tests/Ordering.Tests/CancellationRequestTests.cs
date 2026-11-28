@@ -419,6 +419,11 @@ public sealed class CancellationRequestTests
         {
             return Task.CompletedTask;
         }
+
+        public Task RequireActivityReadAsync(CancellationToken ct)
+        {
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class KitchenAccess : IKitchenStationAccess

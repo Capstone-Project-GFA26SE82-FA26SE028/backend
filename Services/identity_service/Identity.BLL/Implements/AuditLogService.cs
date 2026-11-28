@@ -37,6 +37,11 @@ public sealed class AuditLogService(
             }
 
             filter ??= new Identity.Common.DTOs.AuditLogFilter();
+            if (filter.IncludeTargetName && filter.RestaurantId.HasValue && filter.RestaurantId != actor.RestaurantId)
+            {
+                return new ResponseDTO("Truy cập bị từ chối.", 403);
+            }
+
             filter.RestaurantId = actor.RestaurantId.Value;
         }
 
@@ -54,6 +59,9 @@ public sealed class AuditLogService(
         }
 
         var (items, total) = await repository.GetAllAsync(page, pageSize, userId, ct, filter);
+        var targetNames = filter?.IncludeTargetName == true
+            ? await repository.GetTargetNamesAsync(items, filter.RestaurantId, ct)
+            : new Dictionary<Guid, string>();
         var result = new PagedResult<AuditLogDTO>
         {
             Items = items.Select(item => new AuditLogDTO
@@ -66,6 +74,7 @@ public sealed class AuditLogService(
                 AvatarUrl = item.User?.AvatarUrl,
                 Action = item.Action,
                 EntityName = item.EntityName,
+                TargetName = targetNames.GetValueOrDefault(item.AuditLogId),
                 EntityId = item.EntityId,
                 OldValue = item.OldValue,
                 NewValue = item.NewValue,
@@ -78,5 +87,27 @@ public sealed class AuditLogService(
         };
 
         return new ResponseDTO("Thành công.", 200, true, result);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>?> GetActivityStaffNames(
+        Guid actorId, Guid restaurantId, Guid[] userIds, CancellationToken ct)
+    {
+        var actor = await users.FindUserAsync(actorId, ct);
+        if (actor is not { IsActive: true } || (!settings.Value.AdminRoleIds.Contains(actor.RoleId, StringComparer.Ordinal)
+            && (actor.RestaurantId != restaurantId
+                || !settings.Value.ManagerRoleIds.Contains(actor.RoleId, StringComparer.Ordinal) && actor.RoleId != "admin")))
+        {
+            return null;
+        }
+
+        var profiles = await users.GetStaffProfilesAsync(restaurantId, userIds, ct);
+        return profiles.Where(user => user.RestaurantId == restaurantId)
+            .Select(user => new
+            {
+                user.UserId,
+                Name = string.IsNullOrWhiteSpace(user.FullName) ? user.UserName : user.FullName
+            })
+            .Where(user => !string.IsNullOrWhiteSpace(user.Name))
+            .ToDictionary(user => user.UserId, user => user.Name.Trim());
     }
 }

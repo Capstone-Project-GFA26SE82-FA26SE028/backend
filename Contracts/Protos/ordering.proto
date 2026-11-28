@@ -284,6 +284,7 @@ service CancellationRequestGrpc {
   rpc CancelByStaff(CancellationWriteRequest) returns (CancellationCreateReply);
   rpc Create(CancellationWriteRequest) returns (CancellationCreateReply);
   rpc GetAll(CancellationListRequest) returns (CancellationPage);
+  rpc GetAllForStaffActivity(CancellationListRequest) returns (CancellationPage);
   rpc GetById(CancellationDecisionRequest) returns (CancellationInfo);
   rpc Approve(CancellationDecisionRequest) returns (CancellationInfo);
   rpc Reject(CancellationDecisionRequest) returns (CancellationInfo);
