@@ -16,6 +16,25 @@ namespace Inventory.Tests;
 public sealed class InventoryFlowTests
 {
     [Fact]
+    public async Task RecipeReferenceLookupReturnsInactiveIngredientsAndExistingUnits()
+    {
+        using var f = new Fixture();
+        var ingredient = await f.AddIngredient();
+        var unit = await f.Db.Units.SingleAsync();
+        await f.Ingredients.SetStatus(ingredient.IngredientId, false, default);
+
+        var references = await f.Ingredients.GetRecipeReferences(
+            [ingredient.IngredientId, Guid.NewGuid()], [unit.UnitId, Guid.NewGuid()], default);
+
+        var referencedIngredient = Assert.Single(references.Ingredients);
+        Assert.False(referencedIngredient.IsActive);
+        Assert.Equal(ingredient.IngredientName, referencedIngredient.IngredientName);
+        Assert.Equal(ingredient.IngredientCode, referencedIngredient.IngredientCode);
+        Assert.Equal(unit.Code, Assert.Single(references.Units).Code);
+        Assert.Equal(unit.Name, Assert.Single(references.Units).Name);
+    }
+
+    [Fact]
     public async Task ReceiptUsesConversionSnapshotAndRetryDoesNotRecalculate()
     {
         using var f = new Fixture();

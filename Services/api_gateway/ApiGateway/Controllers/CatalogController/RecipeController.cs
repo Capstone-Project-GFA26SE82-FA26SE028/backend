@@ -3,6 +3,8 @@ using ApiGateway.DTOs.Catalog;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
+using Backend.Contracts.Inventory;
+using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Shared.Common.DTOs;
@@ -13,6 +15,7 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class RecipeController(
     RecipeGrpc.RecipeGrpcClient client,
+    IngredientGrpc.IngredientGrpcClient inventory,
     IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
 {
     [HttpPost("api/items/{itemId:guid}/recipes")]
@@ -121,7 +124,7 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Result is null ? null : Map(reply.Result)
+                Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
     }
@@ -145,7 +148,7 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Items.Select(Map).ToList()
+                Result = await ReadRecipes(reply.Items, cancellationToken)
             });
         }, cancellationToken);
     }
@@ -256,7 +259,7 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Result is null ? null : Map(reply.Result)
+                Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
     }
@@ -280,7 +283,7 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Items.Select(Map).ToList()
+                Result = await ReadRecipes(reply.Items, cancellationToken)
             });
         }, cancellationToken);
     }
@@ -304,9 +307,79 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Result is null ? null : Map(reply.Result)
+                Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
+    }
+
+    private async Task<RecipeVersionDTO?> ReadRecipe(RecipeInfo? result, CancellationToken ct)
+    {
+        if (result is null)
+        {
+            return null;
+        }
+
+        return (await ReadRecipes([result], ct))[0];
+    }
+
+    private async Task<List<RecipeVersionDTO>> ReadRecipes(IEnumerable<RecipeInfo> results, CancellationToken ct)
+    {
+        var recipes = results.Select(Map).ToList();
+        var lines = recipes.SelectMany(recipe => recipe.Ingredients).ToList();
+        var ingredientBatches = lines.Select(line => line.IngredientRef).Where(id => id != Guid.Empty)
+            .Distinct().Chunk(100).ToArray();
+        var unitBatches = lines.Select(line => line.UnitRef).Where(id => id != Guid.Empty)
+            .Distinct().Chunk(100).ToArray();
+        var ingredients = new Dictionary<Guid, IngredientReferenceInfo>();
+        var units = new Dictionary<Guid, UnitInfo>();
+        var options = Options(ct);
+
+        try
+        {
+            for (var index = 0; index < Math.Max(ingredientBatches.Length, unitBatches.Length); index++)
+            {
+                var request = new RecipeReferenceRequest();
+                request.IngredientIds.AddRange((ingredientBatches.ElementAtOrDefault(index) ?? []).Select(id => id.ToString()));
+                request.UnitIds.AddRange((unitBatches.ElementAtOrDefault(index) ?? []).Select(id => id.ToString()));
+                var reply = await inventory.GetRecipeReferencesAsync(request, options);
+                foreach (var ingredient in reply.Ingredients)
+                {
+                    if (Guid.TryParse(ingredient.Id, out var id))
+                    {
+                        ingredients[id] = ingredient;
+                    }
+                }
+
+                foreach (var unit in reply.Units)
+                {
+                    if (Guid.TryParse(unit.Id, out var id))
+                    {
+                        units[id] = unit;
+                    }
+                }
+            }
+        }
+        catch (RpcException) when (!ct.IsCancellationRequested)
+        {
+            // Recipe quantities remain available even if reference labels cannot be read.
+        }
+
+        foreach (var line in lines)
+        {
+            if (ingredients.TryGetValue(line.IngredientRef, out var ingredient))
+            {
+                line.IngredientCode = ingredient.Code;
+                line.IngredientName = ingredient.Name;
+            }
+
+            if (units.TryGetValue(line.UnitRef, out var unit))
+            {
+                line.UnitCode = unit.Code;
+                line.UnitName = unit.Name;
+            }
+        }
+
+        return recipes;
     }
 
     private static RecipeVersionDTO Map(RecipeInfo info)

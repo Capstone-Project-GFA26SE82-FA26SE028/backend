@@ -11,6 +11,11 @@ public sealed class IngredientRepository(InventoryDbContext db)
         return db.Ingredients.SingleOrDefaultAsync(x => x.IngredientId == id, ct);
     }
 
+    public Task<List<Ingredient>> GetByIdsAsync(Guid[] ids, CancellationToken ct)
+    {
+        return db.Ingredients.AsNoTracking().Where(ingredient => ids.Contains(ingredient.IngredientId)).ToListAsync(ct);
+    }
+
     public async Task CreateAsync(Ingredient ingredient, CancellationToken ct)
     {
         await db.Ingredients.AddAsync(ingredient, ct);
