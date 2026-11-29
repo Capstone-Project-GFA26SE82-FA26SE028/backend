@@ -83,16 +83,25 @@ internal static class InventoryMapping
         {
             reply.ConfirmedAt = DateTime.SpecifyKind(value.ConfirmAt.Value, DateTimeKind.Utc).ToString("O");
         }
-        reply.Items.AddRange(value.GoodsReceiptItems.OrderBy(x => x.GoodsReceiptItemId).Select(line => new ReceiptLine
+        foreach (var line in value.GoodsReceiptItems.OrderBy(x => x.GoodsReceiptItemId))
         {
-            Id = line.GoodsReceiptItemId.ToString(),
-            UnitId = line.InputUnitId?.ToString() ?? "",
-            InputQuantity = (line.InputQuantity ?? line.ReceivedQuantity).ToString(CultureInfo.InvariantCulture),
-            ConversionFactor = (line.ConversionFactorSnapshot ?? 1m).ToString(CultureInfo.InvariantCulture),
-            IngredientId = line.IngredientId.ToString(),
-            ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
-            ExpiryDate = line.ExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""
-        }));
+            var item = new ReceiptLine
+            {
+                Id = line.GoodsReceiptItemId.ToString(),
+                UnitId = line.InputUnitId?.ToString() ?? "",
+                InputQuantity = (line.InputQuantity ?? line.ReceivedQuantity).ToString(CultureInfo.InvariantCulture),
+                ConversionFactor = (line.ConversionFactorSnapshot ?? 1m).ToString(CultureInfo.InvariantCulture),
+                IngredientId = line.IngredientId.ToString(),
+                ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
+                ExpiryDate = line.ExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""
+            };
+            if (line.PurchaseAmount.HasValue)
+            {
+                item.PurchaseAmount = line.PurchaseAmount.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            reply.Items.Add(item);
+        }
         return reply;
     }
 

@@ -25,6 +25,7 @@ CREATE TABLE dbo.[GoodsReceiptItem]
     [InputUnitId] uniqueidentifier NULL,
     [InputQuantity] decimal(18,6) NULL,
     [ConversionFactorSnapshot] decimal(18,6) NULL,
+    [PurchaseAmount] decimal(18,2) NULL,
     [RestaurantId] uniqueidentifier NULL
 );
 GO

@@ -55,6 +55,9 @@ echo "Applying CustomerDb upgrade: CustomerCreatedAt.sql"
 echo "Applying InventoryDb upgrade: InventoryCreatedAt.sql"
 "${sqlcmd[@]}" -d InventoryDb -i /init/upgrades/InventoryCreatedAt.sql
 
+echo "Applying InventoryDb upgrade: InventoryReceiptPurchaseAmount.sql"
+"${sqlcmd[@]}" -d InventoryDb -i /init/upgrades/InventoryReceiptPurchaseAmount.sql
+
 echo "Applying RestaurantDb upgrade: RestaurantRegistration.sql"
 "${sqlcmd[@]}" -d RestaurantDb -i /init/upgrades/RestaurantRegistration.sql
 
