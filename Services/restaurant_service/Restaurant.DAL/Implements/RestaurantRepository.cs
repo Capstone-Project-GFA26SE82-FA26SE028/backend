@@ -35,6 +35,22 @@ public sealed class RestaurantRepository(RestaurantDbContext db) : GenericReposi
             .ToDictionaryAsync(item => item.RestaurantId, item => item.RestaurantName, ct);
     }
 
+    public async Task<Dictionary<Guid, (string Name, string? LogoUrl)>> GetSummariesAsync(Guid[] ids, CancellationToken ct)
+    {
+        var rows = await _context.Restaurants.AsNoTracking()
+            .Where(item => ids.Contains(item.RestaurantId))
+            .Select(item => new
+            {
+                item.RestaurantId,
+                item.RestaurantName,
+                item.LogoUrl
+            })
+            .ToListAsync(ct);
+        return rows.ToDictionary(
+            item => item.RestaurantId,
+            item => (item.RestaurantName, string.IsNullOrWhiteSpace(item.LogoUrl) ? null : item.LogoUrl));
+    }
+
     public override IQueryable<Entity> GetAll()
     {
         return _context.Restaurants.Include(x => x.OpeningHours);

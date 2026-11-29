@@ -8,6 +8,8 @@ public interface IRestaurantService
 
     Task<Dictionary<Guid, string>> GetNames(Guid[] ids, CancellationToken ct);
 
+    Task<Dictionary<Guid, (string Name, string? LogoUrl)>> GetSummaries(Guid[] ids, CancellationToken ct);
+
     Task<PageResult<RestaurantDto>> Browse(ListQuery query, CancellationToken ct);
 
     Task<PageResult<RestaurantDto>> GetAll(ListQuery query, CancellationToken ct);

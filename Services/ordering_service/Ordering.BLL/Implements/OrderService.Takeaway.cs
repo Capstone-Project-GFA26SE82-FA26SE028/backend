@@ -4,6 +4,7 @@ using Ordering.BLL.Interfaces;
 using Ordering.Common.DTOs;
 using Ordering.Common.Exceptions;
 using Ordering.DAL.Models;
+using Shared.Common.Images;
 
 namespace Ordering.BLL.Implements;
 
@@ -117,15 +118,15 @@ public sealed partial class OrderService
         }, ct);
 
         // Persist order/key before contacting PayOS; timeouts retry the same order and provider code.
-        var current = await SynchronizeTakeaway(restaurantId, result.Order.OrderId, actor, "Create", ct);
-        return (MapTakeaway(current, actor), result.Created);
+        var (current, refundEvidence) = await SynchronizeTakeaway(restaurantId, result.Order.OrderId, actor, "Create", ct);
+        return (MapTakeaway(current, actor, refundEvidence), result.Created);
     }
 
     public async Task<OrderDTO> GetTakeawayById(Guid restaurantId, Guid id, CancellationToken ct)
     {
         var actor = await takeawayAccess.GetActorAsync(restaurantId, ct);
-        var order = await SynchronizeTakeaway(restaurantId, id, actor, "Refresh", ct);
-        return MapTakeaway(order, actor);
+        var (order, refundEvidence) = await SynchronizeTakeaway(restaurantId, id, actor, "Refresh", ct);
+        return MapTakeaway(order, actor, refundEvidence);
     }
 
     public async Task<List<OrderDTO>> GetAllTakeaway(Guid restaurantId, string? status, int page, int pageSize, CancellationToken ct)
@@ -259,8 +260,8 @@ public sealed partial class OrderService
             order.CancellationReason = reason.Trim();
             return true;
         }, ct);
-        var current = await SynchronizeTakeaway(restaurantId, id, actor, "Cancel", ct);
-        return MapTakeaway(current, actor);
+        var (current, refundEvidence) = await SynchronizeTakeaway(restaurantId, id, actor, "Cancel", ct);
+        return MapTakeaway(current, actor, refundEvidence);
     }
 
     public async Task<OrderDTO> CollectTakeaway(Guid restaurantId, Guid id, string version,
@@ -316,12 +317,22 @@ public sealed partial class OrderService
         return MapTakeaway(order, actor);
     }
 
-    public async Task<OrderDTO> VerifyTakeawayRefund(Guid restaurantId, Guid id, string reference, string evidence, CancellationToken ct)
+    public async Task<OrderDTO> VerifyTakeawayRefund(Guid restaurantId, Guid id, byte[] receiptImage, string? reference, CancellationToken ct)
     {
         var actor = await takeawayAccess.GetActorAsync(restaurantId, ct);
-        if (actor.RoleId != "cashier")
+        RequireCashier(actor);
+
+        if (receiptImage is null || receiptImage.Length == 0
+            || receiptImage.Length > CloudinaryImageStorage.MaxImageBytes
+            || !IsReceiptImage(receiptImage))
         {
-            throw new OrderingException(403, "Yêu cầu thu ngân được phân công tại nhà hàng.");
+            throw new OrderingException(400, "Vui lòng chọn ảnh biên lai hoàn tiền định dạng JPEG, PNG hoặc WebP có dung lượng tối đa 2 MiB.");
+        }
+
+        var normalizedReference = string.IsNullOrWhiteSpace(reference) ? string.Empty : reference.Trim();
+        if (normalizedReference.Length > 255)
+        {
+            throw new OrderingException(400, "Mã tham chiếu hoàn tiền không được vượt quá 255 ký tự.");
         }
 
         var found = await transaction.ExecuteAsync(() => FindTakeaway(restaurantId, id, actor, ct), ct);
@@ -330,13 +341,42 @@ public sealed partial class OrderService
             throw new OrderingException(409, "Chỉ được hoàn tiền cho đơn hàng đã hủy hoặc bị từ chối.");
         }
 
+        if (found.PaymentStatus != "RefundPending")
+        {
+            throw new OrderingException(409, "Chỉ có thể xác minh khoản hoàn tiền đang chờ xử lý.");
+        }
+
         if (string.IsNullOrEmpty(found.RefundAccountNumber))
         {
             throw new OrderingException(409, "Khách hàng chưa cung cấp tài khoản nhận hoàn tiền.");
         }
 
-        await takeawayPayments.ExecuteAsync(found, "VerifyRefund", "", reference, evidence, ct);
-        return MapTakeaway(await SynchronizeTakeaway(restaurantId, id, actor, "Refresh", ct), actor);
+        if (images is null)
+        {
+            throw new OrderingException(503, "Dịch vụ lưu trữ ảnh biên lai chưa được cấu hình.");
+        }
+
+        string evidenceUrl;
+        try
+        {
+            evidenceUrl = await images.UploadAsync(receiptImage, $"takeaway/refunds/{restaurantId:N}/{id:N}/{Guid.NewGuid():N}", ct);
+        }
+        catch (ImageStorageException error)
+        {
+            throw new OrderingException(error.StatusCode, error.Message);
+        }
+
+        var verified = await takeawayPayments.ExecuteAsync(found, "VerifyRefund", "", normalizedReference, evidenceUrl, ct);
+        var (synced, syncedEvidence) = await SynchronizeTakeaway(restaurantId, id, actor, "Refresh", ct);
+        return MapTakeaway(synced, actor, syncedEvidence ?? verified.RefundEvidence ?? evidenceUrl);
+    }
+
+    private static bool IsReceiptImage(byte[] image)
+    {
+        ReadOnlySpan<byte> bytes = image;
+        return bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })
+            || bytes.StartsWith(new byte[] { 255, 216, 255 })
+            || (bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes.Slice(8, 4).SequenceEqual("WEBP"u8));
     }
 
     public async Task ReconcileTakeaway(CancellationToken ct)
@@ -356,7 +396,7 @@ public sealed partial class OrderService
         }
     }
 
-    private async Task<Order> SynchronizeTakeaway(Guid restaurantId, Guid id, TakeawayActor actor, string action, CancellationToken ct)
+    private async Task<(Order Order, string? RefundEvidence)> SynchronizeTakeaway(Guid restaurantId, Guid id, TakeawayActor actor, string action, CancellationToken ct)
     {
         // Keep the order lock across payment synchronization so acceptance/cancellation cannot race locally.
         return await transaction.ExecuteAsync(async () =>
@@ -368,7 +408,7 @@ public sealed partial class OrderService
             }
             else if (order.Status != "PendingPayment")
             {
-                return order;
+                return (order, (string?)null);
             }
 
             if (action == "Create" && order.Status == "PendingPayment")
@@ -387,7 +427,7 @@ public sealed partial class OrderService
             order.PaymentStatus = payment.Status;
             order.CheckoutUrl = payment.CheckoutUrl!;
             order.RefundedAt = payment.RefundedAt?.UtcDateTime;
-            order.RefundReference = payment.RefundReference!;
+            order.RefundReference = payment.RefundReference;
             if (order.CancellationRequested && payment.Status is "Cancelled" or "RefundPending" or "Refunded")
             {
                 order.Status = order.RejectionRequested ? "Rejected" : "Cancelled";
@@ -413,7 +453,7 @@ public sealed partial class OrderService
                 }
             }
 
-            return order;
+            return (order, payment.RefundEvidence);
         }, ct);
     }
 
@@ -483,7 +523,7 @@ public sealed partial class OrderService
         orders.SetOriginalVersion(order, expected);
     }
 
-    private static OrderDTO MapTakeaway(Order order, TakeawayActor actor)
+    private static OrderDTO MapTakeaway(Order order, TakeawayActor actor, string? refundEvidence = null)
     {
         var result = Map(order);
         result.Source = "Customer";
@@ -497,6 +537,7 @@ public sealed partial class OrderService
         result.ReadyForPickupAt = order.ReadyForPickupAt.HasValue ? OrderingRules.Utc(order.ReadyForPickupAt.Value) : null;
         result.RefundedAt = order.RefundedAt.HasValue ? OrderingRules.Utc(order.RefundedAt.Value) : null;
         result.RefundReference = order.RefundReference;
+        result.RefundEvidence = string.IsNullOrWhiteSpace(refundEvidence) ? null : refundEvidence;
         return result;
     }
 }

@@ -2,9 +2,11 @@ using ApiGateway.DTOs.Ordering;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
+using Google.Protobuf;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Shared.Common.DTOs;
+using Shared.Common.Images;
 
 namespace ApiGateway.Controllers.Ordering;
 
@@ -170,19 +172,42 @@ public sealed class TakeawayOrderController(OrderGrpc.OrderGrpcClient client, IO
     }
 
     [HttpPost("{id:guid}/refund/verify")]
-    public Task<IActionResult> VerifyRefund(Guid restaurantId, Guid id, TakeawayActionDTO body, CancellationToken ct)
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(CloudinaryImageStorage.MaxImageBytes + 65536)]
+    [RequestFormLimits(MultipartBodyLengthLimit = CloudinaryImageStorage.MaxImageBytes + 65536)]
+    public Task<IActionResult> VerifyRefund(
+        Guid restaurantId,
+        Guid id,
+        IFormFile? file,
+        [FromForm] string? refundReference = null,
+        CancellationToken ct = default)
     {
-        return Execute(async () => Result(OrderingMapping.Map(await client.VerifyTakeawayRefundAsync(new TakeawayIdRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            OrderId = id.ToString(),
-            Version = body.Version ?? "",
-            Reason = body.Reason ?? "",
-            PickupCode = body.PickupCode ?? "",
-            HandoverConfirmed = body.HandoverConfirmed,
-            RefundReference = body.RefundReference ?? "",
-            RefundEvidence = body.RefundEvidence ?? ""
-        }, Options(ct)))), ct);
+            if (file is null || file.Length == 0 || file.Length > CloudinaryImageStorage.MaxImageBytes)
+            {
+                return BadRequest(new ResponseDTO(
+                    "Vui lòng chọn ảnh biên lai hoàn tiền định dạng JPEG, PNG hoặc WebP có dung lượng tối đa 2 MiB.",
+                    400));
+            }
+
+            using var stream = file.OpenReadStream();
+            var image = await ByteString.FromStreamAsync(stream, ct);
+            if (image.IsEmpty || image.Length > CloudinaryImageStorage.MaxImageBytes)
+            {
+                return BadRequest(new ResponseDTO(
+                    "Vui lòng chọn ảnh biên lai hoàn tiền định dạng JPEG, PNG hoặc WebP có dung lượng tối đa 2 MiB.",
+                    400));
+            }
+
+            return Result(OrderingMapping.Map(await client.VerifyTakeawayRefundAsync(new TakeawayIdRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                OrderId = id.ToString(),
+                RefundReference = refundReference?.Trim() ?? "",
+                RefundReceiptImage = image
+            }, Options(ct))));
+        }, ct);
     }
 
 }

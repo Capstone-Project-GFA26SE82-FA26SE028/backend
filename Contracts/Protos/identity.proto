@@ -84,6 +84,7 @@ message UserInfo {
   string restaurant_id = 11;
   bool provisioning_pending = 12;
   optional string restaurant_name = 13;
+  optional string restaurant_logo_url = 14;
 }
 
 service UserGrpc {

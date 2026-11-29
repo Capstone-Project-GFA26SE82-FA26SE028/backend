@@ -66,7 +66,7 @@ public sealed partial class UserManagementTests
         var restaurant = Guid.NewGuid();
         (await db.Users.FindAsync(memberId))!.RestaurantId = restaurant;
         await db.SaveChangesAsync();
-        var names = new QueryRestaurantNames(restaurant);
+        var names = new QueryRestaurantNames(restaurant, "https://res.cloudinary.com/demo/image/upload/logo.png");
         var service = new UserService(new UnitOfWork(db),
             Options.Create(new UserManagementSettings
             {
@@ -75,22 +75,80 @@ public sealed partial class UserManagementTests
         var result = await service.GetAll(adminId, 1, 20, null, default);
         var page = Assert.IsType<PagedResult<UserDTO>>(result.Result);
         Assert.Equal("Seoul", page.Items.Single(user => user.UserId == memberId).RestaurantName);
+        Assert.Equal("https://res.cloudinary.com/demo/image/upload/logo.png",
+            page.Items.Single(user => user.UserId == memberId).RestaurantLogoUrl);
         Assert.Null(page.Items.Single(user => user.UserId == adminId).RestaurantName);
+        Assert.Null(page.Items.Single(user => user.UserId == adminId).RestaurantLogoUrl);
         Assert.Equal(1, names.Calls);
         var detail = Assert.IsType<UserDTO>((await service.GetById(adminId, memberId, default)).Result);
         Assert.Equal("Seoul", detail.RestaurantName);
+        Assert.Equal("https://res.cloudinary.com/demo/image/upload/logo.png", detail.RestaurantLogoUrl);
         Assert.Equal(2, names.Calls);
     }
 
-    private sealed class QueryRestaurantNames(Guid restaurant) : IRestaurantNames
+    [Fact]
+    public async Task GetMeReturnsAssignedRestaurantNameAndLogoAndSurvivesLookupFailure()
+    {
+        var restaurant = Guid.NewGuid();
+        var logoUrl = "https://res.cloudinary.com/demo/image/upload/seoul-logo.png";
+        (await db.Users.FindAsync(memberId))!.RestaurantId = restaurant;
+        await db.SaveChangesAsync();
+        var names = new QueryRestaurantNames(restaurant, logoUrl);
+        var service = new UserService(new UnitOfWork(db),
+            Options.Create(new UserManagementSettings
+            {
+                AdminRoleIds = ["admin"]
+            }), restaurantNames: names);
+
+        var me = Assert.IsType<UserDTO>((await service.GetMe(memberId, default)).Result);
+        Assert.Equal(restaurant, me.RestaurantId);
+        Assert.Equal("Seoul", me.RestaurantName);
+        Assert.Equal(logoUrl, me.RestaurantLogoUrl);
+        Assert.Equal(1, names.Calls);
+
+        var admin = Assert.IsType<UserDTO>((await service.GetMe(adminId, default)).Result);
+        Assert.Null(admin.RestaurantId);
+        Assert.Null(admin.RestaurantName);
+        Assert.Null(admin.RestaurantLogoUrl);
+        Assert.Equal(1, names.Calls);
+
+        names.Fail = true;
+        var degraded = await service.GetMe(memberId, default);
+        Assert.Equal(200, degraded.StatusCode);
+        var degradedUser = Assert.IsType<UserDTO>(degraded.Result);
+        Assert.Equal(restaurant, degradedUser.RestaurantId);
+        Assert.Null(degradedUser.RestaurantName);
+        Assert.Null(degradedUser.RestaurantLogoUrl);
+    }
+
+    private sealed class QueryRestaurantNames(Guid restaurant, string? logoUrl = null) : IRestaurantNames
     {
         public int Calls { get; private set; }
+        public bool Fail { get; set; }
 
         public Task<IReadOnlyDictionary<Guid, string>> GetAsync(Guid[] ids, CancellationToken ct)
         {
+            if (Fail)
+            {
+                throw new InvalidOperationException("Restaurant service unavailable");
+            }
+
             Calls++;
             Assert.Equal(restaurant, Assert.Single(ids));
             return Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string> { [restaurant] = "Seoul" });
+        }
+
+        public Task<IReadOnlyDictionary<Guid, RestaurantSummary>> GetSummariesAsync(Guid[] ids, CancellationToken ct)
+        {
+            if (Fail)
+            {
+                throw new InvalidOperationException("Restaurant service unavailable");
+            }
+
+            Calls++;
+            Assert.Equal(restaurant, Assert.Single(ids));
+            return Task.FromResult<IReadOnlyDictionary<Guid, RestaurantSummary>>(
+                new Dictionary<Guid, RestaurantSummary> { [restaurant] = new("Seoul", logoUrl) });
         }
     }
 }

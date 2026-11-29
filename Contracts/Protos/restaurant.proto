@@ -489,7 +489,10 @@ message PaymentServiceRequestPage {
 }
 
 message RestaurantNamesRequest { repeated string restaurant_ids = 1; }
-message RestaurantNamesReply { map<string, string> names = 1; }
+message RestaurantNamesReply {
+  map<string, string> names = 1;
+  map<string, string> logo_urls = 2;
+}
 
 service StaffTransferReceiptGrpc {
   rpc Apply(StaffAssignmentTransferRequest) returns (StaffAssignmentTransferReply);

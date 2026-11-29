@@ -5,6 +5,7 @@ using Ordering.Common.Exceptions;
 using Ordering.Common.Settings;
 using Ordering.DAL.Interfaces;
 using Ordering.DAL.Models;
+using Shared.Common.Images;
 
 namespace Ordering.BLL.Implements;
 
@@ -19,7 +20,8 @@ public sealed partial class OrderService(
     TimeProvider clock,
     ICheckoutLockRepository checkouts,
     ITakeawayAccess takeawayAccess,
-    ITakeawayPaymentClient takeawayPayments) : IOrderService
+    ITakeawayPaymentClient takeawayPayments,
+    IImageStorage? images = null) : IOrderService
 {
     public async Task<(OrderDTO Order, bool Created)> Create(
         Guid sessionId,

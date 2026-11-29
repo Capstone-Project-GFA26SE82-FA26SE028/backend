@@ -47,7 +47,8 @@ public sealed class OnlinePaymentGrpcService(IOnlinePaymentService service, ICon
                 Amount = result.Amount.ToString(CultureInfo.InvariantCulture),
                 PaidAt = result.PaidAt?.ToString("O") ?? "",
                 RefundedAt = result.RefundedAt?.ToString("O") ?? "",
-                RefundReference = result.RefundReference ?? ""
+                RefundReference = result.RefundReference ?? "",
+                RefundEvidence = result.RefundEvidence ?? ""
             };
         }
         catch (PayOsClientException)

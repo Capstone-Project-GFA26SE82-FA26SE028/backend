@@ -20,11 +20,16 @@ public sealed class RestaurantGrpcService(IRestaurantService service) : Restaura
 
     public override async Task<RestaurantNamesReply> GetNames(RestaurantNamesRequest request, ServerCallContext context)
     {
-        var names = await service.GetNames(request.RestaurantIds.Select(ManagementMapping.Id).ToArray(), context.CancellationToken);
+        var summaries = await service.GetSummaries(request.RestaurantIds.Select(ManagementMapping.Id).ToArray(), context.CancellationToken);
         var reply = new RestaurantNamesReply();
-        foreach (var item in names)
+        foreach (var item in summaries)
         {
-            reply.Names.Add(item.Key.ToString(), item.Value);
+            var key = item.Key.ToString();
+            reply.Names.Add(key, item.Value.Name);
+            if (!string.IsNullOrWhiteSpace(item.Value.LogoUrl))
+            {
+                reply.LogoUrls.Add(key, item.Value.LogoUrl);
+            }
         }
 
         return reply;

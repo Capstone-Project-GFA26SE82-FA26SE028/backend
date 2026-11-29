@@ -125,6 +125,9 @@ services:
     environment:
       TableTransfer__ServiceKey: ${TABLE_TRANSFER_SERVICE_KEY:-${JWT_SECRET_KEY}}
       ASPNETCORE_ENVIRONMENT: Docker
+      Cloudinary__CloudName: ${CLOUDINARY_CLOUD_NAME:-dworxzse0}
+      Cloudinary__ApiKey: ${CLOUDINARY_API_KEY:?Set Cloudinary API key in external .env}
+      Cloudinary__ApiSecret: ${CLOUDINARY_API_SECRET:?Set Cloudinary API secret in external .env}
       StaffProvisioning__ServiceKey: ${STAFF_PROVISIONING_SERVICE_KEY:-${JWT_SECRET_KEY}}
       Notifications__ServiceKey: ${NOTIFICATION_SERVICE_KEY:-${JWT_SECRET_KEY}}
       GrpcServices__Identity: http://identity:5001

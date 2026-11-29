@@ -43,6 +43,7 @@ public sealed class TakeawayPaymentClient(OnlinePaymentGrpc.OnlinePaymentGrpcCli
         return new TakeawayPaymentResult(result.Status, string.IsNullOrEmpty(result.CheckoutUrl) ? null : result.CheckoutUrl,
             DateTimeOffset.TryParse(result.PaidAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var paid) ? paid : null,
             DateTimeOffset.TryParse(result.RefundedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var refunded) ? refunded : null,
-            string.IsNullOrEmpty(result.RefundReference) ? null : result.RefundReference);
+            string.IsNullOrEmpty(result.RefundReference) ? null : result.RefundReference,
+            string.IsNullOrEmpty(result.RefundEvidence) ? null : result.RefundEvidence);
     }
 }

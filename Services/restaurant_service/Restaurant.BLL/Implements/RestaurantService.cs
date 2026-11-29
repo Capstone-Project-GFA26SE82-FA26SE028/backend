@@ -20,6 +20,16 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
         return repository.GetNamesAsync(ids.Distinct().ToArray(), ct);
     }
 
+    public Task<Dictionary<Guid, (string Name, string? LogoUrl)>> GetSummaries(Guid[] ids, CancellationToken ct)
+    {
+        if (ids.Length > 100 || ids.Any(id => id == Guid.Empty))
+        {
+            throw new ManagementException(400, "Chỉ tra cứu tối đa 100 mã nhà hàng hợp lệ.");
+        }
+
+        return repository.GetSummariesAsync(ids.Distinct().ToArray(), ct);
+    }
+
     public async Task<PageResult<RestaurantDto>> Browse(ListQuery query, CancellationToken ct)
     {
         ManagementValidation.Query(query);

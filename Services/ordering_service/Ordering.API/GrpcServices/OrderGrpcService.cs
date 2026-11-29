@@ -109,8 +109,12 @@ public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrp
 
     public override async Task<OrderInfo> VerifyTakeawayRefund(TakeawayIdRequest request, ServerCallContext context)
     {
-        return OrderingMapping.Map(await service.VerifyTakeawayRefund(Guid.Parse(request.RestaurantId),
-            Guid.Parse(request.OrderId), request.RefundReference, request.RefundEvidence, context.CancellationToken));
+        return OrderingMapping.Map(await service.VerifyTakeawayRefund(
+            Guid.Parse(request.RestaurantId),
+            Guid.Parse(request.OrderId),
+            request.RefundReceiptImage.ToByteArray(),
+            request.RefundReference,
+            context.CancellationToken));
     }
 
     public override async Task<CreateOrderReply> Create(CreateOrderRequest request, ServerCallContext context)
