@@ -8,7 +8,8 @@ using Entity = Restaurant.DAL.Models.Restaurant;
 namespace Restaurant.BLL.Implements;
 
 public sealed partial class RestaurantService(IRestaurantRepository repository, IManagementTransaction transaction,
-    IManagementAccess access, Shared.Common.Images.IImageStorage? images = null) : IRestaurantService
+    IManagementAccess access, Shared.Common.Images.IImageStorage? images = null,
+    IStaffIdentity? staffIdentity = null, IRestaurantStaffRepository? restaurantStaff = null) : IRestaurantService
 {
     public Task<Dictionary<Guid, string>> GetNames(Guid[] ids, CancellationToken ct)
     {
@@ -104,7 +105,7 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
 
     internal void CreateFromRegistration(Guid id, RestaurantWriteDto body)
     {
-        var validated = ValidateWrite(body, false);
+        var validated = ValidateWrite(body, false, allowRegistrationLogoUrl: true);
         var item = new Entity
         {
             RestaurantId = id
@@ -119,16 +120,23 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
     }
 
     private static (string Name, string Address, string Hotline, string? TaxCode, string? LogoUrl,
-        string TimeZone, List<OpeningHour> Hours) ValidateWrite(RestaurantWriteDto body, bool forUpdate)
+        string TimeZone, List<OpeningHour> Hours) ValidateWrite(RestaurantWriteDto body, bool forUpdate,
+        bool allowRegistrationLogoUrl = false)
     {
         var name = ManagementValidation.Required(body.RestaurantName, 255, "Tên nhà hàng");
         var address = ManagementValidation.Required(body.Address, 500, "Địa chỉ");
         var hotline = ManagementValidation.Required(body.Hotline, 20, "Hotline");
         var taxCode = ManagementValidation.Optional(body.TaxCode, 50, "Mã số thuế");
         var logo = ManagementValidation.Optional(body.LogoUrl, 2048, "Đường dẫn Logo");
-        if (!forUpdate && logo is not null)
+        if (!forUpdate && !allowRegistrationLogoUrl && logo is not null)
         {
             throw LogoUploadRequired();
+        }
+
+        if (allowRegistrationLogoUrl && logo is not null
+            && (!Uri.TryCreate(logo, UriKind.Absolute, out var logoUri) || logoUri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ManagementException(400, "Đường dẫn ảnh đại diện nhà hàng không hợp lệ.");
         }
 
         var zone = ManagementValidation.Required(body.TimeZone, 100, "Múi giờ");

@@ -16,11 +16,11 @@ public sealed class RestaurantLogoController(RestaurantGrpc.RestaurantGrpcClient
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(CloudinaryImageStorage.MaxImageBytes + 65536)]
     [RequestFormLimits(MultipartBodyLengthLimit = CloudinaryImageStorage.MaxImageBytes + 65536)]
-    public Task<IActionResult> Upload(Guid id, IFormFile file, CancellationToken ct)
+    public Task<IActionResult> Upload(Guid id, IFormFile? file, CancellationToken ct)
     {
         return Execute(async () =>
         {
-            if (file.Length == 0 || file.Length > CloudinaryImageStorage.MaxImageBytes)
+            if (file is null || file.Length == 0 || file.Length > CloudinaryImageStorage.MaxImageBytes)
             {
                 return BadRequest(new ResponseDTO("Chọn logo JPEG, PNG hoặc WebP hợp lệ, tối đa 2 MiB.", 400));
             }

@@ -535,6 +535,7 @@ message RestaurantRegistrationCreateRequest {
   string phone_number = 6;
   bytes business_certificate_image = 7;
   bytes food_safety_certificate_image = 8;
+  bytes logo_image = 9;
 }
 message RestaurantRegistrationReceipt {
   string registration_id = 1;

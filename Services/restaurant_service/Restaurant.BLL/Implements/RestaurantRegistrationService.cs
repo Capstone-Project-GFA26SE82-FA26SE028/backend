@@ -12,14 +12,20 @@ namespace Restaurant.BLL.Implements;
 public sealed class RestaurantRegistrationService(IRestaurantRegistrationRepository registrations,
     IRestaurantStaffRepository staff, IManagementTransaction transaction, RestaurantService restaurants,
     IStaffIdentity identity, IRestaurantApplicantClient applicants, IRestaurantRegistrationDocuments documents,
-    TimeProvider clock)
+    TimeProvider clock, IImageStorage? images = null)
 {
     public async Task<RestaurantRegistration> Create(Guid id, RestaurantWriteDto restaurant,
-        RestaurantApplicantCredentials credentials, byte[] businessImage, byte[] safetyImage, CancellationToken ct)
+        RestaurantApplicantCredentials credentials, byte[] businessImage, byte[] safetyImage, byte[] logoImage, CancellationToken ct)
     {
         RestaurantService.ValidateRegistration(restaurant);
         ValidateDocument(businessImage);
         ValidateDocument(safetyImage);
+        ValidateLogo(logoImage);
+        if (images is null)
+        {
+            throw new ManagementException(503, "Dịch vụ tải logo chưa được cấu hình.");
+        }
+
         var applicant = await applicants.Reserve(id, credentials, ct);
         var existing = await registrations.GetForApplicantAsync(applicant.UserId, ct);
         if (existing is not null)
@@ -29,6 +35,17 @@ public sealed class RestaurantRegistrationService(IRestaurantRegistrationReposit
 
         var businessAsset = await documents.UploadAsync(businessImage, DocumentPath(id, "business", businessImage), ct);
         var safetyAsset = await documents.UploadAsync(safetyImage, DocumentPath(id, "food-safety", safetyImage), ct);
+        string logoUrl;
+        try
+        {
+            logoUrl = await images.UploadAsync(logoImage, LogoPath(id, logoImage), ct);
+        }
+        catch (ImageStorageException error)
+        {
+            throw new ManagementException(error.StatusCode, error.Message);
+        }
+
+        restaurant.LogoUrl = logoUrl;
         var registration = new RestaurantRegistration
         {
             RegistrationId = id,
@@ -165,6 +182,27 @@ public sealed class RestaurantRegistrationService(IRestaurantRegistrationReposit
     private static string DocumentPath(Guid id, string kind, byte[] contents)
     {
         return $"restaurant/registrations/{id:N}/{kind}-{Convert.ToHexString(SHA256.HashData(contents)).ToLowerInvariant()}";
+    }
+
+    private static string LogoPath(Guid id, byte[] contents)
+    {
+        return $"restaurant/logos/registration-{id:N}-{Convert.ToHexString(SHA256.HashData(contents)).ToLowerInvariant()[..16]}";
+    }
+
+    private static void ValidateLogo(byte[] image)
+    {
+        if (image.Length > 0 && image.Length <= CloudinaryImageStorage.MaxImageBytes)
+        {
+            ReadOnlySpan<byte> bytes = image;
+            if (bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })
+                || bytes.StartsWith(new byte[] { 255, 216, 255 })
+                || (bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes.Slice(8, 4).SequenceEqual("WEBP"u8)))
+            {
+                return;
+            }
+        }
+
+        throw new ManagementException(400, "Ảnh đại diện nhà hàng cần định dạng JPEG, PNG hoặc WebP, tối đa 2 MiB.");
     }
 
     private static string ValidateDocument(byte[] image)

@@ -7,7 +7,7 @@ public sealed partial class RestaurantService
 {
     public async Task<string> UploadLogo(Guid id, byte[] image, CancellationToken ct)
     {
-        await access.RequireAdmin(ct);
+        await RequireLogoAccess(id, false, ct);
         if (id == Guid.Empty)
         {
             throw new ManagementException(400, "ID nhà hàng không hợp lệ.");
@@ -38,7 +38,7 @@ public sealed partial class RestaurantService
             throw new ManagementException(error.StatusCode, error.Message);
         }
 
-        await access.RevalidateAdmin(ct);
+        await RequireLogoAccess(id, true, ct);
         return await transaction.ExecuteAsync(async () =>
         {
             var item = await repository.LockAsync(id, ct)
@@ -46,6 +46,57 @@ public sealed partial class RestaurantService
             item.LogoUrl = url;
             return url;
         }, ct);
+    }
+
+    private async Task RequireLogoAccess(Guid restaurantId, bool revalidate, CancellationToken ct)
+    {
+        try
+        {
+            if (revalidate)
+            {
+                await access.RevalidateAdmin(ct);
+            }
+            else
+            {
+                await access.RequireAdmin(ct);
+            }
+
+            return;
+        }
+        catch (ManagementException exception) when (exception.StatusCode == 403)
+        {
+            if (staffIdentity is null || restaurantStaff is null)
+            {
+                throw;
+            }
+        }
+        catch (Exception exception) when (IsGrpcPermissionDenied(exception))
+        {
+            if (staffIdentity is null || restaurantStaff is null)
+            {
+                throw;
+            }
+        }
+
+        var actor = await staffIdentity.GetCurrentAsync(ct);
+        if (actor.IsAdministrator)
+        {
+            return;
+        }
+
+        if (restaurantId == Guid.Empty
+            || !string.Equals(actor.RoleId, "admin", StringComparison.Ordinal)
+            || (actor.RestaurantId.HasValue && actor.RestaurantId.Value != restaurantId)
+            || !await restaurantStaff.IsActiveAsync(restaurantId, actor.UserId, ct))
+        {
+            throw new ManagementException(403, "Chỉ quản trị viên nền tảng hoặc chủ nhà hàng được phân công mới có quyền đổi ảnh đại diện nhà hàng.");
+        }
+    }
+
+    private static bool IsGrpcPermissionDenied(Exception exception)
+    {
+        return exception.GetType().FullName == "Grpc.Core.RpcException"
+            && string.Equals(exception.GetType().GetProperty("StatusCode")?.GetValue(exception)?.ToString(), "PermissionDenied", StringComparison.Ordinal);
     }
 
     private static bool IsLogoImage(byte[] image)

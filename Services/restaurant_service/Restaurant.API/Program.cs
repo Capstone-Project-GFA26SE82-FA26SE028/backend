@@ -9,7 +9,7 @@ builder.Services.AddGrpc(options =>
     options.Interceptors.Add<Restaurant.API.Management.ManagementInterceptor>();
 }).AddServiceOptions<Restaurant.API.GrpcServices.RestaurantRegistrationGrpcService>(options =>
 {
-    options.MaxReceiveMessageSize = 2 * Shared.Common.Images.CloudinaryImageStorage.MaxImageBytes + 65536;
+    options.MaxReceiveMessageSize = 3 * Shared.Common.Images.CloudinaryImageStorage.MaxImageBytes + 131072;
 });
 builder.Services.AddHttpContextAccessor();
 builder.Services.Configure<Restaurant.Common.Settings.BillingReadSettings>(builder.Configuration.GetSection("BillingRead"));

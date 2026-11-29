@@ -23,7 +23,8 @@ public sealed class RestaurantRegistrationGrpcService(RestaurantRegistrationServ
 
         var data = await service.Create(ManagementMapping.Id(request.RegistrationId), ManagementMapping.ToDto(request.Restaurant),
             new RestaurantApplicantCredentials(request.Email, request.Password, request.FullName, request.PhoneNumber),
-            request.BusinessCertificateImage.ToByteArray(), request.FoodSafetyCertificateImage.ToByteArray(), context.CancellationToken);
+            request.BusinessCertificateImage.ToByteArray(), request.FoodSafetyCertificateImage.ToByteArray(),
+            request.LogoImage.ToByteArray(), context.CancellationToken);
         return Receipt(data);
     }
 
@@ -87,6 +88,7 @@ public sealed class RestaurantRegistrationGrpcService(RestaurantRegistrationServ
                 Address = details.Address,
                 Hotline = details.Hotline,
                 TaxCode = details.TaxCode,
+                LogoUrl = details.LogoUrl,
                 TimeZone = details.TimeZone,
                 OpeningHours = details.OpeningHours
             }),
