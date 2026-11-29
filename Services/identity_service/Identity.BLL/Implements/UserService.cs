@@ -95,7 +95,14 @@ public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserMan
     public async Task<ResponseDTO> GetMe(Guid actorId, CancellationToken ct)
     {
         var user = await unitOfWork.UserRepo.FindUserAsync(actorId, ct);
-        return user is null ? Missing() : new("Thành công.", 200, true, Map(user));
+        if (user is null)
+        {
+            return Missing();
+        }
+
+        var result = Map(user);
+        await FillRestaurantNames([result], ct);
+        return new("Thành công.", 200, true, result);
     }
 
     public async Task<ResponseDTO> UpdateMe(Guid actorId, UpdateProfileDTO request, CancellationToken ct)
@@ -178,13 +185,7 @@ public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserMan
             return Forbidden();
         }
 
-        var response = await GetMe(userId, ct);
-        if (response.Result is UserDTO user)
-        {
-            await FillRestaurantNames([user], ct);
-        }
-
-        return response;
+        return await GetMe(userId, ct);
     }
 
     public async Task<ResponseDTO> SetStatus(Guid actorId, Guid userId, bool isActive, CancellationToken ct)
@@ -384,10 +385,33 @@ public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserMan
         }
 
         var ids = users.Where(user => user.RestaurantId.HasValue).Select(user => user.RestaurantId!.Value).Distinct().ToArray();
-        var names = await restaurantNames.GetAsync(ids, ct);
+        if (ids.Length == 0)
+        {
+            return;
+        }
+
+        IReadOnlyDictionary<Guid, RestaurantSummary> summaries;
+        try
+        {
+            summaries = await restaurantNames.GetSummariesAsync(ids, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return;
+        }
+
         foreach (var user in users)
         {
-            user.RestaurantName = user.RestaurantId.HasValue ? names.GetValueOrDefault(user.RestaurantId.Value) : null;
+            if (user.RestaurantId.HasValue && summaries.TryGetValue(user.RestaurantId.Value, out var summary))
+            {
+                user.RestaurantName = summary.Name;
+                user.RestaurantLogoUrl = string.IsNullOrWhiteSpace(summary.LogoUrl) ? null : summary.LogoUrl;
+            }
+            else
+            {
+                user.RestaurantName = null;
+                user.RestaurantLogoUrl = null;
+            }
         }
     }
 

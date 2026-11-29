@@ -6,6 +6,7 @@ public class UserDTO
 
     public Guid? RestaurantId { get; set; }
     public string? RestaurantName { get; set; }
+    public string? RestaurantLogoUrl { get; set; }
 
     public string UserId { get; set; } = string.Empty;
     public string RoleId { get; set; } = string.Empty;

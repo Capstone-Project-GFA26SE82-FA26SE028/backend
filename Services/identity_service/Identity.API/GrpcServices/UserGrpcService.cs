@@ -165,6 +165,11 @@ public sealed partial class UserGrpcService(IUserService users, IRoleService rol
             info.RestaurantName = user.RestaurantName;
         }
 
+        if (user.RestaurantLogoUrl is not null)
+        {
+            info.RestaurantLogoUrl = user.RestaurantLogoUrl;
+        }
+
         if (user.FullName is not null)
         {
             info.FullName = user.FullName;
