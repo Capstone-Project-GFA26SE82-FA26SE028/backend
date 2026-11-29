@@ -101,6 +101,7 @@ public sealed class OrderDTO
     public DateTimeOffset? ReadyForPickupAt { get; set; }
     public DateTimeOffset? RefundedAt { get; set; }
     public string? RefundReference { get; set; }
+    public string? RefundEvidence { get; set; }
     public bool CancellationRequested { get; set; }
     public Guid? RestaurantId { get; set; }
     public Guid OrderId { get; set; }

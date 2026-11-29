@@ -85,15 +85,21 @@ public sealed class OnlinePaymentService(IOnlinePaymentRepository payments, IPay
                     throw new BillingException(403, "Chỉ thu ngân được phân công mới được xác minh hoàn tiền.");
                 }
 
-                if (string.IsNullOrWhiteSpace(command.Reference) || command.Reference.Length > 255
-                    || command.Evidence.Length > 2048 || !Uri.TryCreate(command.Evidence, UriKind.Absolute, out var evidence)
-                    || evidence.Scheme != "https")
+                var normalizedReference = string.IsNullOrWhiteSpace(command.Reference)
+                    ? null
+                    : command.Reference.Trim();
+                var normalizedEvidence = command.Evidence?.Trim() ?? string.Empty;
+                if ((normalizedReference is not null && normalizedReference.Length > 255)
+                    || string.IsNullOrWhiteSpace(normalizedEvidence)
+                    || normalizedEvidence.Length > 2048
+                    || !Uri.TryCreate(normalizedEvidence, UriKind.Absolute, out var evidence)
+                    || evidence.Scheme != Uri.UriSchemeHttps)
                 {
-                    throw new BillingException(400, "Vui lòng cung cấp mã tham chiếu hoàn tiền ngân hàng và đường dẫn HTTPS đến minh chứng.");
+                    throw new BillingException(400, "Vui lòng cung cấp minh chứng hoàn tiền hợp lệ.");
                 }
 
-                if (payment.Status == "Refunded" && payment.RefundReference == command.Reference
-                    && payment.RefundEvidence == command.Evidence)
+                if (payment.Status == "Refunded" && payment.RefundReference == normalizedReference
+                    && payment.RefundEvidence == normalizedEvidence)
                 {
                     return Map(payment);
                 }
@@ -103,8 +109,8 @@ public sealed class OnlinePaymentService(IOnlinePaymentRepository payments, IPay
                     throw new BillingException(409, "Chỉ có thể xác minh khoản hoàn tiền đang chờ xử lý.");
                 }
 
-                payment.RefundReference = command.Reference;
-                payment.RefundEvidence = command.Evidence;
+                payment.RefundReference = normalizedReference;
+                payment.RefundEvidence = normalizedEvidence;
                 payment.RefundVerifiedBy = actor.UserId;
                 payment.RefundedAt = clock.GetUtcNow().UtcDateTime;
                 payment.Status = "Refunded";
@@ -231,6 +237,6 @@ public sealed class OnlinePaymentService(IOnlinePaymentRepository payments, IPay
     private static OnlinePaymentDTO Map(OnlinePayment payment)
     {
         return new OnlinePaymentDTO(payment.Status, payment.CheckoutUrl, payment.Amount,
-            payment.PaidAt, payment.RefundedAt, payment.RefundReference);
+            payment.PaidAt, payment.RefundedAt, payment.RefundReference, payment.RefundEvidence);
     }
 }

@@ -51,7 +51,6 @@ internal static class ReportPaymentValidation
     {
         return OnlineSale(payment) && payment.Status == "Refunded" && payment.RefundedAt >= payment.PaidAt
             && payment.RefundVerifiedBy is Guid actor && actor != Guid.Empty
-            && !string.IsNullOrWhiteSpace(payment.RefundReference)
             && Uri.TryCreate(payment.RefundEvidence, UriKind.Absolute, out var evidence)
             && evidence.Scheme == Uri.UriSchemeHttps;
     }

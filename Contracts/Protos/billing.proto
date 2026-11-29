@@ -461,6 +461,7 @@ message OnlinePaymentRequest {
 message OnlinePaymentReply {
   string status = 1; string checkout_url = 2; string amount = 3;
   string paid_at = 4; string refunded_at = 5; string refund_reference = 6;
+  string refund_evidence = 7;
 }
 
 service PaymentProviderConfigGrpc {

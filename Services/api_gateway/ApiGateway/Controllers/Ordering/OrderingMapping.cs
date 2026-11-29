@@ -126,6 +126,7 @@ internal static class OrderingMapping
             CheckoutUrl = string.IsNullOrEmpty(value.CheckoutUrl) ? null : value.CheckoutUrl,
             CancellationReason = string.IsNullOrEmpty(value.CancellationReason) ? null : value.CancellationReason,
             RefundReference = string.IsNullOrEmpty(value.RefundReference) ? null : value.RefundReference,
+            RefundEvidence = string.IsNullOrEmpty(value.RefundEvidence) ? null : value.RefundEvidence,
             ReadyForPickupAt = string.IsNullOrEmpty(value.ReadyForPickupAt) ? null : DateTimeOffset.Parse(value.ReadyForPickupAt, CultureInfo.InvariantCulture),
             RefundedAt = string.IsNullOrEmpty(value.RefundedAt) ? null : DateTimeOffset.Parse(value.RefundedAt, CultureInfo.InvariantCulture),
             CancellationRequested = value.CancellationRequested,

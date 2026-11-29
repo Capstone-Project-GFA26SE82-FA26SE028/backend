@@ -8,6 +8,7 @@ using Ordering.Common.Exceptions;
 using Ordering.Common.Settings;
 using Ordering.DAL.Implements;
 using Ordering.DAL.Models;
+using Shared.Common.Images;
 using Shared.Persistence.UnitOfWorks;
 using Xunit;
 
@@ -354,7 +355,7 @@ public sealed class OrderingFlowTests
         Assert.Equal(50, takeawayTask.Priority);
     }
 
-    internal sealed class Fixture : IOrderingAccess, ICatalogOrderClient, ITakeawayAccess, ITakeawayPaymentClient, IDisposable
+    internal sealed class Fixture : IOrderingAccess, ICatalogOrderClient, ITakeawayAccess, ITakeawayPaymentClient, IImageStorage, IDisposable
     {
         private readonly SqliteConnection connection = new("Data Source=:memory:");
         public TestDb Db { get; }
@@ -395,7 +396,7 @@ public sealed class OrderingFlowTests
             var transaction = new OrderingTransaction(new UnitOfWork<OrderingDbContext>(Db));
             Carts = new CartService(carts, transaction, this, this, TimeProvider.System, this, new CheckoutLockRepository(Db));
             Orders = new OrderService(new OrderRepository(Db), carts, new KitchenTaskRepository(Db),
-                transaction, this, this, Options.Create(new OrderingSettings()), TimeProvider.System, new CheckoutLockRepository(Db), this, this);
+                transaction, this, this, Options.Create(new OrderingSettings()), TimeProvider.System, new CheckoutLockRepository(Db), this, this, this);
         }
 
         public Guid CustomerUser { get; set; } = Guid.NewGuid();
@@ -403,6 +404,30 @@ public sealed class OrderingFlowTests
         public string PaymentState { get; set; } = "Pending";
         public int PaymentCalls { get; private set; }
         public bool PaymentUnavailable { get; set; }
+        public int ImageUploads { get; private set; }
+        public int? ImageUploadErrorStatus { get; set; }
+        public string? LastUploadedPublicId { get; private set; }
+        public string? LastRefundReference { get; private set; }
+        public string? LastRefundEvidence { get; private set; }
+        public string? StoredRefundEvidence { get; private set; }
+        public string? StoredRefundReference { get; private set; }
+
+        public Task<string> UploadAsync(byte[] image, string publicId, CancellationToken ct)
+        {
+            if (ImageUploadErrorStatus.HasValue)
+            {
+                throw new ImageStorageException(ImageUploadErrorStatus.Value, "Không thể tải ảnh biên lai lên Cloudinary.");
+            }
+
+            ImageUploads++;
+            LastUploadedPublicId = publicId;
+            return Task.FromResult($"https://res.cloudinary.com/demo/image/upload/{publicId}.png");
+        }
+
+        public Task<byte[]> ReadAsync(string url, CancellationToken ct)
+        {
+            return Task.FromResult(Array.Empty<byte>());
+        }
 
         public Task<Guid> RequireCustomerAsync(CancellationToken ct)
         {
@@ -442,11 +467,17 @@ public sealed class OrderingFlowTests
             if (action == "VerifyRefund")
             {
                 PaymentState = "Refunded";
+                LastRefundReference = reference;
+                LastRefundEvidence = evidence;
+                StoredRefundReference = string.IsNullOrWhiteSpace(reference) ? null : reference;
+                StoredRefundEvidence = string.IsNullOrWhiteSpace(evidence) ? null : evidence;
             }
 
             return Task.FromResult(new TakeawayPaymentResult(PaymentState, "https://pay.example/order",
                 PaymentState == "Paid" ? DateTimeOffset.UtcNow : null,
-                PaymentState == "Refunded" ? DateTimeOffset.UtcNow : null, null));
+                PaymentState == "Refunded" ? DateTimeOffset.UtcNow : null,
+                StoredRefundReference,
+                StoredRefundEvidence));
         }
 
         public List<SelectionDTO> Lines()

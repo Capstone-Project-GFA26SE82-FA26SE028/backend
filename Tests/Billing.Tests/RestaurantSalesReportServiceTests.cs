@@ -299,6 +299,24 @@ public sealed class RestaurantSalesReportServiceTests
     }
 
     [Fact]
+    public async Task RefundedStatusWithReceiptEvidenceAndNoReferenceCountsAsVerifiedRefund()
+    {
+        var fixture = new Fixture();
+        var payment = Online(fixture.RestaurantId, At(3));
+        payment.Status = "Refunded";
+        payment.RefundedAt = At(4);
+        payment.RefundVerifiedBy = Guid.NewGuid();
+        payment.RefundReference = null;
+        payment.RefundEvidence = "https://res.cloudinary.com/demo/image/upload/takeaway/refunds/receipt.png";
+        fixture.Repository.Online.Add(payment);
+        var result = await fixture.Get();
+        Assert.Equal(50m, result.Totals.Collections.Amount);
+        Assert.Equal(50m, result.Totals.Refunds.KnownAmount);
+        Assert.Equal(0m, result.Totals.NetCollections.KnownAmount);
+        Assert.DoesNotContain(result.Warnings, value => value.Code == "UnverifiedRefundRecords");
+    }
+
+    [Fact]
     public async Task SalesBreakdownsPartitionCollectionsAndRefundsWithoutAssigningOnlineToAShift()
     {
         var fixture = new Fixture();

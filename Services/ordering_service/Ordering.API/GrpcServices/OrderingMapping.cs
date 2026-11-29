@@ -158,6 +158,7 @@ internal static class OrderingMapping
             CheckoutUrl = value.CheckoutUrl ?? string.Empty,
             CancellationReason = value.CancellationReason ?? string.Empty,
             RefundReference = value.RefundReference ?? string.Empty,
+            RefundEvidence = value.RefundEvidence ?? string.Empty,
             ReadyForPickupAt = value.ReadyForPickupAt?.ToString("O") ?? string.Empty,
             RefundedAt = value.RefundedAt?.ToString("O") ?? string.Empty,
             CancellationRequested = value.CancellationRequested,
