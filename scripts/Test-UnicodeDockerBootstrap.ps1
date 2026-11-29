@@ -119,7 +119,8 @@ try {
     Initialize $legacyTag
     Seed $legacyTag
     Query 'InventoryDb' "IF EXISTS(SELECT 1 FROM dbo.Ingredient WHERE IngredientCode='RICE' AND IngredientName LIKE N'$riceNamePrefix') THROW 51000,'Legacy fixture did not reproduce ANSI loss.',1; PRINT 'PASS reproduced VARCHAR loss';" | Write-Output
-    # Exercise dependent objects as well as the repository baseline (which has no text indexes on these columns).
+    # Compare both the default fill factor and an explicitly configured value after upgrade.
+    Query 'InventoryDb' 'CREATE INDEX IX_UnicodeTest_DefaultFillFactor ON dbo.Ingredient(IngredientName);' | Out-Null
     Query 'InventoryDb' "CREATE UNIQUE INDEX IX_UnicodeTest_Name ON dbo.Ingredient(IngredientName DESC) INCLUDE(BaseUnit) WHERE IsActive=1 WITH(FILLFACTOR=90); ALTER TABLE dbo.Ingredient ADD CONSTRAINT DF_UnicodeTest_Name DEFAULT ('Legacy') FOR IngredientName; ALTER TABLE dbo.Ingredient ADD CONSTRAINT CK_UnicodeTest_Name CHECK (LEN(IngredientName)>0);" | Out-Null
     $constraintsSql = "SET NOCOUNT ON; SELECT CONCAT(OBJECT_NAME(parent_object_id),N'|',name,N'|',definition) FROM sys.default_constraints UNION ALL SELECT CONCAT(OBJECT_NAME(parent_object_id),N'|',name,N'|',definition,N'|',is_not_trusted,N'|',is_disabled) FROM sys.check_constraints ORDER BY 1;"
     $constraints = @{}
@@ -151,7 +152,7 @@ try {
     Seed $tag
     Write-Output 'PASS legacy upgrade, unchanged values/rows/indexes, repeat initializer and seed'
 
-    Query 'InventoryDb' "DROP INDEX IX_UnicodeTest_Name ON dbo.Ingredient; ALTER TABLE dbo.Ingredient DROP CONSTRAINT DF_UnicodeTest_Name, CK_UnicodeTest_Name;" | Out-Null
+    Query 'InventoryDb' "DROP INDEX IX_UnicodeTest_DefaultFillFactor ON dbo.Ingredient; DROP INDEX IX_UnicodeTest_Name ON dbo.Ingredient; ALTER TABLE dbo.Ingredient DROP CONSTRAINT DF_UnicodeTest_Name, CK_UnicodeTest_Name;" | Out-Null
 
     # Fail safely on a custom dependency; the script must not silently drop user statistics.
     Query 'InventoryDb' "ALTER TABLE dbo.Ingredient ALTER COLUMN IngredientName varchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL; CREATE STATISTICS UserUnicodeTest ON dbo.Ingredient(IngredientName);" | Out-Null

@@ -135,7 +135,7 @@ BEGIN TRY
         +N' ('+keys.Columns+N')'+CASE WHEN included.Columns IS NULL THEN N'' ELSE N' INCLUDE ('+included.Columns+N')' END
         +CASE WHEN i.has_filter=1 THEN N' WHERE '+i.filter_definition ELSE N'' END
         +N' WITH (PAD_INDEX='+CASE WHEN i.is_padded=1 THEN N'ON' ELSE N'OFF' END
-        +N', FILLFACTOR='+CONVERT(nvarchar(3),i.fill_factor)
+        +CASE WHEN i.fill_factor=0 THEN N'' ELSE N', FILLFACTOR='+CONVERT(nvarchar(3),i.fill_factor) END
         +N', IGNORE_DUP_KEY='+CASE WHEN i.ignore_dup_key=1 THEN N'ON' ELSE N'OFF' END
         +N', STATISTICS_NORECOMPUTE='+CASE WHEN s.no_recompute=1 THEN N'ON' ELSE N'OFF' END
         +N', ALLOW_ROW_LOCKS='+CASE WHEN i.allow_row_locks=1 THEN N'ON' ELSE N'OFF' END
