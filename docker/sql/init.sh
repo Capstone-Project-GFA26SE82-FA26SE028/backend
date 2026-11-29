@@ -41,7 +41,7 @@ for upgrade in BillingCashRegisterRestaurant.sql BillingBillRestaurant.sql Billi
     "${sqlcmd[@]}" -d BillingDb -i "/init/upgrades/$upgrade"
 done
 for upgrade in OrderingCheckoutLock.sql OrderingRefundAccount.sql OrderingCancellationRequest.sql \
-    OrderingTableTransfer.sql OrderingCreatedAt.sql NotificationOutbox.sql; do
+    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingCookingCost.sql NotificationOutbox.sql; do
     echo "Applying OrderingDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d OrderingDb -i "/init/upgrades/$upgrade"
 done
@@ -57,6 +57,9 @@ echo "Applying InventoryDb upgrade: InventoryCreatedAt.sql"
 
 echo "Applying InventoryDb upgrade: InventoryReceiptPurchaseAmount.sql"
 "${sqlcmd[@]}" -d InventoryDb -i /init/upgrades/InventoryReceiptPurchaseAmount.sql
+
+echo "Applying InventoryDb upgrade: InventoryCookingCost.sql"
+"${sqlcmd[@]}" -d InventoryDb -i /init/upgrades/InventoryCookingCost.sql
 
 echo "Applying RestaurantDb upgrade: RestaurantRegistration.sql"
 "${sqlcmd[@]}" -d RestaurantDb -i /init/upgrades/RestaurantRegistration.sql
@@ -78,6 +81,9 @@ for database in IdentityDb RestaurantDb InventoryDb CatalogDb OrderingDb Custome
     "${sqlcmd[@]}" -d "$database" -i /init/upgrades/UnicodeText.sql
 done
 # UNICODE_UPGRADE_END
+
+echo "Applying IdentityDb upgrade: IdentityUniqueLogin.sql"
+"${sqlcmd[@]}" -d IdentityDb -i /init/upgrades/IdentityUniqueLogin.sql
 
 # Compile and execute zero-row reads from the same schema files used for fresh installs.
 # This catches missing columns/tables before services accept requests, without reading data.

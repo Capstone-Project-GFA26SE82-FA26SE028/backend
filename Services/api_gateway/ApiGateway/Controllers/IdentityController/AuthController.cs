@@ -16,6 +16,7 @@ public sealed class AuthController(IdentityGrpc.IdentityGrpcClient client) : Con
     {
         return ExecuteAuth(async () => await client.RegisterAsync(new RegisterCustomerRequest
         {
+            UserName = body.UserName ?? "",
             Email = body.Email ?? "",
             Password = body.Password ?? "",
             FullName = body.FullName ?? "",

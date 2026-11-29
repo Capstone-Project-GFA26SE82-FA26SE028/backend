@@ -301,10 +301,10 @@ public sealed class TakeawayOrderTests
             return Task.FromResult(user);
         }
 
-        public Task DeductCookingIngredientsAsync(Guid id, IReadOnlyList<KitchenTask> tasks, CancellationToken ct)
+        public Task<IReadOnlyDictionary<Guid, decimal>> DeductCookingIngredientsAsync(Guid id, IReadOnlyList<KitchenTask> tasks, CancellationToken ct)
         {
             Deductions++;
-            return Task.CompletedTask;
+            return Task.FromResult<IReadOnlyDictionary<Guid, decimal>>(new Dictionary<Guid, decimal>());
         }
     }
 }

@@ -101,6 +101,8 @@ ALTER TABLE [dbo].[AuditLog] CHECK CONSTRAINT [FK_AuditLog_User]
 GO
 
 CREATE INDEX IX_User_RestaurantId ON dbo.[User](RestaurantId);
+CREATE UNIQUE INDEX UX_User_UserName ON dbo.[User](UserName);
+CREATE UNIQUE INDEX UX_User_Email ON dbo.[User](Email);
 GO
 
 CREATE TABLE dbo.Notification (

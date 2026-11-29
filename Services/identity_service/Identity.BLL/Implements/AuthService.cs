@@ -9,6 +9,8 @@ using Identity.Common.Settings;
 using Identity.DAL.Interfaces;
 using Identity.DAL.UnitOfWorks;
 using Identity.Domain.Models;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using static Identity.Common.DTOs.AuthDTO;
@@ -20,6 +22,14 @@ public sealed class AuthService(IUnitOfWork unitOfWork, ISessionRepository sessi
 {
     public async Task<ResponseDTO> Register(RegisterCustomerDTO request, CancellationToken ct)
     {
+        var userName = request.UserName?.Trim().Normalize(NormalizationForm.FormC);
+        if (userName is not { Length: >= 3 and <= 100 }
+            || userName.EnumerateRunes().Any(character => !Rune.IsLetterOrDigit(character) && character.Value is not ('.' or '_' or '-'))
+            || !userName.EnumerateRunes().Any(Rune.IsLetterOrDigit))
+        {
+            return new ResponseDTO("Tên đăng nhập phải dài từ 3 đến 100 ký tự, dùng chữ, số, dấu chấm, gạch dưới hoặc gạch ngang và có ít nhất một chữ hoặc số.", 400);
+        }
+
         var email = request.Email?.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(email) || email.Length > 255
             || !System.Net.Mail.MailAddress.TryCreate(email, out var address) || address.Address != email
@@ -34,7 +44,7 @@ public sealed class AuthService(IUnitOfWork unitOfWork, ISessionRepository sessi
         var user = new User
         {
             UserId = Guid.NewGuid(),
-            UserName = "c-" + Guid.NewGuid().ToString("N"),
+            UserName = userName,
             Email = email,
             FullName = request.FullName.Trim(),
             PhoneNumber = request.PhoneNumber,
@@ -43,10 +53,24 @@ public sealed class AuthService(IUnitOfWork unitOfWork, ISessionRepository sessi
             IsActive = true,
             CreatedAt = UtcNow()
         };
-        var created = await unitOfWork.ExecuteInTransactionAsync(
-            () => unitOfWork.UserRepo.CreateCustomerAsync(user, ct), System.Data.IsolationLevel.Serializable, ct);
-        return created ? new ResponseDTO("Đăng ký tài khoản thành công. Vui lòng đăng nhập để tiếp tục.", 201, true)
-            : new ResponseDTO("Email này đã được sử dụng bởi một tài khoản khác.", 409);
+        const string conflict = "Tên đăng nhập hoặc email đã được sử dụng bởi một tài khoản khác.";
+        try
+        {
+            var created = await unitOfWork.ExecuteLoginWriteAsync(
+                () => unitOfWork.UserRepo.CreateCustomerAsync(user, ct), ct);
+            return created ? new ResponseDTO("Đăng ký tài khoản thành công. Vui lòng đăng nhập để tiếp tục.", 201, true)
+                : new ResponseDTO(conflict, 409);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 } sql
+            && (sql.Message.Contains("UX_User_UserName", StringComparison.Ordinal)
+                || sql.Message.Contains("UX_User_Email", StringComparison.Ordinal)))
+        {
+            return new ResponseDTO(conflict, 409);
+        }
+        catch (SqlException exception) when (exception.Number is 1205 or 51040)
+        {
+            return new ResponseDTO("Hệ thống đang bận. Vui lòng thử đăng ký lại.", 503);
+        }
     }
 
     private JwtSettingModel Settings => options.Value;

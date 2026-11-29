@@ -64,6 +64,11 @@ public sealed class StockIssueGrpcService(StockIssueService service) : StockIssu
             StockIssueId = result.StockIssueId.ToString()
         };
 
+        reply.TaskCosts.AddRange(result.TaskCosts.Select(pair => new CookingTaskCost
+        {
+            TaskId = pair.Key.ToString(),
+            Cost = pair.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        }));
         reply.Movements.AddRange(result.Movements.Select(InventoryMapping.Map));
         reply.LowStockAlerts.AddRange(result.LowStockAlerts.Select(alert => new LowStockAlert
         {

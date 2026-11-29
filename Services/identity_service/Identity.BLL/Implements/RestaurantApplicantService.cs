@@ -34,7 +34,7 @@ public sealed class RestaurantApplicantService(IUnitOfWork work, ISessionReposit
             throw Failure(400, "Thông tin tài khoản mới không hợp lệ.");
         }
 
-        return await work.ExecuteInTransactionAsync(async () =>
+        return await work.ExecuteLoginWriteAsync(async () =>
         {
             var pending = await work.UserRepo.LockAsync(registrationId, ct);
             if (pending is not null)
@@ -66,7 +66,7 @@ public sealed class RestaurantApplicantService(IUnitOfWork work, ISessionReposit
             }
 
             return new RestaurantApplicant(user.UserId, user.Email);
-        }, IsolationLevel.Serializable, ct);
+        }, ct);
     }
 
     public Task<RestaurantApplicant> Activate(Guid registrationId, Guid userId, Guid restaurantId, bool newAccount,

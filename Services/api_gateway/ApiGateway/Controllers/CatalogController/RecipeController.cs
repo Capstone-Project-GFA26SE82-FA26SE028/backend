@@ -16,6 +16,7 @@ namespace ApiGateway.Controllers.CatalogController;
 public sealed class RecipeController(
     RecipeGrpc.RecipeGrpcClient client,
     IngredientGrpc.IngredientGrpcClient inventory,
+    StockLotGrpc.StockLotGrpcClient stockLots,
     IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
 {
     [HttpPost("api/items/{itemId:guid}/recipes")]
@@ -127,6 +128,84 @@ public sealed class RecipeController(
                 Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
+    }
+
+    [HttpGet("api/items/{itemId:guid}/recipes/active/estimated-cost")]
+    public Task<IActionResult> GetEstimatedCost(Guid itemId, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.GetActiveItemRecipeAsync(new ActiveItemRecipeRequest
+            {
+                ItemId = itemId.ToString()
+            }, Options(ct));
+            return await EstimateCost(reply, ct);
+        }, ct);
+    }
+
+    [HttpGet("api/options/{optionId:guid}/recipes/active/estimated-cost")]
+    public Task<IActionResult> GetEstimatedOptionCost(Guid optionId, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.GetActiveOptionRecipeAsync(new ActiveOptionRecipeRequest
+            {
+                OptionId = optionId.ToString()
+            }, Options(ct));
+            return await EstimateCost(reply, ct);
+        }, ct);
+    }
+
+    private async Task<IActionResult> EstimateCost(RecipeReply reply, CancellationToken ct)
+    {
+        var response = new ResponseDTO(reply.Message, reply.StatusCode);
+        response.IsSuccess = reply.IsSuccess;
+        if (!reply.IsSuccess || reply.Result is null)
+        {
+            return StatusCode(reply.StatusCode, response);
+        }
+
+        var recipe = Map(reply.Result);
+        var basis = new Dictionary<Guid, StockCostBasisInfo>();
+        var options = Options(ct);
+        foreach (var ids in recipe.Ingredients.Select(line => line.IngredientRef).Where(id => id != Guid.Empty).Distinct().Chunk(100))
+        {
+            var request = new StockCostBasisRequest();
+            request.IngredientIds.AddRange(ids.Select(id => id.ToString()));
+            var stock = await stockLots.GetCostBasisAsync(request, options);
+            foreach (var item in stock.Items)
+            {
+                basis.Add(Guid.Parse(item.IngredientId), item);
+            }
+        }
+
+        var lines = recipe.Ingredients.Select(line =>
+        {
+            var stock = basis.GetValueOrDefault(line.IngredientRef);
+            decimal? unitCost = stock?.HasWeightedUnitCost == true
+                ? decimal.Parse(stock.WeightedUnitCost, CultureInfo.InvariantCulture)
+                : null;
+            return new
+            {
+                line.IngredientRef,
+                BaseQuantity = line.BaseQuantitySnapshot,
+                AvailableBaseQuantity = stock is null ? 0m : decimal.Parse(stock.RemainingQuantity, CultureInfo.InvariantCulture),
+                WeightedUnitCost = unitCost,
+                EstimatedCost = line.BaseQuantitySnapshot > 0 && unitCost >= 0
+                    && (line.BaseQuantitySnapshot <= 1 || unitCost <= decimal.MaxValue / line.BaseQuantitySnapshot)
+                    ? unitCost * line.BaseQuantitySnapshot : null
+            };
+        }).ToList();
+        var isComplete = lines.Count > 0 && lines.All(line => line.EstimatedCost.HasValue);
+        response.Result = new
+        {
+            recipe.RecipeVersionId,
+            Currency = "VND",
+            IsComplete = isComplete,
+            EstimatedCostPerPortion = isComplete ? decimal.Round(lines.Sum(line => line.EstimatedCost!.Value), 2, MidpointRounding.AwayFromZero) : (decimal?)null,
+            Ingredients = lines
+        };
+        return StatusCode(reply.StatusCode, response);
     }
 
     [HttpGet("api/items/{itemId:guid}/recipes")]

@@ -6,10 +6,15 @@ namespace Inventory.DAL.Repositories;
 
 public sealed class StockLotRepository(InventoryDbContext db)
 {
-    public async Task<List<StockLotDTO>> GetAllAsync(Guid ingredientId, CancellationToken ct)
+    public Task<List<StockLotDTO>> GetAllAsync(Guid ingredientId, CancellationToken ct)
+    {
+        return GetForIngredientsAsync([ingredientId], ct);
+    }
+
+    public async Task<List<StockLotDTO>> GetForIngredientsAsync(Guid[] ingredientIds, CancellationToken ct)
     {
         var rows = await db.GoodsReceiptItems.AsNoTracking()
-            .Where(x => x.IngredientId == ingredientId && x.GoodsReceipt.Status == "Confirmed")
+            .Where(x => ingredientIds.Contains(x.IngredientId) && x.GoodsReceipt.Status == "Confirmed")
             .Select(x => new
             {
                 x.GoodsReceiptItemId,
@@ -17,6 +22,7 @@ public sealed class StockLotRepository(InventoryDbContext db)
                 x.IngredientId,
                 x.ExpiryDate,
                 x.ReceivedQuantity,
+                x.PurchaseAmount,
                 ReceivedAt = x.GoodsReceipt.ConfirmAt ?? x.GoodsReceipt.CreatedAt,
                 Changes = x.StockMovements.Where(m => m.MovementType != "Receipt").Select(m => m.QuantityChange).ToList()
             }).ToListAsync(ct);
@@ -28,6 +34,7 @@ public sealed class StockLotRepository(InventoryDbContext db)
             ExpiryDate = x.ExpiryDate,
             ReceivedAt = x.ReceivedAt,
             ReceivedQuantity = x.ReceivedQuantity,
+            PurchaseAmount = x.PurchaseAmount,
             RemainingQuantity = x.ReceivedQuantity + x.Changes.Sum()
         }).OrderBy(x => x.ReceivedAt).ThenBy(x => x.GoodsReceiptItemId).ToList();
     }

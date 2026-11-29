@@ -171,6 +171,7 @@ internal sealed class ItemTestApplication : IDisposable
                     options.Address = new Uri("http://catalog.test");
                 }).ConfigurePrimaryHttpMessageHandler(catalog.CreateHandler);
                 services.AddSingleton<RecipeInventory.IngredientGrpc.IngredientGrpcClient>(new RecipeReferencesClient());
+                services.AddSingleton<RecipeInventory.StockLotGrpc.StockLotGrpcClient>(new StockCostClient());
                 services.AddGrpcClient<gateway::Backend.Contracts.Catalog.RecipeGrpc.RecipeGrpcClient>(options =>
                 {
                     options.Address = new Uri("http://catalog.test");
@@ -272,6 +273,37 @@ internal sealed class ItemTestApplication : IDisposable
         public override DateTimeOffset GetUtcNow()
         {
             return Now;
+        }
+    }
+
+    private sealed class StockCostClient : RecipeInventory.StockLotGrpc.StockLotGrpcClient
+    {
+        public override AsyncUnaryCall<RecipeInventory.StockCostBasisReply> GetCostBasisAsync(
+            RecipeInventory.StockCostBasisRequest request, CallOptions options)
+        {
+            if (options.Headers?.GetValue("authorization") == "Bearer kitchen")
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Manager required."));
+            }
+
+            var reply = new RecipeInventory.StockCostBasisReply();
+            foreach (var id in request.IngredientIds)
+            {
+                var item = new RecipeInventory.StockCostBasisInfo
+                {
+                    IngredientId = id,
+                    RemainingQuantity = "200"
+                };
+                if (options.Headers?.GetValue("x-restaurant-id") != "no-price")
+                {
+                    item.WeightedUnitCost = "125.5";
+                }
+
+                reply.Items.Add(item);
+            }
+
+            return new AsyncUnaryCall<RecipeInventory.StockCostBasisReply>(Task.FromResult(reply),
+                Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => new Metadata(), () => { });
         }
     }
 
