@@ -195,6 +195,37 @@ public sealed class InventoryFlowTests
     }
 
     [Fact]
+    public async Task StockLotsSortNewestFirstBeforePagingAndBreakTiesByLotId()
+    {
+        using var f = new Fixture();
+        var ingredient = await f.AddIngredient();
+        var oldest = await f.Receipts.Create(Receipt(ingredient.IngredientId), default);
+        var firstNewest = await f.Receipts.Create(Receipt(ingredient.IngredientId), default);
+        var secondNewest = await f.Receipts.Create(Receipt(ingredient.IngredientId), default);
+        foreach (var receipt in new[] { oldest, firstNewest, secondNewest })
+        {
+            await f.Receipts.Confirm(receipt.GoodsReceiptId, default);
+        }
+
+        var newestTime = new DateTime(2026, 11, 28, 7, 0, 0, DateTimeKind.Utc);
+        oldest.ConfirmAt = newestTime.AddDays(-1);
+        firstNewest.ConfirmAt = newestTime;
+        secondNewest.ConfirmAt = newestTime;
+        await f.Db.SaveChangesAsync();
+
+        var newestIds = new[] { firstNewest, secondNewest }
+            .Select(receipt => Assert.Single(receipt.GoodsReceiptItems).GoodsReceiptItemId)
+            .OrderBy(id => id)
+            .ToArray();
+        var firstPage = await f.Lots.GetAll(ingredient.IngredientId, 1, 2, default);
+        var secondPage = await f.Lots.GetAll(ingredient.IngredientId, 2, 2, default);
+        Assert.Equal(3, firstPage.TotalCount);
+        Assert.Equal(3, secondPage.TotalCount);
+        Assert.Equal(newestIds, firstPage.Items.Select(item => item.GoodsReceiptItemId));
+        Assert.Equal(Assert.Single(oldest.GoodsReceiptItems).GoodsReceiptItemId, Assert.Single(secondPage.Items).GoodsReceiptItemId);
+    }
+
+    [Fact]
     public async Task ConversionIsIngredientSpecificAndBaseFactorCannotChange()
     {
         using var f = new Fixture();

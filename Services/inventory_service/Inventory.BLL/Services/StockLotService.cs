@@ -29,7 +29,11 @@ public sealed class StockLotService(StockLotRepository repository, IngredientRep
             }
             return new PageDTO<StockLotDTO>
             {
-                Items = lots.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
+                Items = lots.OrderByDescending(lot => lot.ReceivedAt)
+                    .ThenBy(lot => lot.GoodsReceiptItemId)
+                    .Skip((page - 1) * pageSize)
+                    .Take(pageSize)
+                    .ToList(),
                 TotalCount = lots.Count,
                 Page = page,
                 PageSize = pageSize
