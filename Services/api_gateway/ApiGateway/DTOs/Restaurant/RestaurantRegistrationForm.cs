@@ -9,4 +9,5 @@ public sealed class RestaurantRegistrationForm : RestaurantWriteDto
     public string? PhoneNumber { get; set; }
     public IFormFile? BusinessCertificateImage { get; set; }
     public IFormFile? FoodSafetyCertificateImage { get; set; }
+    public IFormFile? LogoImage { get; set; }
 }

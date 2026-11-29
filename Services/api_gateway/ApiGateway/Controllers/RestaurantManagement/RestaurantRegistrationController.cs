@@ -16,21 +16,23 @@ public sealed class RestaurantRegistrationController(RestaurantRegistrationGrpc.
     [HttpPost]
     [RequireBearerToken(Optional = true)]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(2 * CloudinaryImageStorage.MaxImageBytes + 65536)]
-    [RequestFormLimits(MultipartBodyLengthLimit = 2 * CloudinaryImageStorage.MaxImageBytes + 65536)]
+    [RequestSizeLimit(3 * CloudinaryImageStorage.MaxImageBytes + 131072)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 3 * CloudinaryImageStorage.MaxImageBytes + 131072)]
     public Task<IActionResult> Create([FromForm] RestaurantRegistrationForm form, CancellationToken ct)
     {
         return Execute(async () =>
         {
             if (form.RegistrationId == Guid.Empty || !ValidFile(form.BusinessCertificateImage)
-                || !ValidFile(form.FoodSafetyCertificateImage) || form.OpeningHours.Any(item => item is null)
+                || !ValidFile(form.FoodSafetyCertificateImage) || !ValidFile(form.LogoImage)
+                || form.OpeningHours.Any(item => item is null)
                 || !string.IsNullOrWhiteSpace(form.LogoUrl))
             {
-                return BadRequest(new ResponseDTO("Cần mã hồ sơ hợp lệ và đủ hai ảnh giấy tờ, mỗi ảnh tối đa 2 MiB.", 400));
+                return BadRequest(new ResponseDTO("Cần mã hồ sơ hợp lệ, ảnh đại diện nhà hàng và đủ hai ảnh giấy tờ, mỗi ảnh tối đa 2 MiB.", 400));
             }
 
             using var business = form.BusinessCertificateImage!.OpenReadStream();
             using var safety = form.FoodSafetyCertificateImage!.OpenReadStream();
+            using var logo = form.LogoImage!.OpenReadStream();
             var request = new RestaurantRegistrationCreateRequest
             {
                 RegistrationId = form.RegistrationId.ToString(),
@@ -48,7 +50,8 @@ public sealed class RestaurantRegistrationController(RestaurantRegistrationGrpc.
                     OpeningHours = form.OpeningHours
                 }),
                 BusinessCertificateImage = await ByteString.FromStreamAsync(business, ct),
-                FoodSafetyCertificateImage = await ByteString.FromStreamAsync(safety, ct)
+                FoodSafetyCertificateImage = await ByteString.FromStreamAsync(safety, ct),
+                LogoImage = await ByteString.FromStreamAsync(logo, ct)
             };
             var result = await client.CreateAsync(request, Options(ct).WithDeadline(DateTime.UtcNow.AddSeconds(35)));
             return Receipt(result);

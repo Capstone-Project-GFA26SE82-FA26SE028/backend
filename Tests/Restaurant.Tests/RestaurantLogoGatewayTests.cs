@@ -164,6 +164,135 @@ public sealed partial class GatewayFlowTests
         Assert.Equal(0, _logoImages.Calls);
     }
 
+    [Fact]
+    public async Task RestaurantOwnerAdminCanUploadAndReplaceOwnLogoButNotAnotherRestaurant()
+    {
+        var owned = await CreateRestaurant();
+        var other = await CreateRestaurant();
+        using (var scope = _restaurant.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+            db.RestaurantStaffs.Add(new RestaurantStaff
+            {
+                RestaurantId = owned.RestaurantId,
+                UserIdRef = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+                IsActive = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "restaurant-admin");
+        var first = await Read<LogoResult>(await UploadLogo(owned.RestaurantId, LogoPng()));
+        Assert.Equal(owned.RestaurantId, first.RestaurantId);
+        Assert.Equal(_logoImages.LastUrl, first.LogoUrl);
+
+        var replaced = await Read<LogoResult>(await UploadLogo(owned.RestaurantId, LogoPng()));
+        Assert.Equal(owned.RestaurantId, replaced.RestaurantId);
+        Assert.NotEqual(first.LogoUrl, replaced.LogoUrl);
+        Assert.Equal(2, _logoImages.Calls);
+
+        using var forbidden = await UploadLogo(other.RestaurantId, LogoPng());
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(2, _logoImages.Calls);
+
+        using (var scope = _restaurant.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+            Assert.Equal(replaced.LogoUrl, (await db.Restaurants.SingleAsync(item => item.RestaurantId == owned.RestaurantId)).LogoUrl);
+            Assert.Null((await db.Restaurants.SingleAsync(item => item.RestaurantId == other.RestaurantId)).LogoUrl);
+        }
+    }
+
+    [Fact]
+    public async Task RegistrationRequiresLogoImagePreservesItOnApprovalAndAllowsOwnerToReplace()
+    {
+        var missingLogoId = Guid.NewGuid();
+        using (var missingForm = BuildRegistrationForm(missingLogoId, includeLogo: false))
+        {
+            _http.DefaultRequestHeaders.Authorization = null;
+            using var rejected = await _http.PostAsync("/api/restaurant-registrations", missingForm);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Equal(0, _logoImages.Calls);
+        }
+
+        var invalidLogoId = Guid.NewGuid();
+        using (var invalidForm = BuildRegistrationForm(invalidLogoId, includeLogo: true, logoBytes: "not-an-image"u8.ToArray()))
+        {
+            using var rejected = await _http.PostAsync("/api/restaurant-registrations", invalidForm);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Equal(0, _logoImages.Calls);
+        }
+
+        var registrationId = Guid.NewGuid();
+        using (var validForm = BuildRegistrationForm(registrationId, includeLogo: true))
+        {
+            var created = await Read<RegistrationReceiptResult>(
+                await _http.PostAsync("/api/restaurant-registrations", validForm),
+                HttpStatusCode.Accepted);
+            Assert.Equal(registrationId.ToString(), created.RegistrationId);
+            Assert.Equal("Pending", created.Status);
+            Assert.Equal(1, _logoImages.Calls);
+        }
+
+        var initialLogoUrl = _logoImages.LastUrl;
+        Assert.NotNull(initialLogoUrl);
+
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "admin");
+        var detail = await Read<RegistrationDetailResult>(await _http.GetAsync($"/api/restaurant-registrations/{registrationId}"));
+        Assert.Equal(initialLogoUrl, detail.Restaurant.LogoUrl);
+
+        var approved = await Read<RegistrationReceiptResult>(
+            await _http.PostAsync($"/api/restaurant-registrations/{registrationId}/approve", null));
+        Assert.Equal("Approved", approved.Status);
+        var restaurantId = Guid.Parse(approved.RestaurantId!);
+
+        var createdRestaurant = await Read<RestaurantDto>(await _http.GetAsync($"/api/restaurants/{restaurantId}"));
+        Assert.Equal(initialLogoUrl, createdRestaurant.LogoUrl);
+
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "restaurant-admin");
+        var replaced = await Read<LogoResult>(await UploadLogo(restaurantId, LogoPng()));
+        Assert.Equal(restaurantId, replaced.RestaurantId);
+        Assert.NotEqual(initialLogoUrl, replaced.LogoUrl);
+        Assert.Equal(2, _logoImages.Calls);
+    }
+
+    private static MultipartFormDataContent BuildRegistrationForm(Guid registrationId, bool includeLogo, byte[]? logoBytes = null)
+    {
+        var form = new MultipartFormDataContent();
+        form.Add(new StringContent(registrationId.ToString()), "RegistrationId");
+        form.Add(new StringContent("owner@example.test"), "Email");
+        form.Add(new StringContent("StrongPass123!"), "Password");
+        form.Add(new StringContent("Nguyen Van Chu"), "FullName");
+        form.Add(new StringContent("0901234567"), "PhoneNumber");
+        form.Add(new StringContent("Sen Viet Bistro"), "RestaurantName");
+        form.Add(new StringContent("123 Le Loi, Q1"), "Address");
+        form.Add(new StringContent("0901234567"), "Hotline");
+        form.Add(new StringContent("Asia/Ho_Chi_Minh"), "TimeZone");
+        form.Add(new StringContent("1"), "OpeningHours[0].DayOfWeek");
+        form.Add(new StringContent("09:00"), "OpeningHours[0].OpenAt");
+        form.Add(new StringContent("22:00"), "OpeningHours[0].CloseAt");
+        form.Add(new ByteArrayContent(LogoPng()), "BusinessCertificateImage", "business.png");
+        form.Add(new ByteArrayContent(LogoPng()), "FoodSafetyCertificateImage", "safety.png");
+        if (includeLogo)
+        {
+            form.Add(new ByteArrayContent(logoBytes ?? LogoPng()), "LogoImage", "logo.png");
+        }
+
+        return form;
+    }
+
+    private sealed class RegistrationReceiptResult
+    {
+        public string RegistrationId { get; set; } = "";
+        public string Status { get; set; } = "";
+        public string? RestaurantId { get; set; }
+    }
+
+    private sealed class RegistrationDetailResult
+    {
+        public RestaurantDto Restaurant { get; set; } = new();
+    }
+
     private async Task SetLegacyLogo(Guid id)
     {
         using var scope = _restaurant.Services.CreateScope();
