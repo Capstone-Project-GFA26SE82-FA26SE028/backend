@@ -19,8 +19,8 @@ public sealed class CookingDeductionTests
     {
         using var f = new Fixture();
         var beef = await f.Ingredient("Beef", "g", lowStockThreshold: 100);
-        var lot1 = await f.Lot(beef, 200, new DateOnly(2026, 12, 1), -2);
-        var lot2 = await f.Lot(beef, 500, new DateOnly(2026, 12, 10), -1);
+        var lot1 = await f.Lot(beef, 200, new DateOnly(2026, 12, 1), -2, purchaseAmount: 20000m);
+        var lot2 = await f.Lot(beef, 500, new DateOnly(2026, 12, 10), -1, purchaseAmount: 100000m);
 
         var cookingEventId = Guid.NewGuid();
         var taskId = Guid.NewGuid();
@@ -70,6 +70,48 @@ public sealed class CookingDeductionTests
         var updated = await f.Db.Ingredients.SingleAsync(x => x.IngredientId == beef.IngredientId);
         Assert.Equal(350, updated.StockQuantity);
         Assert.Empty(result.LowStockAlerts);
+        Assert.Equal(50000m, result.TaskCosts[taskId]);
+
+        // Ordering can retry with a new event ID after its local transaction fails.
+        request.CookingEventId = Guid.NewGuid();
+        var replay = await f.Issues.DeductForCooking(request, default);
+        Assert.Equal(50000m, replay.TaskCosts[taskId]);
+        Assert.Equal(2, await f.Db.StockMovements.CountAsync(move => move.MovementType == "Cooking"));
+        Assert.Equal(350, updated.StockQuantity);
+
+        request.Items[0].Ingredients[0].Quantity = 300m;
+        var conflict = await Assert.ThrowsAsync<InventoryException>(() => f.Issues.DeductForCooking(request, default));
+        Assert.Equal(409, conflict.StatusCode);
+    }
+
+    [Fact]
+    public async Task CostBasis_WeightsRemainingLotsAndReportsMissingPrices()
+    {
+        using var f = new Fixture();
+        var beef = await f.Ingredient();
+        await f.Lot(beef, 200, new DateOnly(2026, 12, 1), -2, purchaseAmount: 20000m);
+        await f.Lot(beef, 500, new DateOnly(2026, 12, 10), -1, purchaseAmount: 100000m);
+        await f.Lot(beef, 200, new DateOnly(2026, 10, 20), -3);
+        var rice = await f.Ingredient("Rice");
+        await f.Lot(rice, 10, new DateOnly(2026, 12, 1), -1);
+
+        await f.Issues.DeductForCooking(new CookingDeductionDTO
+        {
+            CookingEventId = Guid.NewGuid(),
+            Items = [new CookingItemDeductionDTO
+            {
+                TaskId = Guid.NewGuid(),
+                OrderItemId = Guid.NewGuid(),
+                Quantity = 1,
+                Ingredients = [new StockIssueLineDTO { IngredientId = beef.IngredientId, Quantity = 100m }]
+            }]
+        }, default);
+
+        var basis = await f.Lots.GetCostBasis([beef.IngredientId, rice.IngredientId], default);
+        var beefCost = Assert.Single(basis, row => row.IngredientId == beef.IngredientId);
+        Assert.Equal(600m, beefCost.RemainingQuantity);
+        Assert.Equal(183.333333m, decimal.Round(beefCost.WeightedUnitCost!.Value, 6));
+        Assert.Null(Assert.Single(basis, row => row.IngredientId == rice.IngredientId).WeightedUnitCost);
     }
 
     [Fact]
@@ -349,6 +391,7 @@ public sealed class CookingDeductionTests
         public InventoryDbContext Db { get; }
         public Access Access { get; } = new();
         public StockIssueService Issues { get; }
+        public StockLotService Lots { get; }
 
         public Fixture()
         {
@@ -359,6 +402,7 @@ public sealed class CookingDeductionTests
             var ingredients = new IngredientRepository(Db);
             var lots = new StockLotRepository(Db);
             Issues = new StockIssueService(new StockIssueRepository(Db), lots, ingredients, transaction, Access, clock);
+            Lots = new StockLotService(lots, ingredients, Access, transaction, clock);
         }
 
         public async Task<Ingredient> Ingredient(string name = "Ingredient", string unit = "g", decimal lowStockThreshold = 0)
@@ -377,7 +421,7 @@ public sealed class CookingDeductionTests
             return ingredient;
         }
 
-        public async Task<Guid> Lot(Ingredient ingredient, decimal quantity, DateOnly? expiry, int daysAgo)
+        public async Task<Guid> Lot(Ingredient ingredient, decimal quantity, DateOnly? expiry, int daysAgo, decimal? purchaseAmount = null)
         {
             var id = Guid.NewGuid();
             var time = clock.GetUtcNow().AddDays(daysAgo).UtcDateTime;
@@ -396,6 +440,7 @@ public sealed class CookingDeductionTests
                         GoodsReceiptItemId = id,
                         IngredientId = ingredient.IngredientId,
                         ReceivedQuantity = quantity,
+                        PurchaseAmount = purchaseAmount,
                         ExpiryDate = expiry
                     }
                 ]

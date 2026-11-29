@@ -46,6 +46,29 @@ namespace Identity.DAL.UnitOfWorks
             return ExecuteInTransactionAsync(action, IsolationLevel.Serializable, cancellationToken);
         }
 
+        public Task<T> ExecuteLoginWriteAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+        {
+            return ExecuteInTransactionAsync(async () =>
+            {
+                if (_context.Database.IsSqlServer())
+                {
+                    // Creation and rename share a namespace across both username and email.
+                    await _context.Database.ExecuteSqlRawAsync("""
+                        DECLARE @result int;
+                        EXEC @result = sys.sp_getapplock
+                            @Resource = N'Identity.UserLoginWrite',
+                            @LockMode = 'Exclusive',
+                            @LockOwner = 'Transaction',
+                            @LockTimeout = 10000;
+                        IF @result < 0
+                            THROW 51040, 'Could not acquire the Identity login write lock.', 1;
+                        """, cancellationToken);
+                }
+
+                return await action();
+            }, IsolationLevel.Serializable, cancellationToken);
+        }
+
         public async Task<T> ExecuteInTransactionAsync<T>(Func<Task<T>> action, IsolationLevel isolationLevel, CancellationToken cancellationToken = default)
         {
             await using var transaction = await _context.Database.BeginTransactionAsync(isolationLevel, cancellationToken);

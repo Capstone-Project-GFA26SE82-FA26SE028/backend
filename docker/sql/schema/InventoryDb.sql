@@ -74,6 +74,8 @@ CREATE TABLE dbo.[StockMovement]
     [MovementType] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [QuantityChange] decimal(18,6) NOT NULL,
     [CookingEventRef] uniqueidentifier NULL,
+    [KitchenTaskRef] uniqueidentifier NULL,
+    [CookingCostSnapshot] decimal(24,8) NULL,
     [OrderItemRef] uniqueidentifier NULL,
     [PerformedByRef] uniqueidentifier NULL,
     [Reason] nvarchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
@@ -146,6 +148,8 @@ GO
 ALTER TABLE dbo.[StockIssue] ADD CONSTRAINT [PK_StockIssue] PRIMARY KEY CLUSTERED ([StockIssueId] ASC);
 GO
 
+CREATE NONCLUSTERED INDEX [IX_StockMovement_KitchenTaskRef_StockMovementId] ON dbo.[StockMovement] ([KitchenTaskRef], [StockMovementId]);
+GO
 CREATE NONCLUSTERED INDEX [IX_StockMovement_GoodsReceiptItemId] ON dbo.[StockMovement] ([GoodsReceiptItemId] ASC);
 GO
 CREATE NONCLUSTERED INDEX [IX_StockMovement_RestaurantIsolation] ON dbo.[StockMovement] ([RestaurantId] ASC);

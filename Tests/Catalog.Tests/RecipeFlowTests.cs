@@ -140,6 +140,26 @@ public sealed class RecipeFlowTests
     }
 
     [Fact]
+    public async Task EstimatedCostUsesBaseRecipeQuantityAndPreservesMissingInventoryPrice()
+    {
+        using var app = await ItemTestApplication.Create();
+        var itemId = await OptionTestData.Item(app, "Phở bò");
+        await app.AddRecipe(itemId, from: DateTime.UtcNow.AddDays(-1));
+        var path = $"/api/items/{itemId}/recipes/active/estimated-cost";
+        var result = (await app.Client.GetFromJsonAsync<JsonElement>(path)).GetProperty("result");
+        Assert.True(result.GetProperty("isComplete").GetBoolean());
+        Assert.Equal(12.55m, result.GetProperty("estimatedCostPerPortion").GetDecimal());
+
+        app.Client.DefaultRequestHeaders.Add("x-restaurant-id", "no-price");
+        result = (await app.Client.GetFromJsonAsync<JsonElement>(path)).GetProperty("result");
+        Assert.False(result.GetProperty("isComplete").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("estimatedCostPerPortion").ValueKind);
+
+        app.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "kitchen");
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.Client.GetAsync(path)).StatusCode);
+    }
+
+    [Fact]
     public async Task GetActiveRecipe_KitchenRole_Allowed_And_ReturnsActiveVersion()
     {
         using var app = await ItemTestApplication.Create();

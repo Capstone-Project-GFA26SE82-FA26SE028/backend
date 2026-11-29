@@ -78,6 +78,11 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
                     CancelledQuantity = item.CancelledQuantity,
                     Status = item.Status
                 };
+                if (item.CogsSnapshot.HasValue)
+                {
+                    line.CogsSnapshot = item.CogsSnapshot.Value.ToString(CultureInfo.InvariantCulture);
+                }
+
                 line.Options.AddRange(item.Options.Select(option => new QuotedOptionInfo
                 {
                     OptionId = option.OptionId.ToString(),
@@ -130,6 +135,11 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
             if (line.ComboGroupId.HasValue)
             {
                 value.ComboGroupId = line.ComboGroupId.Value.ToString();
+            }
+
+            if (line.CogsSnapshot.HasValue)
+            {
+                value.CogsSnapshot = line.CogsSnapshot.Value.ToString(CultureInfo.InvariantCulture);
             }
 
             value.Options.AddRange(line.Options.Select(option => new QuotedOptionInfo

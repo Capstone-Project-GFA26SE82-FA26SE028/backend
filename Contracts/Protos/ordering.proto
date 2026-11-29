@@ -48,6 +48,7 @@ message BillingOrderLine {
   string unit_price = 8;
   string status = 9;
   repeated QuotedOptionInfo options = 10;
+  optional string cogs_snapshot = 11;
 }
 
 message OrderingAccess { string table_session_id = 1; string guest_token = 2; }
@@ -345,4 +346,5 @@ message ReportOrderItemInfo {
   int32 cancelled_quantity = 6;
   string status = 7;
   repeated QuotedOptionInfo options = 8;
+  optional string cogs_snapshot = 9;
 }

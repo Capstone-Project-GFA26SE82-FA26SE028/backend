@@ -1,0 +1,11 @@
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+
+BEGIN TRANSACTION;
+
+IF COL_LENGTH(N'dbo.KitchenTask', N'CookingCostSnapshot') IS NULL
+BEGIN
+    ALTER TABLE dbo.KitchenTask ADD CookingCostSnapshot decimal(18,2) NULL;
+END;
+
+COMMIT TRANSACTION;

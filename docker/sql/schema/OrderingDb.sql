@@ -108,6 +108,7 @@ CREATE TABLE dbo.[KitchenTask]
     [EstimatedMinutes] int NULL,
     [QueuedAt] datetime NOT NULL,
     [CookingAt] datetime NULL,
+    [CookingCostSnapshot] decimal(18,2) NULL,
     [ReadyAt] datetime NULL,
     [Version] timestamp NOT NULL,
     [RestaurantId] uniqueidentifier NULL

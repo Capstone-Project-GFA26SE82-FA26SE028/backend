@@ -270,7 +270,7 @@ public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserMan
             AvatarUrl = avatar!,
             CreatedAt = DateTime.UtcNow
         };
-        var result = await unitOfWork.ExecuteInTransactionAsync(() => unitOfWork.UserRepo.CreateEmployeeAsync(actorId, user, settings.Value.AdminRoleIds, ct, managedRestaurant, StaffRoles), ct);
+        var result = await unitOfWork.ExecuteLoginWriteAsync(() => unitOfWork.UserRepo.CreateEmployeeAsync(actorId, user, settings.Value.AdminRoleIds, ct, managedRestaurant, StaffRoles), ct);
         if (result.Status == 201 && user.ProvisioningPending && !await TryProvision(user, ct))
         {
             return new("Tài khoản đang chờ phân công vào nhà hàng và chưa thể đăng nhập.", 202, true, Map(user));
@@ -307,7 +307,7 @@ public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserMan
             return new ResponseDTO("Thông tin tài khoản không hợp lệ.", 400);
         }
 
-        return await unitOfWork.ExecuteInTransactionAsync(async () =>
+        return await unitOfWork.ExecuteLoginWriteAsync(async () =>
         {
             if (!await CanManage(actorId, userId, ct))
             {

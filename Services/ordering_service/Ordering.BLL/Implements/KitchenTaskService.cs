@@ -125,7 +125,8 @@ public sealed class KitchenTaskService(
                 }
 
                 RequireOnlineKitchen(task, "Cooking");
-                await cookingClient.DeductCookingIngredientsAsync(eventId, [task], ct);
+                var costs = await cookingClient.DeductCookingIngredientsAsync(eventId, [task], ct);
+                task.CookingCostSnapshot = costs.TryGetValue(task.KitchenTaskId, out var cost) ? cost : null;
                 if (IsOnline(task))
                 {
                     task.OrderItem!.Order.Status = "Cooking";
@@ -334,13 +335,14 @@ public sealed class KitchenTaskService(
             }
 
             var batchEventId = Guid.NewGuid();
-            await cookingClient.DeductCookingIngredientsAsync(batchEventId, pendingTasks, ct);
+            var costs = await cookingClient.DeductCookingIngredientsAsync(batchEventId, pendingTasks, ct);
 
             var now = clock.GetUtcNow().UtcDateTime;
             int count = 0;
 
             foreach (var task in pendingTasks)
             {
+                task.CookingCostSnapshot = costs.TryGetValue(task.KitchenTaskId, out var cost) ? cost : null;
                 if (IsOnline(task))
                 {
                     task.OrderItem!.Order.Status = "Cooking";

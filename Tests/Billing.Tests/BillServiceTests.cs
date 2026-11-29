@@ -98,6 +98,18 @@ public sealed class BillServiceTests
     }
 
     [Fact]
+    public async Task CreationPersistsActualCostSeparatelyFromTheAmountCharged()
+    {
+        await using var fixture = await BillFixture.Create();
+        Assert.Single(fixture.Source.Value.Items).CogsSnapshot = 52500m;
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        Assert.True(bill.HasCompleteCogs);
+        Assert.Equal(52500m, Assert.Single(bill.Items).CogsSnapshot);
+        Assert.Equal(52500m, (await fixture.Db.BillLines.SingleAsync()).CogsSnapshot);
+        Assert.Equal(232m, bill.TotalAmount);
+    }
+
+    [Fact]
     public async Task CreationUsesOrderSnapshotsStoresUnknownCogsAndRoundsVndTotal()
     {
         await using var fixture = await BillFixture.Create();

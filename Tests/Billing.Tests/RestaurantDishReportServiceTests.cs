@@ -32,6 +32,22 @@ public sealed class RestaurantDishReportServiceTests
     }
 
     [Fact]
+    public async Task BillPaidBeforeCookingReadsHistoricalCostFromTheMatchingOrderLine()
+    {
+        var fixture = new Fixture();
+        fixture.Line.CogsSnapshot = null;
+        fixture.SetOrder(cost: 75m);
+        var item = Assert.Single((await fixture.Get()).Items);
+        Assert.Equal(75m, item.Cost.Amount);
+        Assert.Equal(125m, item.GrossProfit.Amount);
+        Assert.Null(fixture.Line.CogsSnapshot);
+
+        fixture.SetOrder(cancelled: 0, cost: 90m);
+        item = Assert.Single((await fixture.Get()).Items);
+        Assert.Null(item.Cost.Amount);
+    }
+
+    [Fact]
     public async Task FurtherCancellationDoesNotInventCostOrDiscountAllocation()
     {
         var fixture = new Fixture();
@@ -619,10 +635,10 @@ public sealed class RestaurantDishReportServiceTests
             Payment.Amount = Payment.Bill.TotalAmount;
         }
 
-        public void SetOrder(int cancelled = 1, string status = "Confirmed", string channel = "DineIn")
+        public void SetOrder(int cancelled = 1, string status = "Confirmed", string channel = "DineIn", decimal? cost = null)
         {
             Orders[OrderId] = new ReportOrderSnapshotDTO(OrderId, channel, status,
-                [new ReportOrderItemDTO(Line.OrderItemRef, ItemId, "Bún bò", 80, 3, cancelled, "Pending", [_option])]);
+                [new ReportOrderItemDTO(Line.OrderItemRef, ItemId, "Bún bò", 80, 3, cancelled, "Pending", [_option], cost)]);
         }
 
         public Task<RestaurantReportContextDTO> GetAsync(Guid restaurantId, CancellationToken ct)

@@ -155,7 +155,12 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                         Warn(warnings, "DishDiscountUnavailable", "Chưa có phân bổ giảm giá hợp lệ cho phần số lượng còn bán; không tự chia giảm giá.");
                     }
 
-                    var cost = sameQuantity && line.CogsSnapshot >= 0 ? line.CogsSnapshot : null;
+                    var currentCost = current is not null && Remaining(current) == line.Quantity ? current.CogsSnapshot : null;
+                    var cost = sameQuantity ? currentCost ?? line.CogsSnapshot : null;
+                    if (cost < 0)
+                    {
+                        cost = null;
+                    }
                     if (!cost.HasValue)
                     {
                         Warn(warnings, "DishCostUnavailable", "Giá vốn tổng dòng thiếu hoặc số lượng đã thay đổi; không tự chia giá vốn hay lấy giá bán làm giá vốn.");
@@ -231,9 +236,14 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                 try
                 {
                     var price = item.UnitPrice + item.Options.Sum(value => value.Quantity * value.ExtraPrice);
+                    var cost = item.CogsSnapshot >= 0 ? item.CogsSnapshot : null;
                     rows.Add(new DishReportEntry(item.OrderItemId, item.ItemId, item.Name, quantity,
-                        price, item.Options, null, null));
-                    Warn(warnings, "TakeawayDishFinancialsUnavailable", "Mang về chưa có snapshot giảm giá và giá vốn lịch sử; chỉ xác định lượng và giá bán gộp từ snapshot đơn.");
+                        price, item.Options, null, cost));
+                    Warn(warnings, "TakeawayDishFinancialsUnavailable", "Mang về chưa có snapshot phân bổ giảm giá; chưa xác định doanh thu sau giảm giá và lợi nhuận.");
+                    if (!cost.HasValue)
+                    {
+                        Warn(warnings, "DishCostUnavailable", "Giá vốn tổng dòng thiếu hoặc số lượng đã thay đổi; không tự chia giá vốn hay lấy giá bán làm giá vốn.");
+                    }
                 }
                 catch (OverflowException)
                 {

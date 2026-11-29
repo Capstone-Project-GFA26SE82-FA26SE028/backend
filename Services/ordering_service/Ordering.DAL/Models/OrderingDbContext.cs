@@ -158,6 +158,7 @@ public partial class OrderingDbContext : Shared.Persistence.RestaurantIsolation.
         modelBuilder.Entity<KitchenTask>(entity =>
         {
             entity.ToTable("KitchenTask");
+            entity.Property(e => e.CookingCostSnapshot).HasPrecision(18, 2);
 
             entity.Property(e => e.KitchenTaskId).ValueGeneratedNever();
             entity.Property(e => e.CookingAt).HasColumnType("datetime");

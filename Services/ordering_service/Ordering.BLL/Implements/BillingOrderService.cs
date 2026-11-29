@@ -81,6 +81,7 @@ public sealed class BillingOrderService(IOrderRepository orders, IBillingSession
                     Name = item.NameSnapshot,
                     Quantity = item.Quantity - item.CancelledQuantity,
                     UnitPrice = item.UnitPriceSnapshot,
+                    CogsSnapshot = item.GetCookingCost(),
                     Status = item.Status,
                     Options = item.OrderItemOptions.OrderBy(option => option.OptionRef).Select(option => new QuotedOptionDTO
                     {

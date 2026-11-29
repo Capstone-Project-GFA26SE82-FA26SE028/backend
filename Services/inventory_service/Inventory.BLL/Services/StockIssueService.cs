@@ -175,6 +175,11 @@ public sealed class StockIssueService(
             };
         }
 
+        if (request.Items.Select(item => item.TaskId).Distinct().Count() != request.Items.Count)
+        {
+            throw new InventoryException(400, "Không được trùng mã nhiệm vụ bếp trong cùng yêu cầu.");
+        }
+
         foreach (var item in request.Items)
         {
             InventoryValidation.Id(item.TaskId);
@@ -205,12 +210,41 @@ public sealed class StockIssueService(
                 {
                     StockIssueId = existing.StockIssueId,
                     Movements = existing.Movements.Select(MapMovement).ToList(),
+                    TaskCosts = TaskCosts(existing.Movements),
                     LowStockAlerts = []
                 };
             }
 
+            var previouslyDeducted = await repository.GetCookingMovementsAsync(request.Items.Select(item => item.TaskId).ToArray(), ct);
+            var requestedByTask = request.Items.ToDictionary(item => item.TaskId);
+            foreach (var recorded in previouslyDeducted.GroupBy(move => move.KitchenTaskRef!.Value))
+            {
+                var requested = requestedByTask[recorded.Key];
+                var quantities = requested.Ingredients.GroupBy(line => line.IngredientId)
+                    .ToDictionary(group => group.Key, group => group.Sum(line => line.Quantity));
+                var allocations = recorded.GroupBy(move => move.IngredientId).ToArray();
+                if (recorded.Any(move => move.OrderItemRef != requested.OrderItemId)
+                    || allocations.Length != quantities.Count
+                    || allocations.Any(group => quantities.GetValueOrDefault(group.Key) != -group.Sum(move => move.QuantityChange)))
+                {
+                    throw new InventoryException(409, "Nhiệm vụ bếp đã xuất kho với dữ liệu khác. Vui lòng đối soát trước khi chế biến lại.");
+                }
+            }
+
+            var processedTasks = previouslyDeducted.Select(move => move.KitchenTaskRef).ToHashSet();
+            var pending = request.Items.Where(item => !processedTasks.Contains(item.TaskId) && item.Ingredients is { Count: > 0 }).ToList();
+            if (pending.Count == 0)
+            {
+                return new CookingDeductionResultDTO
+                {
+                    StockIssueId = previouslyDeducted[0].StockIssueId ?? request.CookingEventId,
+                    Movements = previouslyDeducted.Select(MapMovement).ToList(),
+                    TaskCosts = TaskCosts(previouslyDeducted)
+                };
+            }
+
             var totalNeededPerIngredient = new Dictionary<Guid, decimal>();
-            foreach (var item in request.Items)
+            foreach (var item in pending)
             {
                 if (item.Ingredients is null)
                 {
@@ -274,6 +308,7 @@ public sealed class StockIssueService(
                         ExpiryDate = x.ExpiryDate,
                         ReceivedAt = x.ReceivedAt,
                         ReceivedQuantity = x.ReceivedQuantity,
+                        PurchaseAmount = x.PurchaseAmount,
                         RemainingQuantity = x.RemainingQuantity
                     }).ToList();
             }
@@ -291,7 +326,7 @@ public sealed class StockIssueService(
                 RequestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.CookingEventId.ToString())))
             };
 
-            foreach (var item in request.Items)
+            foreach (var item in pending)
             {
                 if (item.Ingredients is null)
                 {
@@ -319,6 +354,8 @@ public sealed class StockIssueService(
                             MovementType = "Cooking",
                             QuantityChange = -quantity,
                             CookingEventRef = request.CookingEventId,
+                            KitchenTaskRef = item.TaskId,
+                            CookingCostSnapshot = AllocationCost(lot, quantity),
                             OrderItemRef = item.OrderItemId,
                             PerformedByRef = actor,
                             Reason = itemReason,
@@ -358,10 +395,47 @@ public sealed class StockIssueService(
             return new CookingDeductionResultDTO
             {
                 StockIssueId = issue.StockIssueId,
-                Movements = issue.Movements.Select(MapMovement).ToList(),
+                Movements = previouslyDeducted.Concat(issue.Movements).Select(MapMovement).ToList(),
+                TaskCosts = TaskCosts(previouslyDeducted.Concat(issue.Movements)),
                 LowStockAlerts = lowStockAlerts
             };
         }, ct);
+    }
+
+    private const decimal MaximumCost = 9999999999999999.99m;
+
+    private static decimal? AllocationCost(StockLotDTO lot, decimal quantity)
+    {
+        if (lot.PurchaseAmount is not decimal purchaseAmount || purchaseAmount < 0 || lot.ReceivedQuantity <= 0)
+        {
+            return null;
+        }
+
+        var ratio = quantity / lot.ReceivedQuantity;
+        if (ratio > 1 && purchaseAmount > MaximumCost / ratio)
+        {
+            return null;
+        }
+
+        return decimal.Round(purchaseAmount * ratio, 8, MidpointRounding.AwayFromZero);
+    }
+
+    private static Dictionary<Guid, decimal> TaskCosts(IEnumerable<StockMovement> movements)
+    {
+        var result = new Dictionary<Guid, decimal>();
+        foreach (var group in movements.Where(move => move.KitchenTaskRef.HasValue).GroupBy(move => move.KitchenTaskRef!.Value))
+        {
+            if (group.All(move => move.CookingCostSnapshot.HasValue))
+            {
+                var cost = decimal.Round(group.Sum(move => move.CookingCostSnapshot!.Value), 2, MidpointRounding.AwayFromZero);
+                if (cost <= MaximumCost)
+                {
+                    result.Add(group.Key, cost);
+                }
+            }
+        }
+
+        return result;
     }
 
     private static CookingMovementDTO MapMovement(StockMovement m)

@@ -36,6 +36,13 @@ namespace Identity.DAL.Implements
 
         public Task<bool> LoginExistsAsync(Guid exceptId, string name, string email, CancellationToken ct)
         {
+            if (_context.Database.IsSqlServer())
+            {
+                // Both columns use the case-insensitive IdentityDb collation.
+                return _context.Users.AnyAsync(u => u.UserId != exceptId
+                    && (u.UserName == name || u.Email == email || u.UserName == email || u.Email == name), ct);
+            }
+
             name = name.ToLowerInvariant();
             email = email.ToLowerInvariant();
             return _context.Users.AnyAsync(u => u.UserId != exceptId
@@ -151,10 +158,12 @@ namespace Identity.DAL.Implements
                 return null;
             }
 
-            var normalizedEmail = email.Trim().ToLower();
-            var matches = await _context.Users
-                .Include(u => u.Role)
-                .Where(u => u.Email.ToLower() == normalizedEmail || u.UserName.ToLower() == normalizedEmail)
+            var login = email.Trim();
+            var users = _context.Users.Include(u => u.Role);
+            var normalizedLogin = login.ToLowerInvariant();
+            var matches = await (_context.Database.IsSqlServer()
+                ? users.Where(u => u.Email == login || u.UserName == login)
+                : users.Where(u => u.Email.ToLower() == normalizedLogin || u.UserName.ToLower() == normalizedLogin))
                 .Take(2).ToListAsync();
             return matches.Count == 1 ? matches[0] : null;
         }

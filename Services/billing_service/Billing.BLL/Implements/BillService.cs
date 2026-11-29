@@ -126,7 +126,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
                     ItemSnapshot = JsonSerializer.Serialize(line.Item),
                     Quantity = line.Quantity,
                     UnitPriceSnapshot = unitPrice,
-                    CogsSnapshot = null
+                    CogsSnapshot = line.CogsSnapshot
                 });
             }
 
@@ -245,6 +245,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
                 existing.ItemSnapshot = updated.ItemSnapshot;
                 existing.Quantity = updated.Quantity;
+                existing.CogsSnapshot = updated.CogsSnapshot;
                 existing.UnitPriceSnapshot = updated.UnitPriceSnapshot;
                 existing.OriginalTableRef = updated.OriginalTableRef;
                 existing.ComboGroupRef = updated.ComboGroupRef;
@@ -286,6 +287,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             }
 
             var quantity = 0;
+            decimal? cost = null;
             var price = previous.UnitPriceSnapshot;
             var table = previous.OriginalTableRef;
             var combo = previous.ComboGroupRef;
@@ -298,6 +300,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
                 item = line.Item;
                 quantity = line.Quantity;
+                cost = line.CogsSnapshot ?? (line.Quantity == previous.Quantity ? previous.CogsSnapshot : null);
                 price = UnitPrice(item);
                 table = line.OriginalTableId;
                 combo = line.ComboGroupId;
@@ -318,7 +321,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
                 ComboGroupRef = combo,
                 Quantity = quantity,
                 UnitPriceSnapshot = price,
-                CogsSnapshot = previous.CogsSnapshot,
+                CogsSnapshot = cost,
                 ItemSnapshot = JsonSerializer.Serialize(item)
             });
         }
@@ -336,7 +339,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
                 ComboGroupRef = line.ComboGroupId,
                 Quantity = line.Quantity,
                 UnitPriceSnapshot = UnitPrice(line.Item),
-                CogsSnapshot = null,
+                CogsSnapshot = line.CogsSnapshot,
                 ItemSnapshot = JsonSerializer.Serialize(line.Item)
             });
         }

@@ -7,6 +7,28 @@ namespace Inventory.API.GrpcServices;
 
 public sealed class StockLotGrpcService(StockLotService service) : StockLotGrpc.StockLotGrpcBase
 {
+    public override async Task<StockCostBasisReply> GetCostBasis(StockCostBasisRequest request, ServerCallContext context)
+    {
+        var values = await service.GetCostBasis(request.IngredientIds.Select(InventoryMapping.Id).ToArray(), context.CancellationToken);
+        var reply = new StockCostBasisReply();
+        foreach (var value in values)
+        {
+            var item = new StockCostBasisInfo
+            {
+                IngredientId = value.IngredientId.ToString(),
+                RemainingQuantity = value.RemainingQuantity.ToString(CultureInfo.InvariantCulture)
+            };
+            if (value.WeightedUnitCost.HasValue)
+            {
+                item.WeightedUnitCost = value.WeightedUnitCost.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            reply.Items.Add(item);
+        }
+
+        return reply;
+    }
+
     public override async Task<StockLotPage> GetAll(MovementListRequest request, ServerCallContext context)
     {
         var page = await service.GetAll(InventoryMapping.Id(request.IngredientId), request.Page, request.PageSize, context.CancellationToken);

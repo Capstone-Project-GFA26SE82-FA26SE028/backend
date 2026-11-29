@@ -34,6 +34,7 @@ public sealed class IdentityGrpcService(IAuthService authService) : IdentityGrpc
     {
         return ToReply(await authService.Register(new Identity.Common.DTOs.RegisterCustomerDTO
         {
+            UserName = request.UserName,
             Email = request.Email,
             Password = request.Password,
             FullName = request.FullName,

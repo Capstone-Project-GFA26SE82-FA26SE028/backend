@@ -18,12 +18,13 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
         var values = await db.Orders.AsNoTracking()
             .Where(value => value.RestaurantRef == restaurantId && orderIds.Contains(value.OrderId))
             .Include(value => value.OrderItems).ThenInclude(value => value.OrderItemOptions)
+            .Include(value => value.OrderItems).ThenInclude(item => item.KitchenTasks)
             .AsSingleQuery().ToListAsync(ct);
         return values.Select(order => new OrderReportSnapshotDTO(order.OrderId, order.Channel, order.Status,
             order.OrderItems.Select(item => new OrderReportItemDTO(item.OrderItemId, item.ItemRef,
                 item.NameSnapshot, item.UnitPriceSnapshot, item.Quantity, item.CancelledQuantity, item.Status,
                 item.OrderItemOptions.Select(option => new OrderReportOptionDTO(option.OptionRef,
-                    option.NameSnapshot, option.Quantity, option.ExtraPriceSnapshot)).ToArray())).ToArray())).ToList();
+                    option.NameSnapshot, option.Quantity, option.ExtraPriceSnapshot)).ToArray(), item.GetCookingCost())).ToArray())).ToList();
     }
 
     public Task<List<OrderReportChannelDTO>> GetReportChannelsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
@@ -38,6 +39,7 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
         return db.Orders.AsNoTracking().Where(order => order.TableSessionRef == sessionId)
             .Include(order => order.OrderItems).ThenInclude(item => item.OrderItemOptions)
             .Include(order => order.OrderItems).ThenInclude(item => item.CancellationRequests)
+            .Include(order => order.OrderItems).ThenInclude(item => item.KitchenTasks)
             .OrderBy(order => order.OrderId).ToListAsync(ct);
     }
 

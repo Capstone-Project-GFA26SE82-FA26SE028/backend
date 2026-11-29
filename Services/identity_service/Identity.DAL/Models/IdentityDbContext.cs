@@ -67,6 +67,8 @@ public partial class IdentityDbContext : DbContext
             entity.ToTable("User");
 
             entity.HasIndex(e => e.RestaurantId);
+            entity.HasIndex(e => e.UserName, "UX_User_UserName").IsUnique();
+            entity.HasIndex(e => e.Email, "UX_User_Email").IsUnique();
             entity.Property(e => e.UserId).ValueGeneratedNever();
 
             entity.Property(e => e.CreatedAt).HasColumnType("datetime");

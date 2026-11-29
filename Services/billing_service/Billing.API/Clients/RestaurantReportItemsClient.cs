@@ -69,7 +69,8 @@ public sealed class RestaurantReportItemsClient(BillingOrderGrpc.BillingOrderGrp
                             Name = option.Name,
                             Quantity = option.Quantity,
                             ExtraPrice = decimal.Parse(option.ExtraPrice, CultureInfo.InvariantCulture)
-                        }).ToArray())).ToArray();
+                        }).ToArray(), item.HasCogsSnapshot
+                            ? decimal.Parse(item.CogsSnapshot, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) : null)).ToArray();
                     if (items.Select(item => item.OrderItemId).Distinct().Count() != items.Length)
                     {
                         continue;

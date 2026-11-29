@@ -15,5 +15,6 @@ public sealed class BillSourceLineDTO
     public Guid OriginalTableId { get; set; }
     public Guid? ComboGroupId { get; set; }
     public int Quantity { get; set; }
+    public decimal? CogsSnapshot { get; set; }
     public BillItemSnapshot Item { get; set; } = new();
 }

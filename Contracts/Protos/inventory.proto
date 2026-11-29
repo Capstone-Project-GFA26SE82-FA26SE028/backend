@@ -135,11 +135,19 @@ message MovementInfo {
 
 service StockLotGrpc {
   rpc GetAll (MovementListRequest) returns (StockLotPage);
+  rpc GetCostBasis (StockCostBasisRequest) returns (StockCostBasisReply);
 }
 service StockIssueGrpc {
   rpc Create (StockIssueWriteRequest) returns (StockIssueInfo);
   rpc GetById (InventoryIdRequest) returns (StockIssueInfo);
   rpc DeductForCooking (CookingDeductionRequest) returns (CookingDeductionReply);
+}
+message StockCostBasisRequest { repeated string ingredient_ids = 1; }
+message StockCostBasisReply { repeated StockCostBasisInfo items = 1; }
+message StockCostBasisInfo {
+  string ingredient_id = 1;
+  string remaining_quantity = 2;
+  optional string weighted_unit_cost = 3;
 }
 message StockLotInfo {
   string receipt_item_id = 1;
@@ -212,4 +220,9 @@ message CookingDeductionReply {
   string stock_issue_id = 4;
   repeated MovementInfo movements = 5;
   repeated LowStockAlert low_stock_alerts = 6;
+  repeated CookingTaskCost task_costs = 7;
+}
+message CookingTaskCost {
+  string task_id = 1;
+  string cost = 2;
 }
