@@ -16,7 +16,9 @@ public sealed class GoodsReceiptService(GoodsReceiptRepository repository, Ingre
     {
         var actor = await access.RequireAsync("Receive", ct);
         Validate(request);
-        var purchaseAmounts = request.Items.ToDictionary(line => (line.IngredientId, line.ExpiryDate), CalculatePurchaseAmount);
+        var purchaseAmounts = request.Items
+            .Select((line, index) => (Line: line, Amount: CalculatePurchaseAmount(line, index + 1)))
+            .ToDictionary(item => (item.Line.IngredientId, item.Line.ExpiryDate), item => item.Amount);
         return await transaction.ExecuteAsync(async () =>
         {
             var existing = await repository.GetByIdAsync(request.GoodsReceiptId, ct);
@@ -165,28 +167,35 @@ public sealed class GoodsReceiptService(GoodsReceiptRepository repository, Ingre
         }
     }
 
-    private static decimal? CalculatePurchaseAmount(ReceiptLineDTO line)
+    private static decimal CalculatePurchaseAmount(ReceiptLineDTO line, int lineNumber)
     {
-        if (line.PurchaseUnitPrice is not decimal price)
+        if (line.PurchaseAmount.HasValue == line.PurchaseUnitPrice.HasValue)
         {
-            return null;
+            throw new InventoryException(400, $"Dòng {lineNumber}: Chỉ nhập một trong hai trường purchaseAmount (tổng tiền) hoặc purchaseUnitPrice (đơn giá).");
         }
 
-        if (price < 0 || price > MaximumPurchaseAmount || decimal.Round(price, 2) != price)
+        var amount = line.PurchaseAmount ?? line.PurchaseUnitPrice.GetValueOrDefault();
+        if (amount < 0 || amount > MaximumPurchaseAmount || decimal.Round(amount, 2) != amount)
         {
-            throw new InventoryException(400, "Đơn giá nhập phải không âm và có tối đa 2 chữ số thập phân.");
+            var field = line.PurchaseAmount.HasValue ? "purchaseAmount" : "purchaseUnitPrice";
+            throw new InventoryException(400, $"Dòng {lineNumber}: {field} phải không âm, có tối đa 2 chữ số thập phân và nằm trong phạm vi hỗ trợ.");
         }
 
-        if (line.ReceivedQuantity >= 1m && price > MaximumPurchaseAmount / line.ReceivedQuantity)
+        if (line.PurchaseAmount.HasValue)
         {
-            throw new InventoryException(400, "Tổng tiền dòng phiếu nhập vượt quá phạm vi hỗ trợ.");
+            return amount;
         }
 
-        return decimal.Round(line.ReceivedQuantity * price, 2, MidpointRounding.AwayFromZero);
+        if (line.ReceivedQuantity >= 1m && amount > MaximumPurchaseAmount / line.ReceivedQuantity)
+        {
+            throw new InventoryException(400, $"Dòng {lineNumber}: Tổng tiền dòng phiếu nhập vượt quá phạm vi hỗ trợ.");
+        }
+
+        return decimal.Round(line.ReceivedQuantity * amount, 2, MidpointRounding.AwayFromZero);
     }
 
     private static bool Same(GoodsReceipt receipt, ReceiptWriteDTO request,
-        IReadOnlyDictionary<(Guid IngredientId, DateOnly? ExpiryDate), decimal?> purchaseAmounts)
+        IReadOnlyDictionary<(Guid IngredientId, DateOnly? ExpiryDate), decimal> purchaseAmounts)
     {
         return (receipt.Note ?? "") == (request.Note?.Trim() ?? "")
             && receipt.GoodsReceiptItems.Count == request.Items.Count

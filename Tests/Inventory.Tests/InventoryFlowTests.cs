@@ -70,15 +70,66 @@ public sealed class InventoryFlowTests
     }
 
     [Fact]
-    public async Task ReceiptPricesDistinguishMissingFromExplicitZeroAndRejectInvalidAmounts()
+    public async Task ReceiptPersistsSubmittedTotalAndComputesLegacyPriceInTheSameReceipt()
+    {
+        using var f = new Fixture();
+        var milk = await f.AddIngredient();
+        var other = await f.AddIngredient();
+        var request = Receipt(milk.IngredientId);
+        var line = Assert.Single(request.Items);
+        line.ReceivedQuantity = 5;
+        line.PurchaseUnitPrice = null;
+        line.PurchaseAmount = 100000m;
+        request.Items.Add(new ReceiptLineDTO
+        {
+            IngredientId = other.IngredientId,
+            ReceivedQuantity = 3,
+            PurchaseUnitPrice = 25000m,
+            ExpiryDate = line.ExpiryDate
+        });
+
+        await f.Receipts.Create(request, default);
+        f.Db.ChangeTracker.Clear();
+        var receipt = await f.Receipts.GetById(request.GoodsReceiptId, default);
+        Assert.Equal(100000m, receipt.GoodsReceiptItems.Single(item => item.IngredientId == milk.IngredientId).PurchaseAmount);
+        Assert.Equal(75000m, receipt.GoodsReceiptItems.Single(item => item.IngredientId == other.IngredientId).PurchaseAmount);
+
+        line.PurchaseAmount = null;
+        line.PurchaseUnitPrice = 20000m;
+        Assert.Equal(receipt.GoodsReceiptId, (await f.Receipts.Create(request, default)).GoodsReceiptId);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(0, 0)]
+    [InlineData(-1, null)]
+    [InlineData(null, -1)]
+    public async Task ReceiptRejectsInvalidPricesAndReportsTheInputLine(int? amount, int? unitPrice)
     {
         using var f = new Fixture();
         var ingredient = await f.AddIngredient();
         var request = Receipt(ingredient.IngredientId);
-        var unpriced = await f.Receipts.Create(request, default);
-        Assert.Null(Assert.Single(unpriced.GoodsReceiptItems).PurchaseAmount);
+        request.Items.Add(new ReceiptLineDTO
+        {
+            IngredientId = ingredient.IngredientId,
+            ReceivedQuantity = 5,
+            ExpiryDate = request.Items[0].ExpiryDate!.Value.AddDays(1),
+            PurchaseAmount = amount,
+            PurchaseUnitPrice = unitPrice
+        });
 
-        request = Receipt(ingredient.IngredientId);
+        var error = await Assert.ThrowsAsync<InventoryException>(() => f.Receipts.Create(request, default));
+        Assert.Equal(400, error.StatusCode);
+        Assert.Contains("Dòng 2:", error.Message);
+        Assert.Empty(await f.Db.GoodsReceipts.ToListAsync());
+    }
+
+    [Fact]
+    public async Task ReceiptPricesAcceptExplicitZeroAndRejectInvalidPrecisionOrOverflow()
+    {
+        using var f = new Fixture();
+        var ingredient = await f.AddIngredient();
+        var request = Receipt(ingredient.IngredientId);
         request.Items[0].PurchaseUnitPrice = -1;
         await Error(400, () => f.Receipts.Create(request, default));
         request.Items[0].PurchaseUnitPrice = 1.001m;
@@ -86,7 +137,7 @@ public sealed class InventoryFlowTests
         request.Items[0].PurchaseUnitPrice = 9999999999999999.99m;
         request.Items[0].ReceivedQuantity = 2;
         await Error(400, () => f.Receipts.Create(request, default));
-        Assert.Single(await f.Db.GoodsReceipts.ToListAsync());
+        Assert.Empty(await f.Db.GoodsReceipts.ToListAsync());
 
         request.Items[0].PurchaseUnitPrice = 0;
         var free = await f.Receipts.Create(request, default);
@@ -263,6 +314,7 @@ public sealed class InventoryFlowTests
         {
             IngredientId = ordered[1].IngredientId,
             ReceivedQuantity = 2,
+            PurchaseAmount = 0m,
             ExpiryDate = new DateOnly(2030, 1, 1)
         });
         await f.Receipts.Create(request, default);
@@ -336,12 +388,14 @@ public sealed class InventoryFlowTests
                 {
                     IngredientId = pepsi.IngredientId,
                     ReceivedQuantity = 18,
+                    PurchaseAmount = 0m,
                     ExpiryDate = today.AddDays(-1)
                 },
                 new ReceiptLineDTO
                 {
                     IngredientId = pepsi.IngredientId,
                     ReceivedQuantity = 12,
+                    PurchaseAmount = 0m,
                     ExpiryDate = today.AddDays(5)
                 }
             ]
@@ -365,6 +419,7 @@ public sealed class InventoryFlowTests
                 {
                     IngredientId = allExpired.IngredientId,
                     ReceivedQuantity = 10,
+                    PurchaseAmount = 0m,
                     ExpiryDate = today.AddDays(-2)
                 }
             ]
@@ -388,6 +443,7 @@ public sealed class InventoryFlowTests
                 {
                     IngredientId = equalThreshold.IngredientId,
                     ReceivedQuantity = 25,
+                    PurchaseAmount = 0m,
                     ExpiryDate = today.AddDays(3)
                 }
             ]
@@ -423,6 +479,7 @@ public sealed class InventoryFlowTests
                 {
                     IngredientId = draftOnly.IngredientId,
                     ReceivedQuantity = 50,
+                    PurchaseAmount = 0m,
                     ExpiryDate = today.AddDays(10)
                 }
             ]
@@ -445,6 +502,7 @@ public sealed class InventoryFlowTests
                 {
                     IngredientId = healthyToday.IngredientId,
                     ReceivedQuantity = 15,
+                    PurchaseAmount = 0m,
                     ExpiryDate = today
                 }
             ]
@@ -583,6 +641,7 @@ public sealed class InventoryFlowTests
                 {
                     IngredientId = ingredientId,
                     ReceivedQuantity = 12.5m,
+                    PurchaseUnitPrice = 0m,
                     ExpiryDate = new DateOnly(2030, 1, 1)
                 }
             ]

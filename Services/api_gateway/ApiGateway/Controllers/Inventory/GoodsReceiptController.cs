@@ -13,6 +13,7 @@ namespace ApiGateway.Controllers.Inventory;
 public sealed class GoodsReceiptController(GoodsReceiptGrpc.GoodsReceiptGrpcClient client) : InventoryControllerBase
 {
     [HttpPost]
+    [EndpointDescription("Mỗi dòng gửi purchaseAmount (tổng tiền) hoặc purchaseUnitPrice (đơn giá theo đơn vị nhập).")]
     public Task<IActionResult> Create(ReceiptWriteDTO body, CancellationToken ct)
     {
         if (body.Items is null || body.Items.Any(x => x is null || x.ExpiryDate is null))
@@ -36,6 +37,11 @@ public sealed class GoodsReceiptController(GoodsReceiptGrpc.GoodsReceiptGrpcClie
             if (line.PurchaseUnitPrice.HasValue)
             {
                 item.PurchaseUnitPrice = line.PurchaseUnitPrice.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (line.PurchaseAmount.HasValue)
+            {
+                item.PurchaseAmount = line.PurchaseAmount.Value.ToString(CultureInfo.InvariantCulture);
             }
 
             request.Items.Add(item);
