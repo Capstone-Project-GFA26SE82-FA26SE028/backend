@@ -43,6 +43,9 @@ public sealed class RestaurantReportRepository(BillingDbContext db) : IRestauran
             .Where(value => value.PaidAt >= fromUtc && value.PaidAt < toUtc)
             .Include(value => value.Bill).ThenInclude(bill => bill.BillLines)
             .Include(value => value.Bill).ThenInclude(bill => bill.Payments)
+            .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
+            .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Attempts)
+            .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.SponsoredItems)
             .Include(value => value.CashHandover)
             .Include(value => value.CashMovements)
             .AsSplitQuery().ToListAsync(ct);

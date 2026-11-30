@@ -168,7 +168,7 @@ public sealed class PaymentCollectionTests
     [Fact]
     public async Task GroupAndSponsorKeepAmountsAndItemsOnTheirOriginalBills()
     {
-        await using var fixture = await CashPaymentServiceTests.Fixture.Create();
+        await using var fixture = await CollectionPaymentTests.Create();
         var firstSource = fixture.Core.Source.Value;
         var secondSource = JsonSerializer.Deserialize<BillSourceDTO>(JsonSerializer.Serialize(firstSource))!;
         secondSource.TableSessionId = Guid.NewGuid();
@@ -184,6 +184,22 @@ public sealed class PaymentCollectionTests
                 ManagerRoleIds = ["manager"]
             }), Options.Create(fixture.Core.Settings), TimeProvider.System);
         var second = await billService.Create(secondSource.TableSessionId, default);
+        var shift = await fixture.Db.CashShifts.SingleAsync();
+        fixture.Db.BillCheckouts.Add(new BillCheckout
+        {
+            CheckoutId = Guid.NewGuid(),
+            BillId = second.BillId,
+            TableSessionRef = secondSource.TableSessionId,
+            SourceHash = second.Items[0].Item.SourceFingerprint,
+            Status = "Presented",
+            CashRegisterId = shift.CashRegisterId,
+            SubmittedAt = DateTime.UtcNow,
+            PreparedAt = DateTime.UtcNow,
+            PresentedAt = DateTime.UtcNow,
+            PreparedByRef = shift.CashierUserRef,
+            CreatedAt = DateTime.UtcNow
+        });
+        await fixture.Db.SaveChangesAsync();
         var service = new PaymentCollectionService(new PaymentCollectionRepository(fixture.Db), new BillRepository(fixture.Db),
             new PaymentRepository(fixture.Db), new CashShiftRepository(fixture.Db), new UnitOfWork<BillingDbContext>(fixture.Db),
             fixture.Core.Actor, billService, TimeProvider.System);
@@ -218,6 +234,18 @@ public sealed class PaymentCollectionTests
         Assert.Equal(second.BillId, (await fixture.Db.BillLines.SingleAsync(line => line.BillLineId == sourceLine.BillLineId)).BillId);
         Assert.All(await fixture.Db.Bills.ToListAsync(), bill => Assert.Equal("Unpaid", bill.Status));
         Assert.Empty(await fixture.Db.Payments.ToListAsync());
+        var cashier = CollectionPaymentTests.Make(fixture, new PayOsPaymentServiceTests.FakeProvider(), billService);
+        var paid = await cashier.PayCash(fixture.Bill.RestaurantId, sponsorship.PaymentCollectionId,
+            Guid.NewGuid().ToString(), new CollectionPaymentRequest
+            {
+                CashShiftId = fixture.ShiftId,
+                CashReceived = 1000
+            }, default);
+        Assert.Equal("Paid", paid.Status);
+        Assert.Equal(group.Preview.Amount.TotalAmount, paid.CollectedAmount);
+        Assert.Equal(2, await fixture.Db.Payments.CountAsync());
+        Assert.All(await fixture.Db.Bills.ToListAsync(), bill => Assert.Equal("Paid", bill.Status));
+        Assert.All(await fixture.Db.BillCheckouts.ToListAsync(), checkout => Assert.Null(checkout.ReleasedAt));
     }
 
     [Fact]

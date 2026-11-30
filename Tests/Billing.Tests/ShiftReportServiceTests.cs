@@ -332,7 +332,8 @@ public sealed class ShiftReportServiceTests
         Assert.Equal("Active", (await f.Db.CashShifts.SingleAsync()).Status);
     }
 
-    internal static ShiftReportService Make(BillingDbContext db, ShiftIdentity actor, Billing.BLL.Interfaces.IPayOsPaymentService? payOs = null)
+    internal static ShiftReportService Make(BillingDbContext db, ShiftIdentity actor, Billing.BLL.Interfaces.IPayOsPaymentService? payOs = null,
+        Billing.DAL.Interfaces.IPaymentCollectionRepository? collections = null)
     {
         return new ShiftReportService(new ShiftReportRepository(db), new CashShiftRepository(db),
             new CashRegisterRepository(db), new PaymentRepository(db), new CashMovementRepository(db),
@@ -343,7 +344,7 @@ public sealed class ShiftReportServiceTests
             }), Options.Create(new CashPaymentSettings
             {
                 MethodCode = "Cash"
-            }), TimeProvider.System, payOs!);
+            }), TimeProvider.System, payOs!, collections);
     }
 
     internal static CloseCashShiftDTO Body(decimal? actual, decimal? handover, string? reason = null)

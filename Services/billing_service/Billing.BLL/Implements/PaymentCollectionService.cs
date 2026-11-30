@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,12 +9,14 @@ using Billing.Common.Exceptions;
 using Billing.DAL.Interfaces;
 using Billing.DAL.Models;
 using Shared.Persistence.Interfaces;
+using Billing.Common.Settings;
+using Microsoft.Extensions.Options;
 
 namespace Billing.BLL.Implements;
 
 public sealed class PaymentCollectionService(IPaymentCollectionRepository repository, IBillRepository bills,
     IPaymentRepository payments, ICashShiftRepository shifts, IUnitOfWork work,
-    IBillingAccess access, IBillService billService, TimeProvider clock) : IPaymentCollectionService
+    IBillingAccess access, IBillService billService, TimeProvider clock, IOptions<CashPaymentSettings>? cash = null) : IPaymentCollectionService
 {
     public Task<PaymentCollectionPreview> Preview(Guid restaurantId, PaymentCollectionRequest request, CancellationToken ct)
     {
@@ -89,7 +92,8 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
                 return Map(value);
             }
 
-            if (value.Status != "Draft" || value.Attempts.Any(attempt => attempt.Status is not ("Cancelled" or "Expired" or "Failed")))
+            if (value.Status != "Draft" || value.Attempts.Any(attempt => attempt.Status is not ("Cancelled" or "Expired" or "Failed")
+                || attempt.VerificationSource != PayOsStates.ZeroVerified))
             {
                 throw new BillingException(409, "Phiếu đã thu hoặc có giao dịch đang xử lý; cần đối soát trước khi bỏ gộp/trả hộ.",
                     "PendingReconciliation");
@@ -107,6 +111,34 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
         var ids = request.BillIds.Concat(request.Items.Select(item => item.BillId))
             .Concat(request.PayerBillId.HasValue ? [request.PayerBillId.Value] : Array.Empty<Guid>())
             .Distinct().OrderBy(id => id).ToArray();
+        var sessionsToLock = new HashSet<Guid>();
+        foreach (var id in ids)
+        {
+            var initial = await bills.GetDetailsAsync(id, ct)
+                ?? throw new BillingException(404, "Không tìm thấy hóa đơn đã chọn.");
+            if (initial.RestaurantId != restaurantId)
+            {
+                throw new BillingException(403, "Hóa đơn không thuộc nhà hàng đang thao tác.");
+            }
+
+            var sessions = initial.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
+            if (sessions.Length != 1 || sessions[0] == Guid.Empty)
+            {
+                throw new BillingException(409, "Hóa đơn phải thuộc đúng một phiên bàn.");
+            }
+
+            sessionsToLock.Add(sessions[0]);
+        }
+
+        foreach (var sessionId in sessionsToLock.Order())
+        {
+            if (!await bills.LockSessionAsync(sessionId, ct))
+            {
+                throw new BillingException(409, "Phiên bàn đang được xử lý.");
+            }
+        }
+
+        await RequireCashier(restaurantId, request.CashShiftId, ct);
         var found = new Dictionary<Guid, Bill>();
         foreach (var id in ids)
         {
@@ -134,7 +166,8 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
                 throw new BillingException(409, "Chỉ thao tác với phần chưa thanh toán của hóa đơn VND hợp lệ.");
             }
 
-            if (locked.Payments.Any(PayOsPaymentRules.IsBlocking))
+            if (locked.Payments.Any(payment => PayOsPaymentRules.IsBlocking(payment)
+                && !CollectionPaymentVerification.IsVerified(payment, cash?.Value.MethodCode ?? "Cash")))
             {
                 throw new BillingException(409, "Hóa đơn có VietQR hoặc giao dịch đang xử lý. Vui lòng đối soát trước.",
                     "PendingReconciliation");
@@ -148,8 +181,6 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
 
             found.Add(id, locked);
         }
-
-        await RequireCashier(restaurantId, request.CashShiftId, ct);
 
         var allocated = await repository.GetAllocationsAsync(ids, ct);
         if (allocated.Any(value => value.Collection.Status != "Paid"))
@@ -182,6 +213,31 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
             CollectionAmount amount;
             if (selections.Length == 0)
             {
+                foreach (var line in bill.BillLines.Where(line => line.Quantity > 0))
+                {
+                    var previous = previousItems.Where(item => item.BillLineId == line.BillLineId).Sum(item => item.Quantity);
+                    var remaining = line.Quantity - previous;
+                    if (remaining <= 0)
+                    {
+                        continue;
+                    }
+
+                    var part = CollectionAllocation.Portion(bill, line, previous, remaining);
+                    value.SponsoredItems.Add(new SponsoredItem
+                    {
+                        SponsoredItemId = Guid.NewGuid(),
+                        RestaurantId = restaurantId,
+                        PaymentCollectionId = value.PaymentCollectionId,
+                        BillLineId = line.BillLineId,
+                        Quantity = remaining,
+                        SubTotal = part.SubTotal,
+                        DiscountAmount = part.DiscountAmount,
+                        VatAmount = part.VatAmount,
+                        ServiceAmount = part.ServiceAmount,
+                        TotalAmount = part.TotalAmount
+                    });
+                }
+
                 // A full bill includes only its remaining balances.
                 amount = new CollectionAmount(bill.SubTotal - allocated.Where(row => row.BillId == bill.BillId).Sum(row => row.SubTotal),
                     bill.DiscountAmount - allocated.Where(row => row.BillId == bill.BillId).Sum(row => row.DiscountAmount),
@@ -336,7 +392,7 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
             {
                 item.BillId,
                 item.BillLineId,
-                item.Quantity
+                Quantity = Normalize(item.Quantity)
             })
         }));
     }
@@ -346,21 +402,26 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
         return Hash(JsonSerializer.Serialize(new
         {
             bill.BillId,
-            bill.SubTotal,
-            bill.DiscountAmount,
-            bill.VatAmount,
-            bill.ServiceAmount,
-            bill.TotalAmount,
+            SubTotal = Normalize(bill.SubTotal),
+            DiscountAmount = Normalize(bill.DiscountAmount),
+            VatAmount = Normalize(bill.VatAmount),
+            ServiceAmount = Normalize(bill.ServiceAmount),
+            TotalAmount = Normalize(bill.TotalAmount),
             Lines = bill.BillLines.OrderBy(line => line.BillLineId).Select(line => new
             {
                 line.BillLineId,
-                line.Quantity,
-                line.UnitPriceSnapshot,
-                line.DiscountAllocated,
-                line.VatAllocated,
-                line.ServiceAllocated
+                Quantity = Normalize(line.Quantity),
+                UnitPriceSnapshot = Normalize(line.UnitPriceSnapshot),
+                DiscountAllocated = Normalize(line.DiscountAllocated),
+                VatAllocated = Normalize(line.VatAllocated),
+                ServiceAllocated = Normalize(line.ServiceAllocated)
             })
         }));
+    }
+
+    private static decimal Normalize(decimal value)
+    {
+        return decimal.Parse(value.ToString("0.############################", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
     }
 
     private static string Hash(string text)
@@ -382,12 +443,14 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
                 value.Status == "Paid" && bill.RemainingBefore == bill.TotalAmount ? "Paid" : "Unpaid")).ToArray());
     }
 
-    private static PaymentCollectionResult Map(PaymentCollection value)
+    internal static PaymentCollectionResult Map(PaymentCollection value)
     {
         return new PaymentCollectionResult(value.PaymentCollectionId, value.Code, value.Status,
             value.CreatedAt, value.PaidAt, MapPreview(value),
             value.Attempts.Select(attempt => new CollectionAttemptResult(attempt.PaymentCollectionAttemptId,
                 attempt.MethodCode, attempt.Status, attempt.Amount, attempt.CashReceived, attempt.ChangeAmount,
-                attempt.CheckoutUrl, attempt.QrCode)).ToArray());
+                attempt.Status == "Pending" && value.Status == "Draft" ? attempt.CheckoutUrl : null,
+                attempt.Status == "Pending" && value.Status == "Draft" ? attempt.QrCode : null,
+                attempt.ReconciliationReason)).ToArray());
     }
 }

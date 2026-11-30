@@ -52,29 +52,46 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
                 continue;
             }
 
+            var allocation = payment.CollectionAllocation;
             var revenueComplete = BillReportValidation.RevenueMatches(payment.Bill);
-            var orders = OrderIds(payment.Bill);
+            var orders = OrderIds(payment.Bill, allocation?.Collection.SponsoredItems.Select(item => item.BillLineId).ToHashSet());
+            var settlingPaymentId = allocation is not null && payment.Bill.Status == "Paid"
+                ? payment.Bill.Payments
+                    .Where(value => value.Status == "Paid" && value.PaidAt == payment.Bill.PaidAt)
+                    .OrderBy(value => value.PaymentId)
+                    .Select(value => (Guid?)value.PaymentId)
+                    .LastOrDefault()
+                : null;
+            var paidOrderIds = allocation is null
+                ? orders
+                : settlingPaymentId == payment.PaymentId
+                    ? OrderIds(payment.Bill)
+                    : [];
             if (!revenueComplete)
             {
                 Warn(warnings, "InconsistentBillRevenue", "Snapshot tiền món, giảm giá hoặc phân bổ dòng không nhất quán; chưa tính doanh thu đầy đủ.");
             }
 
-            if (orders is null)
+            if (orders is null || paidOrderIds is null)
             {
                 Warn(warnings, "MissingOrderSnapshot", "Snapshot hóa đơn thiếu mã đơn hợp lệ; không dùng mã hóa đơn thay mã đơn.");
             }
 
+            var subTotal = allocation?.SubTotal ?? payment.Bill.SubTotal;
+            var discount = allocation?.DiscountAmount ?? payment.Bill.DiscountAmount;
+            var vat = allocation?.VatAmount ?? payment.Bill.VatAmount;
+            var service = allocation?.ServiceAmount ?? payment.Bill.ServiceAmount;
+
             entries.Add(new Entry(
                 At: Utc(payment.PaidAt!.Value),
                 Collected: payment.Amount,
-                Revenue: revenueComplete ? payment.Bill.SubTotal - payment.Bill.DiscountAmount : 0,
-                Discount: revenueComplete ? payment.Bill.DiscountAmount : 0,
-                Vat: revenueComplete ? payment.Bill.VatAmount : 0,
-                Service: revenueComplete ? payment.Bill.ServiceAmount : 0,
-                Rounding: revenueComplete ? payment.Bill.TotalAmount - (payment.Bill.SubTotal - payment.Bill.DiscountAmount
-                    + payment.Bill.VatAmount + payment.Bill.ServiceAmount) : 0,
+                Revenue: revenueComplete ? subTotal - discount : 0,
+                Discount: revenueComplete ? discount : 0,
+                Vat: revenueComplete ? vat : 0,
+                Service: revenueComplete ? service : 0,
+                Rounding: revenueComplete ? payment.Amount - (subTotal - discount + vat + service) : 0,
                 RevenueComplete: revenueComplete,
-                OrderIds: orders,
+                OrderIds: paidOrderIds,
                 Channel: ReportFilterRules.Channel(orders, channels),
                 Method: payment.MethodCode,
                 ShiftId: payment.CashShiftId));
@@ -185,11 +202,11 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
             new ReportAmountDTO(entries.Sum(value => value.Rounding), revenueComplete ? entries.Sum(value => value.Rounding) : null));
     }
 
-    private static Guid[]? OrderIds(Bill bill)
+    private static Guid[]? OrderIds(Bill bill, IReadOnlySet<Guid>? selected = null)
     {
         try
         {
-            var lines = bill.BillLines.Where(value => value.Quantity > 0).ToArray();
+            var lines = bill.BillLines.Where(value => value.Quantity > 0 && (selected is null || selected.Contains(value.BillLineId))).ToArray();
             var ids = lines.Select(value => JsonSerializer.Deserialize<BillItemSnapshot>(value.ItemSnapshot)?.OrderId ?? Guid.Empty).ToArray();
             return lines.Length > 0 && ids.All(value => value != Guid.Empty) ? ids : null;
         }

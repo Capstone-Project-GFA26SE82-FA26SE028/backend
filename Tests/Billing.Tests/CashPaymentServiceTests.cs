@@ -246,9 +246,10 @@ public sealed class CashPaymentServiceTests
                 }), TimeProvider.System);
         }
 
-        public static async Task<Fixture> Create(bool withHandover = false)
+        public static async Task<Fixture> Create(bool withHandover = false, int quantity = 1)
         {
             var fixture = new Fixture(await BillServiceTests.BillFixture.Create());
+            fixture.Core.Source.Value.Items[0].Quantity = quantity;
             fixture.Bill = await fixture.Core.Service.Create(fixture.Core.Source.Value.TableSessionId, default);
             fixture.Db.CashShifts.Add(new CashShift
             {

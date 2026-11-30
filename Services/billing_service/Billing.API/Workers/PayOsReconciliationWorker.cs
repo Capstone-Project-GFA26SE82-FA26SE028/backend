@@ -14,6 +14,7 @@ public sealed class PayOsReconciliationWorker(IServiceScopeFactory scopes, IOpti
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var offsets = new Dictionary<Guid, int>();
+        var collectionOffsets = new Dictionary<Guid, int>();
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -54,6 +55,36 @@ public sealed class PayOsReconciliationWorker(IServiceScopeFactory scopes, IOpti
                     }
 
                     offsets[restaurantId] = batch.Total == 0 || offset + batch.Ids.Count >= batch.Total ? 0 : offset + batch.Ids.Count;
+                    var collectionDb = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
+                    var pending = collectionDb.Set<PaymentCollection>().AsNoTracking()
+                        .Where(value => value.Attempts.Any(attempt => attempt.ProviderOrderCode != null
+                            && (attempt.Status == "Creating" || attempt.Status == "Pending" || attempt.Status == "Unknown")));
+                    var collectionOffset = collectionOffsets.GetValueOrDefault(restaurantId);
+                    var total = await pending.CountAsync(stoppingToken);
+                    var collectionIds = await pending.OrderBy(value => value.CreatedAt).ThenBy(value => value.PaymentCollectionId)
+                        .Skip(collectionOffset).Take(settings.CurrentValue.ReconcileBatchSize)
+                        .Select(value => value.PaymentCollectionId).ToArrayAsync(stoppingToken);
+                    foreach (var id in collectionIds)
+                    {
+                        try
+                        {
+                            using var collectionScope = scopes.CreateScope();
+                            collectionScope.ServiceProvider.GetRequiredService<RestaurantDataScope>().Select(restaurantId);
+                            await collectionScope.ServiceProvider.GetRequiredService<IPaymentCollectionPaymentService>()
+                                .SynchronizePending(id, stoppingToken);
+                        }
+                        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                        catch (Exception error)
+                        {
+                            logger.LogWarning("Collection {CollectionId} reconciliation deferred: {ErrorType}.", id, error.GetType().Name);
+                        }
+                    }
+
+                    collectionOffsets[restaurantId] = total == 0 || collectionOffset + collectionIds.Length >= total
+                        ? 0 : collectionOffset + collectionIds.Length;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

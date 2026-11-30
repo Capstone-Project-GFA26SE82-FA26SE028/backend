@@ -135,6 +135,7 @@ public static class BillingServiceExtensions
         services.AddScoped<IShiftReportService, ShiftReportService>();
 
         services.AddScoped<IPaymentCollectionService, PaymentCollectionService>();
+        services.AddScoped<IPaymentCollectionPaymentService, PaymentCollectionPaymentService>();
 
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<ICashHandoverService, CashHandoverService>();

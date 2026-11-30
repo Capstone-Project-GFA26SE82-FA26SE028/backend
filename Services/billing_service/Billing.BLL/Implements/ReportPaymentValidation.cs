@@ -7,6 +7,11 @@ internal static class ReportPaymentValidation
 {
     public static bool DineIn(Payment payment, string cashMethod)
     {
+        if (payment.CollectionAllocation is not null)
+        {
+            return CollectionPaymentVerification.IsVerified(payment, cashMethod);
+        }
+
         var bill = payment.Bill;
         if (payment.Status != "Paid" || payment.PaidAt is null || bill.Status != "Paid"
             || bill.PaidAt != payment.PaidAt || bill.Currency != "VND" || payment.Amount <= 0

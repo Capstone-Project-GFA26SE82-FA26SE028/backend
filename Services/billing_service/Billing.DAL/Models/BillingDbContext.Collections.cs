@@ -10,6 +10,7 @@ public partial class BillingDbContext
         {
             entity.ToTable("PaymentCollection");
             entity.HasKey(value => value.PaymentCollectionId);
+            entity.Property(value => value.PaymentCollectionId).ValueGeneratedNever();
             entity.Property(value => value.Code).HasMaxLength(40).IsRequired();
             entity.Property(value => value.Status).HasMaxLength(30).IsRequired();
             entity.Property(value => value.IdempotencyKey).HasMaxLength(32).IsRequired();
@@ -22,8 +23,12 @@ public partial class BillingDbContext
         {
             entity.ToTable("PaymentCollectionBill");
             entity.HasKey(value => value.PaymentCollectionBillId);
+            entity.Property(value => value.PaymentCollectionBillId).ValueGeneratedNever();
             entity.Property(value => value.BillHash).HasMaxLength(64).IsRequired();
             entity.Property(value => value.BillNumber).HasMaxLength(50).IsRequired();
+            entity.HasOne(value => value.Payment).WithOne(value => value.CollectionAllocation)
+                .HasForeignKey<PaymentCollectionBill>(value => value.PaymentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(value => value.PaymentId).IsUnique().HasFilter("[PaymentId] IS NOT NULL");
             entity.HasIndex(value => new { value.PaymentCollectionId, value.BillId }).IsUnique();
             entity.HasOne(value => value.Collection).WithMany(value => value.Bills)
                 .HasForeignKey(value => value.PaymentCollectionId).OnDelete(DeleteBehavior.Restrict);
@@ -33,6 +38,7 @@ public partial class BillingDbContext
         {
             entity.ToTable("SponsoredItem");
             entity.HasKey(value => value.SponsoredItemId);
+            entity.Property(value => value.SponsoredItemId).ValueGeneratedNever();
             entity.Property(value => value.Quantity).HasPrecision(18, 6);
             entity.HasIndex(value => new { value.PaymentCollectionId, value.BillLineId }).IsUnique();
             entity.HasOne(value => value.Collection).WithMany(value => value.SponsoredItems)
@@ -43,12 +49,17 @@ public partial class BillingDbContext
         {
             entity.ToTable("PaymentCollectionAttempt");
             entity.HasKey(value => value.PaymentCollectionAttemptId);
+            entity.Property(value => value.PaymentCollectionAttemptId).ValueGeneratedNever();
             entity.Property(value => value.IdempotencyKey).HasMaxLength(32).IsRequired();
             entity.Property(value => value.MethodCode).HasMaxLength(20).IsRequired();
             entity.Property(value => value.Status).HasMaxLength(30).IsRequired();
             entity.Property(value => value.ProviderLinkId).HasMaxLength(100);
+            entity.Property(value => value.VerificationSource).HasMaxLength(30);
+            entity.Property(value => value.ReconciliationReason).HasMaxLength(300);
             entity.Property(value => value.ProviderTransactionId).HasMaxLength(255);
             entity.Property(value => value.CheckoutUrl).HasMaxLength(2048);
+            entity.HasOne<CashShift>().WithMany().HasForeignKey(value => value.CashShiftId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(value => value.PaymentCollectionId).IsUnique().HasFilter("[Status] = 'Paid'");
             entity.HasIndex(value => new { value.RestaurantId, value.IdempotencyKey }).IsUnique();
             entity.HasIndex(value => value.ProviderOrderCode).IsUnique().HasFilter("[ProviderOrderCode] IS NOT NULL");
             entity.HasOne(value => value.Collection).WithMany(value => value.Attempts)

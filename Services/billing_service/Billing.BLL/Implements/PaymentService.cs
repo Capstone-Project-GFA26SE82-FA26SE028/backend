@@ -21,7 +21,7 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
     IVoucherRedemptionRepository? voucherRedemptions = null,
     ICustomerLoyaltyClient? loyaltyClient = null,
     IPayOsPaymentService? payOs = null, IPaymentMethodRepository? methods = null,
-    IPaidSessionClosureClient? closure = null) : IPaymentService
+    IPaidSessionClosureClient? closure = null, IPaymentCollectionRepository? collections = null) : IPaymentService
 {
     internal const decimal MaximumMoney = 9999999999999999.99m;
 
@@ -184,6 +184,11 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
                 }
 
                 var bill = await bills.GetForRefreshAsync(billId, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
+                if (collections is not null && (await collections.GetAllocationsAsync([billId], ct)).Count > 0)
+                {
+                    throw new BillingException(409, "Hóa đơn thuộc phiếu trả hộ/gộp. Thu qua phiếu hoặc hủy phiếu chưa thu trước.", "CollectionReserved");
+                }
+
                 var payOsAttempts = bill.Payments.Where(value => PayOsPaymentRules.BelongsToCheckout(value, checkout.CheckoutId)).ToArray();
                 if (bill.RestaurantId == register.RestaurantId && payOsAttempts.Any(PayOsPaymentRules.IsVerifiedPaid))
                 {

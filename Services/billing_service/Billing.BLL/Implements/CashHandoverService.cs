@@ -18,7 +18,7 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
     ICashShiftRepository shifts, IPaymentMethodRepository methods, IUnitOfWork unitOfWork,
     IBillingAccess access, IPaymentReviewClient reviews, IPaymentService paymentService,
     IOptions<CashRegisterAccessSettings> roles, IOptions<CashPaymentSettings> settings, TimeProvider clock,
-    IPaidSessionClosureClient closure) : ICashHandoverService
+    IPaidSessionClosureClient closure, IPaymentCollectionRepository? collections = null) : ICashHandoverService
 {
     public async Task<(CashHandoverDTO Handover, bool Created)> Create(Guid billId, string key,
         CreateCashHandoverDTO request, CancellationToken ct)
@@ -91,6 +91,11 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
                 }
 
                 var bill = await bills.GetForRefreshAsync(billId, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
+                if (collections is not null && (await collections.GetAllocationsAsync([billId], ct)).Count > 0)
+                {
+                    throw new BillingException(409, "Hóa đơn thuộc phiếu trả hộ/gộp. Thu qua phiếu hoặc hủy phiếu chưa thu trước.", "CollectionReserved");
+                }
+
                 if (bill.RestaurantId == register.RestaurantId
                     && bill.Payments.Any(payment => PayOsPaymentRules.BelongsToCheckout(payment, checkout.CheckoutId)
                         && PayOsPaymentRules.IsVerifiedPaid(payment)))

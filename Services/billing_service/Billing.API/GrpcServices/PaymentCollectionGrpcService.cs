@@ -7,7 +7,8 @@ using Grpc.Core;
 
 namespace Billing.API.GrpcServices;
 
-public sealed class PaymentCollectionGrpcService(IPaymentCollectionService service)
+public sealed class PaymentCollectionGrpcService(IPaymentCollectionService service,
+    IPaymentCollectionPaymentService? payments = null)
     : PaymentCollectionGrpc.PaymentCollectionGrpcBase
 {
     public override async Task<CollectionPreviewInfo> Preview(CollectionDraftRequest request, ServerCallContext context)
@@ -29,6 +30,44 @@ public sealed class PaymentCollectionGrpcService(IPaymentCollectionService servi
     public override async Task<CollectionInfo> Cancel(CollectionIdRequest request, ServerCallContext context)
     {
         return Map(await service.Cancel(Id(request.RestaurantId), Id(request.CollectionId), context.CancellationToken));
+    }
+
+    public override async Task<CollectionInfo> PayCash(CollectionPaymentCommand request, ServerCallContext context)
+    {
+        return Map(await PaymentService().PayCash(Id(request.RestaurantId), Id(request.CollectionId),
+            request.IdempotencyKey, PaymentBody(request), context.CancellationToken));
+    }
+
+    public override async Task<CollectionInfo> CreatePayOs(CollectionPaymentCommand request, ServerCallContext context)
+    {
+        return Map(await PaymentService().CreatePayOs(Id(request.RestaurantId), Id(request.CollectionId),
+            request.IdempotencyKey, PaymentBody(request), context.CancellationToken));
+    }
+
+    public override async Task<CollectionInfo> Reconcile(CollectionIdRequest request, ServerCallContext context)
+    {
+        return Map(await PaymentService().Reconcile(Id(request.RestaurantId), Id(request.CollectionId),
+            false, context.CancellationToken));
+    }
+
+    public override async Task<CollectionInfo> CancelQr(CollectionIdRequest request, ServerCallContext context)
+    {
+        return Map(await PaymentService().Reconcile(Id(request.RestaurantId), Id(request.CollectionId),
+            true, context.CancellationToken));
+    }
+
+    private IPaymentCollectionPaymentService PaymentService()
+    {
+        return payments ?? throw new BillingException(503, "Dịch vụ thu phiếu chưa được cấu hình.");
+    }
+
+    private static CollectionPaymentRequest PaymentBody(CollectionPaymentCommand request)
+    {
+        return new CollectionPaymentRequest
+        {
+            CashShiftId = Id(request.CashShiftId),
+            CashReceived = request.HasCashReceived ? Number(request.CashReceived) : null
+        };
     }
 
     private static PaymentCollectionRequest Body(CollectionDraftRequest request)
@@ -151,6 +190,11 @@ public sealed class PaymentCollectionGrpcService(IPaymentCollectionService servi
             if (attempt.QrCode is not null)
             {
                 item.QrCode = attempt.QrCode;
+            }
+
+            if (attempt.ReconciliationReason is not null)
+            {
+                item.ReconciliationReason = attempt.ReconciliationReason;
             }
 
             reply.Attempts.Add(item);

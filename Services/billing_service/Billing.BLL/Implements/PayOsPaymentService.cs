@@ -22,7 +22,7 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
     IBillingAccess access, IBillService billService, ICheckoutSourceClient ordering, IPayOsClient provider,
     IOptions<CashRegisterAccessSettings> roles, IOptions<PayOsSettings> settings, TimeProvider clock,
     IPaymentReviewClient reviews, IPaidSessionClosureClient closure,
-    ICustomerLoyaltyClient? loyaltyClient = null) : IPayOsPaymentService
+    ICustomerLoyaltyClient? loyaltyClient = null, IPaymentCollectionRepository? collections = null) : IPayOsPaymentService
 {
     public async Task<(PayOsPaymentDTO Payment, bool Created)> Create(Guid billId, string key, CreatePayOsPaymentDTO request, CancellationToken ct)
     {
@@ -94,6 +94,11 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
             }
 
             var bill = await bills.GetForRefreshAsync(billId, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
+            if (collections is not null && (await collections.GetAllocationsAsync([billId], ct)).Count > 0)
+            {
+                throw new BillingException(409, "Hóa đơn thuộc phiếu trả hộ/gộp. Thu qua phiếu hoặc hủy phiếu chưa thu trước.", "CollectionReserved");
+            }
+
             if (bill.Status != "Unpaid" || bill.PaidAt.HasValue || bill.Payments.Any(payment =>
                 PayOsPaymentRules.IsBlocking(payment) && !PayOsPaymentRules.IsPendingCashHandover(payment))
                 || bill.Currency != "VND" || bill.TotalAmount <= 0 || bill.TotalAmount > 9999999999999999.99m

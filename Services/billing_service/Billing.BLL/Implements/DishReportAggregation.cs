@@ -4,7 +4,8 @@ using Billing.Common.DTOs;
 namespace Billing.BLL.Implements;
 
 internal sealed record DishReportEntry(Guid LineId, Guid ItemId, string Name, decimal? Quantity,
-    decimal UnitPrice, IReadOnlyList<BillOptionSnapshot> Options, decimal? NetSales, decimal? Cost);
+    decimal UnitPrice, IReadOnlyList<BillOptionSnapshot> Options, decimal? NetSales, decimal? Cost,
+    Guid? CollectionItemId = null, decimal? MaxLineQuantity = null);
 
 internal static class DishReportAggregation
 {

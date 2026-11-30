@@ -43,6 +43,51 @@ public sealed class PaymentCollectionController(PaymentCollectionGrpc.PaymentCol
         return Execute(async options => Map(await client.CancelAsync(Id(restaurantId, id), options)), ct);
     }
 
+    [HttpPost("{id:guid}/payments/cash")]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> PayCash(Guid restaurantId, Guid id, [FromBody] CollectionPaymentDTO request, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.PayCashAsync(PaymentBody(restaurantId, id, request), options)), ct);
+    }
+
+    [HttpPost("{id:guid}/payments/payos")]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> CreatePayOs(Guid restaurantId, Guid id, [FromBody] CollectionPaymentDTO request, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.CreatePayOsAsync(PaymentBody(restaurantId, id, request), options)), ct);
+    }
+
+    [HttpPost("{id:guid}/reconcile")]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> Reconcile(Guid restaurantId, Guid id, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.ReconcileAsync(Id(restaurantId, id), options)), ct);
+    }
+
+    [HttpPost("{id:guid}/payments/payos/cancel")]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> CancelQr(Guid restaurantId, Guid id, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.CancelQrAsync(Id(restaurantId, id), options)), ct);
+    }
+
+    private CollectionPaymentCommand PaymentBody(Guid restaurantId, Guid id, CollectionPaymentDTO value)
+    {
+        var request = new CollectionPaymentCommand
+        {
+            RestaurantId = restaurantId.ToString(),
+            CollectionId = id.ToString(),
+            CashShiftId = value.CashShiftId.ToString(),
+            IdempotencyKey = Request.Headers["Idempotency-Key"].ToString()
+        };
+        if (value.CashReceived.HasValue)
+        {
+            request.CashReceived = value.CashReceived.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return request;
+    }
+
     private CollectionDraftRequest Body(Guid restaurantId, CollectionRequest value)
     {
         var request = new CollectionDraftRequest
@@ -104,6 +149,7 @@ public sealed class PaymentCollectionController(PaymentCollectionGrpc.PaymentCol
                 attempt.HasCashReceived ? Number(attempt.CashReceived) : null,
                 attempt.HasChangeAmount ? Number(attempt.ChangeAmount) : null,
                 attempt.HasCheckoutUrl ? attempt.CheckoutUrl : null,
-                attempt.HasQrCode ? attempt.QrCode : null)).ToArray());
+                attempt.HasQrCode ? attempt.QrCode : null,
+                attempt.HasReconciliationReason ? attempt.ReconciliationReason : null)).ToArray());
     }
 }

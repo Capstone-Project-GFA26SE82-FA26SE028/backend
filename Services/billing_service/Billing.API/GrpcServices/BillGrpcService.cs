@@ -146,6 +146,8 @@ public sealed class BillGrpcService(IBillService service, IVoucherService vouche
             VatAmount = Decimal(source.VatAmount),
             ServiceAmount = Decimal(source.ServiceAmount),
             TotalAmount = Decimal(source.TotalAmount),
+            AmountPaid = Decimal(source.AmountPaid),
+            RemainingAmount = Decimal(source.RemainingAmount),
             RoundingAdjustment = Decimal(source.RoundingAdjustment),
             Version = source.Version,
             HasCompleteCogs = includeCost && source.HasCompleteCogs,

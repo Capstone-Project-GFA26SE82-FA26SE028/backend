@@ -4,10 +4,15 @@ public sealed class PaymentCollectionAttempt
 {
     public Guid PaymentCollectionAttemptId { get; set; }
     public Guid RestaurantId { get; set; }
+    public Guid? CashShiftId { get; set; }
+    public Guid? CreatedByRef { get; set; }
+    public DateTime? ExpiresAt { get; set; }
     public Guid PaymentCollectionId { get; set; }
     public string IdempotencyKey { get; set; } = "";
     public string MethodCode { get; set; } = "";
     public string Status { get; set; } = "Pending";
+    public string? VerificationSource { get; set; }
+    public string? ReconciliationReason { get; set; }
     public decimal Amount { get; set; }
     public decimal? CashReceived { get; set; }
     public decimal? ChangeAmount { get; set; }

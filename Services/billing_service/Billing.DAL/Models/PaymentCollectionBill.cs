@@ -6,6 +6,8 @@ public sealed class PaymentCollectionBill
     public Guid RestaurantId { get; set; }
     public Guid PaymentCollectionId { get; set; }
     public Guid BillId { get; set; }
+    public Guid? PaymentId { get; set; }
+    public Payment? Payment { get; set; }
     public decimal SubTotal { get; set; }
     public decimal DiscountAmount { get; set; }
     public decimal VatAmount { get; set; }

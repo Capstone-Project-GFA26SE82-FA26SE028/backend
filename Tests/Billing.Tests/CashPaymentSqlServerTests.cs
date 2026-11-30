@@ -12,7 +12,7 @@ using Shared.Persistence.UnitOfWorks;
 
 namespace Billing.Tests;
 
-public sealed class CashPaymentSqlServerTests : IAsyncLifetime
+public sealed partial class CashPaymentSqlServerTests : IAsyncLifetime
 {
     private const string Prefix = "TestBillingCash_";
     private readonly string _database = Prefix + Guid.NewGuid().ToString("N");

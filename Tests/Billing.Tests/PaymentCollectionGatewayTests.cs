@@ -23,9 +23,9 @@ namespace Billing.Tests;
 public sealed class PaymentCollectionGatewayTests
 {
     [Fact]
-    public async Task GatewayToGrpcToRepositoryPreviewsCreatesReplaysAndCancelsWithoutCollectingMoney()
+    public async Task GatewayToGrpcToRepositorySupportsDraftCancellationAndIdempotentCashCollection()
     {
-        await using var fixture = await CashPaymentServiceTests.Fixture.Create();
+        await using var fixture = await CollectionPaymentTests.Create();
         var service = new PaymentCollectionService(new PaymentCollectionRepository(fixture.Db),
             new BillRepository(fixture.Db), new PaymentRepository(fixture.Db), new CashShiftRepository(fixture.Db),
             new UnitOfWork<BillingDbContext>(fixture.Db), fixture.Core.Actor, fixture.Core.Service, TimeProvider.System);
@@ -33,6 +33,8 @@ public sealed class PaymentCollectionGatewayTests
         billingBuilder.WebHost.UseTestServer();
         billingBuilder.Services.AddGrpc(options => options.Interceptors.Add<BillingInterceptor>());
         billingBuilder.Services.AddSingleton<IPaymentCollectionService>(service);
+        billingBuilder.Services.AddSingleton<IPaymentCollectionPaymentService>(
+            CollectionPaymentTests.Make(fixture, new PayOsPaymentServiceTests.FakeProvider()));
         await using var billing = billingBuilder.Build();
         billing.MapGrpcService<PaymentCollectionGrpcService>();
         await billing.StartAsync();
@@ -93,5 +95,29 @@ public sealed class PaymentCollectionGatewayTests
         Assert.Equal("Cancelled", cancelledJson.RootElement.GetProperty("result").GetProperty("status").GetString());
         Assert.Empty(await fixture.Db.Payments.ToListAsync());
         Assert.Equal("Unpaid", (await fixture.Db.Bills.SingleAsync()).Status);
+
+        client.DefaultRequestHeaders.Remove("Idempotency-Key");
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var next = await client.PostAsJsonAsync(path, body);
+        Assert.Equal(HttpStatusCode.Created, next.StatusCode);
+        using var nextJson = JsonDocument.Parse(await next.Content.ReadAsStringAsync());
+        var nextId = nextJson.RootElement.GetProperty("result").GetProperty("paymentCollectionId").GetGuid();
+        var cashPath = path + "/" + nextId + "/payments/cash";
+        var cash = new
+        {
+            CashShiftId = fixture.ShiftId,
+            CashReceived = 300
+        };
+        using var paid = await client.PostAsJsonAsync(cashPath, cash);
+        Assert.Equal(HttpStatusCode.OK, paid.StatusCode);
+        using var paidJson = JsonDocument.Parse(await paid.Content.ReadAsStringAsync());
+        Assert.Equal("Paid", paidJson.RootElement.GetProperty("result").GetProperty("status").GetString());
+        Assert.Equal(fixture.Bill.TotalAmount, paidJson.RootElement.GetProperty("result").GetProperty("collectedAmount").GetDecimal());
+        using var paidAgain = await client.PostAsJsonAsync(cashPath, cash);
+        Assert.Equal(HttpStatusCode.OK, paidAgain.StatusCode);
+        Assert.Single(await fixture.Db.Payments.ToListAsync());
+        using var wrongRestaurant = await client.GetAsync($"/api/restaurants/{Guid.NewGuid()}/payment-collections/{nextId}");
+        Assert.Equal(HttpStatusCode.Forbidden, wrongRestaurant.StatusCode);
+        Assert.Null((await fixture.Db.BillCheckouts.SingleAsync()).ReleasedAt);
     }
 }

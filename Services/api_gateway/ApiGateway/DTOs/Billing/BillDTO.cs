@@ -15,6 +15,8 @@ public sealed class BillDTO
     public decimal VatAmount { get; set; }
     public decimal ServiceAmount { get; set; }
     public decimal TotalAmount { get; set; }
+    public decimal AmountPaid { get; set; }
+    public decimal RemainingAmount { get; set; }
     public decimal RoundingAdjustment { get; set; }
     public string SourceStatus { get; set; } = "NotChecked";
     public string Version { get; set; } = string.Empty;
