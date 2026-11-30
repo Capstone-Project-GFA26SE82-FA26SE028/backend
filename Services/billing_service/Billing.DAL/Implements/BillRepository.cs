@@ -52,6 +52,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
     {
         return _context.Bills.AsNoTracking()
             .Include(bill => bill.BillLines)
+            .Include(bill => bill.Payments)
             .Include(bill => bill.BillAdjustments)
             .Include(bill => bill.VoucherRedemptions)
             .SingleOrDefaultAsync(bill => bill.BillId == id, ct);
@@ -68,9 +69,14 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
             ? _context.Bills.FromSqlInterpolated($"SELECT * FROM dbo.Bill WITH (UPDLOCK, HOLDLOCK) WHERE BillId = {id}")
             : _context.Bills.Where(bill => bill.BillId == id);
         return query.Include(bill => bill.BillLines)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CollectionAllocation)
+                .ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CollectionAllocation)
+                .ThenInclude(value => value!.Collection).ThenInclude(value => value.Attempts)
             .Include(bill => bill.Payments).ThenInclude(value => value.CashMovements)
             .Include(bill => bill.Payments).ThenInclude(value => value.Refunds)
             .Include(bill => bill.Payments).ThenInclude(value => value.CashHandover)
+            .Include(bill => bill.Payments)
             .Include(bill => bill.BillAdjustments)
             .Include(bill => bill.VoucherRedemptions)
             .SingleOrDefaultAsync(ct);
@@ -98,6 +104,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
         var count = await source.CountAsync(ct);
         var items = await source
             .Include(bill => bill.BillLines)
+            .Include(bill => bill.Payments)
             .Include(bill => bill.BillAdjustments)
             .OrderByDescending(bill => bill.CreatedAt)
             .ThenByDescending(bill => bill.BillNumber)

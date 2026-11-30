@@ -164,6 +164,8 @@ public sealed class BillController(
             VatAmount = Decimal(source.VatAmount),
             ServiceAmount = Decimal(source.ServiceAmount),
             TotalAmount = Decimal(source.TotalAmount),
+            AmountPaid = source.HasAmountPaid ? Decimal(source.AmountPaid) : source.Status == "Paid" ? Decimal(source.TotalAmount) : 0,
+            RemainingAmount = source.HasRemainingAmount ? Decimal(source.RemainingAmount) : source.Status == "Paid" ? 0 : Decimal(source.TotalAmount),
             RoundingAdjustment = Decimal(source.RoundingAdjustment),
             Version = source.Version,
             HasCompleteCogs = source.HasCompleteCogs,

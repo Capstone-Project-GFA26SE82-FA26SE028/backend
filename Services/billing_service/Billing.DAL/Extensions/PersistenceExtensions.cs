@@ -23,6 +23,11 @@ public static class PersistenceExtensions
         services.AddScoped<Shared.Persistence.Notifications.NotificationOutboxRepository<BillingDbContext>>();
         services.AddScoped<IUnitOfWork, UnitOfWork<BillingDbContext>>();
         services.AddScoped<IPaymentProviderConfigRepository, PaymentProviderConfigRepository>();
+        services.AddScoped<IPaymentCollectionRepository, PaymentCollectionRepository>();
+        services.AddScoped<IGenericRepository<PaymentCollection>, GenericRepository<PaymentCollection, BillingDbContext>>();
+        services.AddScoped<IGenericRepository<PaymentCollectionBill>, GenericRepository<PaymentCollectionBill, BillingDbContext>>();
+        services.AddScoped<IGenericRepository<SponsoredItem>, GenericRepository<SponsoredItem, BillingDbContext>>();
+        services.AddScoped<IGenericRepository<PaymentCollectionAttempt>, GenericRepository<PaymentCollectionAttempt, BillingDbContext>>();
         services.AddScoped<IShiftReportRepository, ShiftReportRepository>();
         services.AddScoped<ICashRegisterRepository, CashRegisterRepository>();
         services.AddScoped<IBillRepository, BillRepository>();

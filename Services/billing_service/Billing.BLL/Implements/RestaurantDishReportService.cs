@@ -71,7 +71,9 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                 continue;
             }
 
-            var positive = payment.Bill.BillLines.Where(line => line.Quantity > 0).ToArray();
+            var selected = payment.CollectionAllocation?.Collection.SponsoredItems.ToDictionary(item => item.BillLineId);
+            var positive = payment.Bill.BillLines.Where(line => line.Quantity > 0
+                && (selected is null || selected.ContainsKey(line.BillLineId))).ToArray();
             if (positive.Length == 0 || payment.Bill.BillLines.Any(line => line.Quantity < 0))
             {
                 if (positive.Length == 0)
@@ -130,7 +132,15 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                     var quantity = current is not null && current.ItemId == snapshot.ItemId ? Remaining(current) : null;
                     if (quantity.HasValue)
                     {
-                        quantity = Math.Min(line.Quantity, quantity.Value);
+                        if (selected is not null && quantity.Value != line.Quantity)
+                        {
+                            quantity = null;
+                            MarkGap(snapshot.ItemId);
+                        }
+                        else
+                        {
+                            quantity = Math.Min(selected is null ? line.Quantity : selected[line.BillLineId].Quantity, quantity.Value);
+                        }
                     }
                     else
                     {
@@ -144,8 +154,13 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                     }
 
                     var sameQuantity = quantity == line.Quantity;
+                    var selectedPart = selected?.GetValueOrDefault(line.BillLineId);
                     decimal? net = null;
-                    if (netSnapshotValid && quantity.HasValue && line.DiscountAllocated >= 0 && line.DiscountAllocated <= line.Quantity * line.UnitPriceSnapshot
+                    if (netSnapshotValid && selectedPart is not null && quantity == selectedPart.Quantity)
+                    {
+                        net = selectedPart.SubTotal - selectedPart.DiscountAmount;
+                    }
+                    else if (netSnapshotValid && quantity.HasValue && line.DiscountAllocated >= 0 && line.DiscountAllocated <= line.Quantity * line.UnitPriceSnapshot
                         && (sameQuantity || line.DiscountAllocated == 0))
                     {
                         net = quantity.Value * line.UnitPriceSnapshot - (sameQuantity ? line.DiscountAllocated : 0);
@@ -167,7 +182,8 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                     }
 
                     rows.Add(new DishReportEntry(line.OrderItemRef, snapshot.ItemId, snapshot.Name,
-                        quantity, line.UnitPriceSnapshot, snapshot.Options, net, cost));
+                        quantity, line.UnitPriceSnapshot, snapshot.Options, net, cost,
+                        selectedPart?.SponsoredItemId, selectedPart is not null ? line.Quantity : null));
                 }
                 catch (OverflowException)
                 {
@@ -253,7 +269,10 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
             }
         }
 
-        var duplicateLines = rows.GroupBy(value => value.LineId).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+        var duplicateLines = rows.GroupBy(value => value.LineId)
+            .Where(group => group.Count() > 1 && !IsDisjointCollectionSplit(group))
+            .Select(group => group.Key)
+            .ToHashSet();
         if (duplicateLines.Count > 0)
         {
             foreach (var duplicate in rows.Where(value => duplicateLines.Contains(value.LineId)))
@@ -363,5 +382,23 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
     private static bool ValidOptions(IEnumerable<BillOptionSnapshot> options)
     {
         return options.All(value => value.OptionId != Guid.Empty && value.Quantity > 0 && value.ExtraPrice >= 0);
+    }
+
+    private static bool IsDisjointCollectionSplit(IGrouping<Guid, DishReportEntry> group)
+    {
+        var items = group.ToArray();
+        if (items.Any(value => !value.CollectionItemId.HasValue || !value.Quantity.HasValue || !value.MaxLineQuantity.HasValue))
+        {
+            return false;
+        }
+
+        var maxQuantity = items[0].MaxLineQuantity!.Value;
+        if (items.Any(value => value.MaxLineQuantity!.Value != maxQuantity))
+        {
+            return false;
+        }
+
+        var distinctParts = items.Select(value => value.CollectionItemId!.Value).Distinct().Count();
+        return distinctParts == items.Length && items.Sum(value => value.Quantity!.Value) <= maxQuantity;
     }
 }

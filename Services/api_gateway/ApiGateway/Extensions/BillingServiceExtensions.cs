@@ -66,6 +66,10 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<PaymentCollectionGrpc.PaymentCollectionGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         services.AddGrpcClient<PaymentGrpc.PaymentGrpcClient>(options =>
         {
             options.Address = uri;

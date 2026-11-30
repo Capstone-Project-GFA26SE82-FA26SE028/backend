@@ -26,7 +26,9 @@ internal static class ShiftReconciliationCalculator
             SaleTotal = cashMovements.Where(value => value.Type == PaymentStatuses.SaleMovement).Sum(value => value.SignedAmount),
             CashInTotal = movements.Where(value => value.Type == CashMovementTypes.CashIn).Sum(value => value.SignedAmount),
             CashOutTotal = -movements.Where(value => value.Type == CashMovementTypes.CashOut).Sum(value => value.SignedAmount),
-            BankTransferTotal = payments.Where(PayOsPaymentRules.IsVerifiedPaid).Sum(value => value.Amount),
+            BankTransferTotal = payments.Where(payment => PayOsPaymentRules.IsVerifiedPaid(payment)
+                || (payment.MethodCode == PayOsStates.Method && CollectionPaymentVerification.IsVerified(payment, cashMethod)))
+                .Sum(value => value.Amount),
             PaymentCount = payments.Count
         };
         result.ExpectedCash = checked(result.OpeningCash + result.MovementTotal);
@@ -49,6 +51,17 @@ internal static class ShiftReconciliationCalculator
         {
             if (PayOsPaymentRules.IsVerifiedZero(payment) || PayOsPaymentRules.IsSupersededCash(payment))
             {
+                continue;
+            }
+
+            if (payment.CollectionAllocation is not null)
+            {
+                if (!CollectionPaymentVerification.IsVerified(payment, cashMethod)
+                    || payment.Bill.RestaurantId != shift.CashRegister.RestaurantId)
+                {
+                    Add(result, "UnverifiedCollectionAllocation", "Khoản thu trả hộ/gộp thiếu chứng cứ phân bổ hợp lệ.", payment.PaymentId);
+                }
+
                 continue;
             }
 

@@ -575,6 +575,8 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             VatAmount = bill.VatAmount,
             ServiceAmount = bill.ServiceAmount,
             TotalAmount = bill.TotalAmount,
+            AmountPaid = bill.Payments.Where(payment => payment.Status == "Paid").Sum(payment => payment.Amount),
+            RemainingAmount = Math.Max(0, bill.TotalAmount - bill.Payments.Where(payment => payment.Status == "Paid").Sum(payment => payment.Amount)),
             RoundingAdjustment = bill.TotalAmount - (bill.SubTotal - bill.DiscountAmount + bill.ServiceAmount + bill.VatAmount),
             Version = Convert.ToBase64String(bill.Version ?? []),
             HasCompleteCogs = bill.BillLines.Count > 0 && bill.BillLines.All(line => line.CogsSnapshot.HasValue),

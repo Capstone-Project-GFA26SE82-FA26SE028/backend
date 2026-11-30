@@ -72,7 +72,9 @@ public sealed class PaymentRepository(BillingDbContext db)
 
     public async Task<IReadOnlyList<Payment>> GetForReconciliationAsync(Guid shiftId, CancellationToken ct)
     {
-        return await _context.Payments.AsNoTracking().Where(value => value.CashShiftId == shiftId)
+        return await _context.Payments.AsNoTrackingWithIdentityResolution().Where(value => value.CashShiftId == shiftId)
+            .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
+            .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Attempts)
             .Include(value => value.Bill).Include(value => value.CashMovements)
             .Include(value => value.CashHandover).Include(value => value.Refunds).ToListAsync(ct);
     }
@@ -97,9 +99,12 @@ public sealed class PaymentRepository(BillingDbContext db)
         return LockResource("Billing.PayOS.Reference:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(reference))), 10000, ct);
     }
 
-    public Task<bool> BankReferenceUsedAsync(string reference, Guid exceptId, CancellationToken ct)
+    public async Task<bool> BankReferenceUsedAsync(string reference, Guid exceptId, CancellationToken ct)
     {
-        return _context.Payments.AsNoTracking().AnyAsync(value => value.PaymentId != exceptId && value.ProviderTransactionId == reference, ct);
+        return await _context.Payments.IgnoreQueryFilters().AnyAsync(value => value.PaymentId != exceptId
+            && value.ProviderTransactionId == reference, ct)
+            || await _context.Set<PaymentCollectionAttempt>().IgnoreQueryFilters()
+                .AnyAsync(value => value.ProviderTransactionId == reference, ct);
     }
 
     public async Task<string> AllocateOrderCodeAsync(CancellationToken ct)
@@ -119,7 +124,8 @@ public sealed class PaymentRepository(BillingDbContext db)
 
             var text = number.ToString(CultureInfo.InvariantCulture);
             if (!await _context.Payments.IgnoreQueryFilters().AnyAsync(value => value.ProviderOrderCode == text, ct)
-                && !await _context.OnlinePayments.IgnoreQueryFilters().AnyAsync(value => value.ProviderOrderCode == (long)number, ct))
+                && !await _context.OnlinePayments.IgnoreQueryFilters().AnyAsync(value => value.ProviderOrderCode == (long)number, ct)
+                  && !await _context.Set<PaymentCollectionAttempt>().IgnoreQueryFilters().AnyAsync(value => value.ProviderOrderCode == (long)number, ct))
             {
                 return text;
             }

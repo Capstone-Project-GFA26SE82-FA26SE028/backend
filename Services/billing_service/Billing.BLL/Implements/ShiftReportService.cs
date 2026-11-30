@@ -17,7 +17,7 @@ namespace Billing.BLL.Implements;
 public sealed class ShiftReportService(IShiftReportRepository reports, ICashShiftRepository shifts,
     ICashRegisterRepository registers, IPaymentRepository payments, ICashMovementRepository movements,
     IUnitOfWork unitOfWork, IBillingAccess access, IOptions<CashRegisterAccessSettings> roles,
-    IOptions<CashPaymentSettings> cashSettings, TimeProvider clock, IPayOsPaymentService payOs) : IShiftReportService
+    IOptions<CashPaymentSettings> cashSettings, TimeProvider clock, IPayOsPaymentService payOs, IPaymentCollectionRepository? collections = null) : IShiftReportService
 {
     public async Task<(ShiftReportDTO Report, bool Created)> Close(Guid shiftId, CloseCashShiftDTO request, CancellationToken ct)
     {
@@ -211,8 +211,24 @@ public sealed class ShiftReportService(IShiftReportRepository reports, ICashShif
         var paymentRows = await payments.GetForReconciliationAsync(shift.CashShiftId, ct);
         var movementRows = await movements.GetForShiftAsync(shift.CashShiftId, ct);
         var billPaymentCounts = await payments.GetBillPaymentCountsAsync(shift.CashShiftId, ct, PayOsPaymentRules.BlockingExpression);
-        return ShiftReconciliationCalculator.Calculate(shift, paymentRows, movementRows, billPaymentCounts, cashSettings.Value.MethodCode,
+        var result = ShiftReconciliationCalculator.Calculate(shift, paymentRows, movementRows, billPaymentCounts, cashSettings.Value.MethodCode,
             unclosed.Count == 1 && unclosed[0].CashShiftId == shift.CashShiftId);
+        if (collections is not null)
+        {
+            var unresolved = await collections.GetUnresolvedAttemptIdsAsync(shift.CashShiftId, ct);
+            foreach (var attemptId in unresolved)
+            {
+                result.Blockers.Add(new ReconciliationBlockerDTO
+                {
+                    Code = "UnresolvedCollection",
+                    Message = "Còn giao dịch trả hộ/gộp cần đối soát trước khi đóng ca."
+                });
+            }
+
+            result.CanClose = result.Blockers.Count == 0;
+        }
+
+        return result;
     }
 
     private async Task<Dictionary<Guid, PayOsPaymentDTO>> VerifyBankPayments(Guid shiftId, CancellationToken ct)

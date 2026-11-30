@@ -10,7 +10,7 @@ using Shared.Persistence.RestaurantIsolation;
 namespace Billing.API.GrpcServices;
 
 public sealed class PaymentWebhookGrpcService(IPaymentWebhookService service, IOnlinePaymentService online,
-    BillingDbContext db, RestaurantDataScope scope, IPayOsClient provider) : PaymentWebhookGrpc.PaymentWebhookGrpcBase
+    BillingDbContext db, RestaurantDataScope scope, IPayOsClient provider, IPaymentCollectionPaymentService? collections = null) : PaymentWebhookGrpc.PaymentWebhookGrpcBase
 {
     public override async Task<PaymentWebhookReply> Process(PaymentWebhookRequest request, ServerCallContext context)
     {
@@ -69,6 +69,14 @@ public sealed class PaymentWebhookGrpcService(IPaymentWebhookService service, IO
             };
         }
 
+        if (collections is not null && await collections.ProcessWebhook(request.Payload, context.CancellationToken))
+        {
+            return new PaymentWebhookReply
+            {
+                Received = true
+            };
+        }
+
         if (!await online.ProcessWebhook(request.Payload, context.CancellationToken))
         {
             await service.Process(request.Payload, context.CancellationToken);
@@ -87,6 +95,8 @@ public sealed class PaymentWebhookGrpcService(IPaymentWebhookService service, IO
             .Select(value => value.RestaurantId).ToListAsync(ct);
         owners.AddRange(await db.Payments.IgnoreQueryFilters().Where(value => value.ProviderOrderCode == textCode)
             .Select(value => value.Bill.RestaurantId).ToListAsync(ct));
+        owners.AddRange(await db.Set<PaymentCollectionAttempt>().IgnoreQueryFilters()
+            .Where(value => value.ProviderOrderCode == code).Select(value => value.RestaurantId).ToListAsync(ct));
         return owners;
     }
 }

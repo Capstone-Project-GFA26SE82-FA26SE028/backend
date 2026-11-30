@@ -22,7 +22,7 @@ public sealed class PaymentSettlementService(IBillRepository bills, IBillCheckou
             }
 
             var checkout = await checkouts.GetActiveAsync(sessionId, ct);
-            if (checkout is null || checkout.Status != PaymentStatuses.Paid || !PayOsPaymentRules.HasPresentedBill(checkout))
+            if (checkout is null || checkout.Status != PaymentStatuses.Paid || !PayOsPaymentRules.HasPreparedBill(checkout))
             {
                 return null;
             }
@@ -37,7 +37,13 @@ public sealed class PaymentSettlementService(IBillRepository bills, IBillCheckou
             }
 
             var blocking = bill.Payments.Where(PayOsPaymentRules.IsBlocking).ToArray();
-            if (blocking.Length != 1)
+            if (blocking.Length > 0 && blocking.All(payment => CollectionPaymentVerification.IsVerified(payment, settings.Value.MethodCode))
+                && blocking.Sum(payment => payment.Amount) == bill.TotalAmount)
+            {
+                return checkout.CheckoutId;
+            }
+
+            if (!PayOsPaymentRules.HasPresentedBill(checkout) || blocking.Length != 1)
             {
                 return null;
             }
