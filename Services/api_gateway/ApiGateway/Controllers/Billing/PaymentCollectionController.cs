@@ -1,0 +1,109 @@
+using System.Globalization;
+using ApiGateway.DTOs.Billing;
+using ApiGateway.Settings;
+using ApiGateway.Swagger;
+using Backend.Contracts.Billing;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Shared.Common.DTOs;
+
+namespace ApiGateway.Controllers.Billing;
+
+[ApiController]
+[Route("api/restaurants/{restaurantId:guid}/payment-collections")]
+[RequireBearerToken]
+public sealed class PaymentCollectionController(PaymentCollectionGrpc.PaymentCollectionGrpcClient client,
+    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+{
+    [HttpPost("preview")]
+    [ProducesResponseType(typeof(ResponseDTO<CollectionPreviewDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> Preview(Guid restaurantId, [FromBody] CollectionRequest request, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.PreviewAsync(Body(restaurantId, request), options)), ct);
+    }
+
+    [HttpPost]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status201Created)]
+    public Task<IActionResult> Create(Guid restaurantId, [FromBody] CollectionRequest request, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.CreateAsync(Body(restaurantId, request), options)), ct, 201);
+    }
+
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> GetById(Guid restaurantId, Guid id, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.GetByIdAsync(Id(restaurantId, id), options)), ct);
+    }
+
+    [HttpPost("{id:guid}/cancel")]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> Cancel(Guid restaurantId, Guid id, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.CancelAsync(Id(restaurantId, id), options)), ct);
+    }
+
+    private CollectionDraftRequest Body(Guid restaurantId, CollectionRequest value)
+    {
+        var request = new CollectionDraftRequest
+        {
+            RestaurantId = restaurantId.ToString(),
+            CashShiftId = value.CashShiftId.ToString(),
+            IdempotencyKey = Request.Headers["Idempotency-Key"].ToString()
+        };
+        if (value.PayerBillId.HasValue)
+        {
+            request.PayerBillId = value.PayerBillId.Value.ToString();
+        }
+
+        request.BillIds.AddRange(value.BillIds.Select(id => id.ToString()));
+        request.Items.AddRange(value.Items.Select(item => new CollectionItemSelection
+        {
+            BillId = item.BillId.ToString(),
+            BillLineId = item.BillLineId.ToString(),
+            Quantity = item.Quantity.ToString(CultureInfo.InvariantCulture)
+        }));
+        return request;
+    }
+
+    private static CollectionIdRequest Id(Guid restaurantId, Guid id)
+    {
+        return new CollectionIdRequest
+        {
+            RestaurantId = restaurantId.ToString(),
+            CollectionId = id.ToString()
+        };
+    }
+
+    private static decimal Number(string text)
+    {
+        return decimal.Parse(text, CultureInfo.InvariantCulture);
+    }
+
+    private static CollectionAmountDTO Map(CollectionMoney value)
+    {
+        return new CollectionAmountDTO(Number(value.SubTotal), Number(value.DiscountAmount), Number(value.VatAmount),
+            Number(value.ServiceAmount), Number(value.TotalAmount));
+    }
+
+    private static CollectionPreviewDTO Map(CollectionPreviewInfo value)
+    {
+        return new CollectionPreviewDTO(Guid.Parse(value.RestaurantId), Guid.Parse(value.CashShiftId),
+            value.HasPayerBillId ? Guid.Parse(value.PayerBillId) : null, Map(value.Amount),
+            value.Bills.Select(bill => new CollectionBillDTO(Guid.Parse(bill.BillId), bill.BillNumber, Map(bill.Amount),
+                Number(bill.RemainingBefore), Number(bill.RemainingAfter), bill.Status)).ToArray());
+    }
+
+    private static PaymentCollectionDTO Map(CollectionInfo value)
+    {
+        return new PaymentCollectionDTO(Guid.Parse(value.PaymentCollectionId), value.Code, value.Status,
+            DateTime.Parse(value.CreatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            value.HasPaidAt ? DateTime.Parse(value.PaidAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null,
+            Map(value.Preview), value.Attempts.Select(attempt => new CollectionAttemptDTO(Guid.Parse(attempt.AttemptId),
+                attempt.MethodCode, attempt.Status, Number(attempt.Amount),
+                attempt.HasCashReceived ? Number(attempt.CashReceived) : null,
+                attempt.HasChangeAmount ? Number(attempt.ChangeAmount) : null,
+                attempt.HasCheckoutUrl ? attempt.CheckoutUrl : null,
+                attempt.HasQrCode ? attempt.QrCode : null)).ToArray());
+    }
+}

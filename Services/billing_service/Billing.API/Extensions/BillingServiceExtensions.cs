@@ -133,6 +133,9 @@ public static class BillingServiceExtensions
                 "Vui lòng cấu hình CashPayment:MethodCode.")
             .ValidateOnStart();
         services.AddScoped<IShiftReportService, ShiftReportService>();
+
+        services.AddScoped<IPaymentCollectionService, PaymentCollectionService>();
+
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<ICashHandoverService, CashHandoverService>();
         services.AddScoped<ICashMovementService, CashMovementService>();

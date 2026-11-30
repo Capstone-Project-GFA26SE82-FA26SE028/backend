@@ -603,6 +603,7 @@ public partial class BillingDbContext : Shared.Persistence.RestaurantIsolation.R
                 .HasConstraintName("FK_BillCheckout_CashRegister");
         });
 
+        ConfigureCollections(modelBuilder);
         OnModelCreatingPartial(modelBuilder);
         Shared.Persistence.Notifications.NotificationOutboxModel.Configure(modelBuilder);
         ConfigureRestaurantIsolation(modelBuilder);

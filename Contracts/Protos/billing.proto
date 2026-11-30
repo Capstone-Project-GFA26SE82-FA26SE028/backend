@@ -3,6 +3,73 @@ syntax = "proto3";
 option csharp_namespace = "Backend.Contracts.Billing";
 package billing;
 
+service PaymentCollectionGrpc {
+  rpc Preview(CollectionDraftRequest) returns (CollectionPreviewInfo);
+  rpc Create(CollectionDraftRequest) returns (CollectionInfo);
+  rpc GetById(CollectionIdRequest) returns (CollectionInfo);
+  rpc Cancel(CollectionIdRequest) returns (CollectionInfo);
+}
+message CollectionDraftRequest {
+  string restaurant_id = 1;
+  string cash_shift_id = 2;
+  optional string payer_bill_id = 3;
+  repeated string bill_ids = 4;
+  repeated CollectionItemSelection items = 5;
+  string idempotency_key = 6;
+}
+message CollectionItemSelection {
+  string bill_id = 1;
+  string bill_line_id = 2;
+  string quantity = 3;
+}
+message CollectionIdRequest {
+  string restaurant_id = 1;
+  string collection_id = 2;
+}
+message CollectionMoney {
+  string sub_total = 1;
+  string discount_amount = 2;
+  string vat_amount = 3;
+  string service_amount = 4;
+  string total_amount = 5;
+}
+message CollectionBillInfo {
+  string bill_id = 1;
+  string bill_number = 2;
+  CollectionMoney amount = 3;
+  string remaining_before = 4;
+  string remaining_after = 5;
+  string status = 6;
+}
+message CollectionPreviewInfo {
+  string restaurant_id = 1;
+  string cash_shift_id = 2;
+  optional string payer_bill_id = 3;
+  CollectionMoney amount = 4;
+  repeated CollectionBillInfo bills = 5;
+}
+message CollectionAttemptInfo {
+  string attempt_id = 1;
+  string method_code = 2;
+  string status = 3;
+  string amount = 4;
+  optional string cash_received = 5;
+  optional string change_amount = 6;
+  optional string checkout_url = 7;
+  optional string qr_code = 8;
+}
+message CollectionInfo {
+  string payment_collection_id = 1;
+  string code = 2;
+  string status = 3;
+  string created_at = 4;
+  optional string paid_at = 5;
+  CollectionPreviewInfo preview = 6;
+  repeated CollectionAttemptInfo attempts = 7;
+}
+
+
+
 service PaymentSettlementGrpc {
   rpc GetVerifiedCheckout(VerifiedCheckoutRequest) returns (VerifiedCheckoutReply);
 }
