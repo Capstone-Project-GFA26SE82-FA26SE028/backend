@@ -109,6 +109,54 @@ public sealed class GuestAccessService(ITableSessionRepository sessions, IGuestA
         };
     }
 
+    public async Task<GuestReceiptAccessDto> VerifyReceiptAccess(Guid sessionId, string token, CancellationToken ct)
+    {
+        if (sessionId == Guid.Empty)
+        {
+            throw new ManagementException(400, "Mã phiên bàn không hợp lệ.");
+        }
+
+        if (token.Length != 64 || !token.All(Uri.IsHexDigit))
+        {
+            throw new ManagementException(401, "Yêu cầu quyền truy cập của đúng phiên bàn để xem hóa đơn.");
+        }
+
+        var access = await guests.FindByTokenHashAsync(HashToken(token), ct);
+        if (access is null || access.TableSessionId != sessionId || access.ExpiredAt <= DateTime.UtcNow)
+        {
+            throw new ManagementException(401, "Quyền xem hóa đơn của phiên bàn không còn hợp lệ.");
+        }
+
+        var sessionState = access.TableSession;
+        var validOpen = sessionState.Status == "Open" && sessionState.ClosedAt is null && access.RevokedAt is null;
+        var validClosed = sessionState.Status == "Closed" && sessionState.ClosedAt.HasValue
+            && (access.RevokedAt is null || access.RevokedAt.Value >= sessionState.ClosedAt.Value);
+        if (!validOpen && !validClosed)
+        {
+            throw new ManagementException(401, "Quyền xem hóa đơn của phiên bàn đã bị thu hồi hoặc không còn hiệu lực.");
+        }
+
+        var session = await sessions.GetForBillingAsync(sessionId, ct)
+            ?? throw new ManagementException(404, "Không tìm thấy phiên bàn.");
+        var owners = session.SessionTables
+            .Select(link => link.Table.Area.RestaurantId)
+            .Distinct()
+            .ToArray();
+        if (owners.Length != 1)
+        {
+            throw new ManagementException(409, "Không xác định được nhà hàng sở hữu phiên bàn.");
+        }
+
+        return new GuestReceiptAccessDto
+        {
+            TableSessionId = sessionId,
+            RestaurantId = owners[0],
+            SessionStatus = session.Status,
+            ClosedAt = session.ClosedAt.HasValue ? DateTime.SpecifyKind(session.ClosedAt.Value, DateTimeKind.Utc) : null,
+            CustomerId = session.LoyaltyCustomerRef
+        };
+    }
+
     private static byte[] HashCode(string code, byte[] salt)
     {
         return Rfc2898DeriveBytes.Pbkdf2(code, salt, 100000, HashAlgorithmName.SHA256, 32);

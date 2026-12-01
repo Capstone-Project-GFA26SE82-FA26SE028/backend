@@ -33,6 +33,7 @@ app.MapGrpcService<ShiftReportGrpcService>();
 app.MapGrpcService<PaymentGrpcService>();
 app.MapGrpcService<PaymentCollectionGrpcService>();
 app.MapGrpcService<PaymentSettlementGrpcService>();
+app.MapGrpcService<GuestReceiptGrpcService>();
 app.MapGrpcService<CashHandoverGrpcService>();
 app.MapGrpcService<PayOsPaymentGrpcService>();
 app.MapGrpcService<OnlinePaymentGrpcService>();

@@ -24,11 +24,12 @@ public sealed class RestaurantScopeInterceptor(RestaurantAccessGrpc.RestaurantAc
         // or serve public/customer lookups that do not require staff session.
         if (context.Method is "/billing.OnlinePaymentGrpc/Execute" or "/billing.PaymentWebhookGrpc/Process"
             or "/billing.PaymentSettlementGrpc/GetVerifiedCheckout"
+            or "/billing.GuestReceiptGrpc/GetReceipt" or "/billing.GuestReceiptGrpc/CreateFeedbackAccess"
             or "/customer.FeedbackGrpc/Submit" or "/ordering.StaffTransferGuardGrpc/Check"
             or "/customer.CustomerGrpc/GetTiers"
             or "/customer.CustomerGrpc/EarnPoints" or "/customer.CustomerGrpc/ReservePoints"
             or "/customer.CustomerGrpc/CommitPoints" or "/customer.CustomerGrpc/CancelPoints"
-            or "/customer.FeedbackGrpc/CreateAccess")
+            or "/customer.FeedbackGrpc/CreateAccess" or "/customer.FeedbackGrpc/GetOrderStatuses")
         {
             return await continuation(request, context);
         }

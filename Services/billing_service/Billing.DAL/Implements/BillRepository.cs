@@ -82,6 +82,25 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
             .SingleOrDefaultAsync(ct);
     }
 
+    public Task<Bill?> GetBySessionForReceiptAsync(Guid sessionId, CancellationToken ct)
+    {
+        return _context.Bills.AsNoTrackingWithIdentityResolution()
+            .Where(bill => bill.BillLines.Any(line => line.TableSessionRef == sessionId))
+            .Include(bill => bill.BillLines)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CashMovements)
+            .Include(bill => bill.Payments).ThenInclude(value => value.Refunds)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CashHandover)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CashShift).ThenInclude(shift => shift.CashRegister)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CollectionAllocation)
+                .ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CollectionAllocation)
+                .ThenInclude(value => value!.Collection).ThenInclude(value => value.Attempts)
+            .AsSplitQuery()
+            .OrderByDescending(bill => bill.PaidAt)
+            .ThenByDescending(bill => bill.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+    }
+
     public async Task<PagedResult<Bill>> GetPageAsync(BillQueryDTO query, IReadOnlyList<Guid>? restaurantIds, CancellationToken ct)
     {
         var source = _context.Bills.AsNoTracking();

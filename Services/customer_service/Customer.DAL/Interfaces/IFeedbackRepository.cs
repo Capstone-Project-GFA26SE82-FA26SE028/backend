@@ -10,6 +10,8 @@ public interface IFeedbackRepository
 
     Task<Feedback?> GetFeedbackByOrderAsync(Guid orderRef, CancellationToken ct);
 
+    Task<List<Feedback>> GetFeedbacksByOrdersAsync(IReadOnlyCollection<Guid> orderRefs, CancellationToken ct);
+
     Task<Feedback?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken ct);
 
     Task<(List<Feedback> Items, int Total)> GetPageAsync(int page, int pageSize, int? starFilter, CancellationToken ct);

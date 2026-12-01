@@ -22,9 +22,18 @@ message GuestAccessReply {
   optional string loyalty_tier_name = 8;
 }
 
+message GuestReceiptAccessReply {
+  string table_session_id = 1;
+  string restaurant_id = 2;
+  string session_status = 3;
+  optional string closed_at = 4;
+  optional string customer_id = 5;
+}
+
 service GuestAccessGrpc {
   rpc Join(GuestJoinRequest) returns (GuestAccessReply);
   rpc GetMe(GuestAccessRequest) returns (GuestAccessReply);
+  rpc VerifyReceiptAccess(GuestAccessRequest) returns (GuestReceiptAccessReply);
 }
 
 service BillingSessionGrpc {
