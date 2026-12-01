@@ -31,6 +31,12 @@ public sealed class BillPreparationController(BillCheckoutGrpc.BillCheckoutGrpcC
         return Execute(async options => Map(await client.PresentAtCounterAsync(RequestFor(sessionId, id), options)), ct);
     }
 
+    [HttpPost("/api/table-sessions/{sessionId:guid}/checkout/{id:guid}/recall")]
+    public Task<IActionResult> Recall(Guid sessionId, Guid id, CancellationToken ct)
+    {
+        return Execute(async options => Map(await client.RecallAsync(RequestFor(sessionId, id), options)), ct);
+    }
+
     [HttpGet("bill")]
     public Task<IActionResult> GetPrepared(Guid sessionId, Guid id, CancellationToken ct)
     {

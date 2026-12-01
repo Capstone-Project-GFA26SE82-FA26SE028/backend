@@ -56,7 +56,7 @@ public sealed partial class PaymentCollectionPaymentService(
                 var checkout = await Checkout(bill, request.CashShiftId, ct);
                 if (!PayOsPaymentRules.HasPresentedBill(checkout) || checkout.Status != "Presented")
                 {
-                    throw new BillingException(409, "Hãy đưa phiếu cho khách kiểm tra trước khi xác nhận tiền mặt.");
+                    throw new BillingException(409, "Hãy đưa phiếu cho khách kiểm tra trước khi xác nhận tiền mặt.", "BillNotPresented");
                 }
             }
 

@@ -1,6 +1,7 @@
 extern alias Gateway;
 
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Grpc.Core;
 using Microsoft.AspNetCore.Builder;
@@ -50,12 +51,84 @@ public sealed class BillCheckoutGatewayTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync($"/api/table-sessions/{Guid.NewGuid()}/checkout", null)).StatusCode);
     }
 
+    [Fact]
+    public async Task RecallEndpointMapsPreparedStateWithoutPresentedAtAndForwardsBillingErrorCode()
+    {
+        var session = Guid.NewGuid();
+        var checkoutId = Guid.NewGuid();
+        var billId = Guid.NewGuid();
+        var preparedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var call = 0;
+        await using var app = await Start(new BillingUnaryInvoker((method, value, _) =>
+        {
+            Assert.EndsWith("/Recall", method);
+            var request = Assert.IsType<Wire.BillCheckoutRequest>(value);
+            Assert.Equal(session.ToString(), request.TableSessionId);
+            Assert.Equal(checkoutId.ToString(), request.CheckoutId);
+            call++;
+            if (call == 2)
+            {
+                throw new RpcException(new Status(StatusCode.AlreadyExists, "Chờ đối soát PayOS. Chưa thể thu hồi phiếu."),
+                    new Metadata
+                    {
+                        { "billing-error-code", "PendingReconciliation" }
+                    });
+            }
+
+            return new Wire.PreparedBillInfo
+            {
+                CheckoutId = checkoutId.ToString(),
+                TableSessionId = session.ToString(),
+                CheckoutStatus = "Prepared",
+                PreparedByRef = Guid.NewGuid().ToString(),
+                PreparedAt = preparedAt.ToString("O"),
+                Bill = new Wire.BillInfo
+                {
+                    BillId = billId.ToString(),
+                    RestaurantId = Guid.NewGuid().ToString(),
+                    BillNumber = "BILL-001",
+                    Status = "Unpaid",
+                    Currency = "VND",
+                    SubTotal = "100000",
+                    DiscountAmount = "0",
+                    VatRateSnapshot = "0.1",
+                    ServiceRateSnapshot = "0",
+                    VatAmount = "10000",
+                    ServiceAmount = "0",
+                    TotalAmount = "110000",
+                    AmountPaid = "0",
+                    RemainingAmount = "110000",
+                    RoundingAdjustment = "0",
+                    Version = string.Empty,
+                    SourceStatus = "Current"
+                }
+            };
+        }));
+        using var client = app.GetTestClient();
+        var path = $"/api/table-sessions/{session}/checkout/{checkoutId}/recall";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync(path, null)).StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-cashier");
+        using var recalled = await client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.OK, recalled.StatusCode);
+        using var recalledJson = JsonDocument.Parse(await recalled.Content.ReadAsStringAsync());
+        var result = recalledJson.RootElement.GetProperty("result");
+        Assert.Equal("Prepared", result.GetProperty("checkoutStatus").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("presentedAt").ValueKind);
+
+        using var conflict = await client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        using var conflictJson = JsonDocument.Parse(await conflict.Content.ReadAsStringAsync());
+        Assert.Equal("PendingReconciliation", conflictJson.RootElement.GetProperty("result").GetProperty("status").GetString());
+    }
+
     private static async Task<WebApplication> Start(CallInvoker invoker)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddControllers().AddApplicationPart(typeof(Gateway::ApiGateway.ApiAssembly).Assembly);
         builder.Services.Configure<Gateway::ApiGateway.Settings.OrderingClientSettings>(settings => settings.TimeoutSeconds = 15);
+        builder.Services.Configure<Gateway::ApiGateway.Settings.BillingClientSettings>(settings => settings.TimeoutSeconds = 15);
         builder.Services.AddSingleton(new Wire.BillCheckoutGrpc.BillCheckoutGrpcClient(invoker));
         var app = builder.Build();
         app.MapControllers();
