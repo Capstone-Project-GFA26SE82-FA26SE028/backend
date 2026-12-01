@@ -147,7 +147,7 @@ public sealed partial class BillCheckoutService
 
             if (checkout.Status is not ("Presented" or "Prepared") || !PayOsPaymentRules.HasPreparedBill(checkout))
             {
-                throw new BillingException(409, "Hóa đơn chưa ở trạng thái đã giao phiếu để thu hồi.");
+                throw new BillingException(409, "Hóa đơn chưa ở trạng thái chờ giao phiếu hoặc đã giao phiếu để thu hồi.");
             }
 
             var bill = await bills.GetForRefreshAsync(checkout.BillId!.Value, token)
@@ -173,16 +173,6 @@ public sealed partial class BillCheckoutService
             if (bill.Payments.Any(PayOsPaymentRules.IsPendingCashHandover))
             {
                 throw new BillingException(409, "Hóa đơn đang có khoản tiền mặt phục vụ chờ bàn giao, chưa thể thu hồi phiếu.", "PendingCashHandover");
-            }
-
-            if (checkout.Status == "Prepared" && !checkout.PresentedAt.HasValue)
-            {
-                if (bill.Payments.Any(payment => payment.Status == PayOsStates.ReviewRequired))
-                {
-                    throw new BillingException(409, "Chờ đối soát PayOS. Chưa thể thu hồi phiếu.", "PendingReconciliation");
-                }
-
-                return MapPrepared(checkout, BillService.Map(bill));
             }
 
             var payOsAttempts = bill.Payments.Where(PayOsPaymentRules.IsPayOs).ToArray();
