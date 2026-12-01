@@ -16,7 +16,9 @@ public sealed partial class BillCheckoutService(IBillCheckoutRepository checkout
     IUnitOfWork unitOfWork, ICheckoutSourceClient ordering, IBillSourceClient source,
     IBillService billService, IBillingAccess access, IOptions<CashRegisterAccessSettings> roles,
     TimeProvider clock, ICashRegisterRepository registers, ICashShiftRepository shifts,
-    IPaymentReviewClient reviews, IPaidSessionClosureClient closure) : IBillCheckoutService
+    IPaymentReviewClient reviews, IPaidSessionClosureClient closure,
+    IPayOsPaymentService? payOs = null, IPaymentRepository? payments = null,
+    IPaymentCollectionRepository? collections = null) : IBillCheckoutService
 {
     public async Task<BillCheckoutDTO> Request(Guid sessionId, Guid id, string guestToken, CancellationToken ct)
     {

@@ -69,7 +69,7 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
                 if (checkout.Status is not ("Presented" or PaymentStatuses.Paid) || !checkout.PresentedAt.HasValue || !checkout.PreparedAt.HasValue
                     || !checkout.PreparedByRef.HasValue || !checkout.SubmittedAt.HasValue || string.IsNullOrEmpty(checkout.SourceHash))
                 {
-                    throw new BillingException(409, "Phục vụ phải xác nhận đã đưa hóa đơn cho khách trước khi ghi nhận thu hộ.");
+                    throw new BillingException(409, "Phục vụ phải xác nhận đã đưa hóa đơn cho khách trước khi ghi nhận thu hộ.", "BillNotPresented");
                 }
 
                 var review = await reviews.GetReviewAsync(sessionId, checkout.CheckoutId, ct);

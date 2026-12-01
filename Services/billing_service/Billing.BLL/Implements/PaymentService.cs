@@ -161,7 +161,7 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
 
                 if (checkout.Status is not ("Presented" or PaymentStatuses.Paid) || !PayOsPaymentRules.HasPresentedBill(checkout))
                 {
-                    throw new BillingException(409, "Hãy giao hóa đơn để khách kiểm tra trước khi xác nhận tiền mặt.");
+                    throw new BillingException(409, "Hãy giao hóa đơn để khách kiểm tra trước khi xác nhận tiền mặt.", "BillNotPresented");
                 }
 
                 var shiftInfo = await shifts.GetDetailsAsync(request.CashShiftId, ct)

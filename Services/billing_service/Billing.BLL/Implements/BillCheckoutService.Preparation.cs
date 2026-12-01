@@ -101,6 +101,123 @@ public sealed partial class BillCheckoutService
         return prepared;
     }
 
+    public async Task<PreparedBillDTO> Recall(Guid sessionId, Guid id, CancellationToken ct)
+    {
+        ValidateIds(sessionId, id);
+        try
+        {
+            return await RecallCore(sessionId, id, ct);
+        }
+        catch (OpenPayOsException open)
+        {
+            if (payOs is not null)
+            {
+                try
+                {
+                    await payOs.Cancel(open.PaymentId, ct);
+                }
+                catch (BillingException error) when (error.StatusCode is 403 or 409 or 502 or 503 or 504)
+                {
+                    // Resolve from the latest persisted state below after an uncertain or rejected cancel.
+                }
+
+                payments?.ResetProviderTracking();
+                try
+                {
+                    return await RecallCore(sessionId, id, ct);
+                }
+                catch (OpenPayOsException)
+                {
+                    // A verified zero terminal state is required before recalling the presented bill.
+                }
+            }
+
+            throw new BillingException(409, "Chờ đối soát PayOS. Chưa thể thu hồi phiếu.", "PendingReconciliation");
+        }
+    }
+
+    private Task<PreparedBillDTO> RecallCore(Guid sessionId, Guid id, CancellationToken ct)
+    {
+        return AsReceivingCashier(sessionId, id, async (checkout, _, token) =>
+        {
+            if (checkout.Status == PaymentStatuses.Paid)
+            {
+                throw new BillingException(409, "Hóa đơn đã được thanh toán, không thể thu hồi phiếu.", "AlreadyPaid");
+            }
+
+            if (checkout.Status is not ("Presented" or "Prepared") || !PayOsPaymentRules.HasPreparedBill(checkout))
+            {
+                throw new BillingException(409, "Hóa đơn chưa ở trạng thái đã giao phiếu để thu hồi.");
+            }
+
+            var bill = await bills.GetForRefreshAsync(checkout.BillId!.Value, token)
+                ?? throw new BillingException(404, "Không tìm thấy hóa đơn của yêu cầu.");
+            if (bill.BillLines.Count == 0 || bill.BillLines.Any(line => line.TableSessionRef != checkout.TableSessionRef)
+                || PayOsPaymentService.Hash(bill) != checkout.SourceHash)
+            {
+                throw new BillingException(409, "Hóa đơn đã lưu không khớp với bản chụp món.");
+            }
+
+            if (bill.Status != "Unpaid" || bill.PaidAt.HasValue
+                || bill.Payments.Any(payment => payment.Status == PaymentStatuses.Paid
+                    || payment.PaidAt.HasValue || PayOsPaymentRules.IsVerifiedPaid(payment)))
+            {
+                throw new BillingException(409, "Hóa đơn đã ghi nhận thanh toán, không thể thu hồi phiếu.", "AlreadyPaid");
+            }
+
+            if (collections is not null && (await collections.GetAllocationsAsync([bill.BillId], token)).Count > 0)
+            {
+                throw new BillingException(409, "Hóa đơn đang thuộc phiếu trả hộ/gộp. Hủy phiếu chưa thu trước khi thu hồi.", "CollectionReserved");
+            }
+
+            if (bill.Payments.Any(PayOsPaymentRules.IsPendingCashHandover))
+            {
+                throw new BillingException(409, "Hóa đơn đang có khoản tiền mặt phục vụ chờ bàn giao, chưa thể thu hồi phiếu.", "PendingCashHandover");
+            }
+
+            if (checkout.Status == "Prepared" && !checkout.PresentedAt.HasValue)
+            {
+                if (bill.Payments.Any(payment => payment.Status == PayOsStates.ReviewRequired))
+                {
+                    throw new BillingException(409, "Chờ đối soát PayOS. Chưa thể thu hồi phiếu.", "PendingReconciliation");
+                }
+
+                return MapPrepared(checkout, BillService.Map(bill));
+            }
+
+            var payOsAttempts = bill.Payments.Where(PayOsPaymentRules.IsPayOs).ToArray();
+            var outstandingPayOs = payOsAttempts.Where(PayOsPaymentRules.IsBlocking).ToArray();
+            if (outstandingPayOs.Length > 1)
+            {
+                throw new BillingException(409, "Chờ đối soát các giao dịch PayOS của hóa đơn, chưa thể thu hồi phiếu.", "PendingReconciliation");
+            }
+
+            if (outstandingPayOs.Length == 1)
+            {
+                if (outstandingPayOs[0].Status == PayOsStates.ReviewRequired)
+                {
+                    throw new BillingException(409, "Chờ đối soát PayOS. Chưa thể thu hồi phiếu.", "PendingReconciliation");
+                }
+
+                throw new OpenPayOsException(outstandingPayOs[0].PaymentId);
+            }
+
+            if (bill.Payments.Any(payment => !PayOsPaymentRules.IsPayOs(payment) && PayOsPaymentRules.IsBlocking(payment)))
+            {
+                throw new BillingException(409, "Hóa đơn đang có giao dịch chưa hoàn tất hoặc chờ đối soát, chưa thể thu hồi phiếu.", "PendingReconciliation");
+            }
+
+            checkout.Status = "Prepared";
+            checkout.PresentedAt = null;
+            return MapPrepared(checkout, BillService.Map(bill));
+        }, ct, allowPaid: true);
+    }
+
+    private sealed class OpenPayOsException(Guid paymentId) : Exception
+    {
+        public Guid PaymentId { get; } = paymentId;
+    }
+
     public async Task<PreparedBillDTO> Prepare(Guid sessionId, Guid id, CancellationToken ct)
     {
         ValidateIds(sessionId, id);
