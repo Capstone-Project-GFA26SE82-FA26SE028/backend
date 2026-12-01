@@ -88,6 +88,62 @@ public sealed class BillRecallTests
     }
 
     [Fact]
+    public async Task RecallInPreparedStateAlsoCancelsOldQrVerifiesZeroAndAllowsIssuingNewQr()
+    {
+        await using var fixture = await Fixture.Create(status: "Prepared");
+        var qr1 = await fixture.CreateQr();
+        Assert.Equal(PayOsStates.Pending, qr1.Status);
+
+        var recalled = await fixture.Recall();
+        Assert.Equal("Prepared", recalled.CheckoutStatus);
+        Assert.Null(recalled.PresentedAt);
+        Assert.Equal(1, fixture.Provider.CancelCalls);
+
+        var qr1After = await fixture.PayOs.GetById(qr1.PaymentId, default);
+        Assert.True(qr1After.IsVerifiedZero);
+        Assert.Equal("Cancelled", qr1After.Status);
+
+        var qr2 = await fixture.CreateQr();
+        Assert.NotEqual(qr1.PaymentId, qr2.PaymentId);
+        Assert.Equal(PayOsStates.Pending, qr2.Status);
+
+        var represented = await fixture.PresentAtCounter();
+        Assert.Equal("Presented", represented.CheckoutStatus);
+        Assert.NotNull(represented.PresentedAt);
+    }
+
+    [Fact]
+    public async Task RecallInPreparedStateReturnsAlreadyPaidWhenPayOsReceivedPayment()
+    {
+        await using var fixture = await Fixture.Create(status: "Prepared");
+        await fixture.CreateQr();
+        fixture.Provider.SettleAndRejectCancelAmount = 232;
+
+        var error = await Assert.ThrowsAsync<BillingException>(() => fixture.Recall());
+        Assert.Equal(409, error.StatusCode);
+        Assert.Equal("AlreadyPaid", error.Code);
+        Assert.Equal(PaymentStatuses.Paid, (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(PaymentStatuses.Paid, (await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task RecallInPreparedStateReturnsPendingReconciliationWhenPayOsUnavailable()
+    {
+        await using var fixture = await Fixture.Create(status: "Prepared");
+        var qr = await fixture.CreateQr();
+        fixture.Provider.Offline = true;
+
+        var error = await Assert.ThrowsAsync<BillingException>(() => fixture.Recall());
+        Assert.Equal(409, error.StatusCode);
+        Assert.Equal("PendingReconciliation", error.Code);
+
+        var qrAfter = await fixture.PayOs.GetById(qr.PaymentId, default);
+        Assert.False(qrAfter.IsVerifiedZero);
+        Assert.Equal("Prepared", (await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).Status);
+        Assert.Null((await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).PresentedAt);
+    }
+
+    [Fact]
     public async Task RecallWithoutAnyVietQrMovesToPreparedAndKeepsBillLines()
     {
         await using var fixture = await Fixture.Create();
@@ -255,18 +311,18 @@ public sealed class BillRecallTests
                 core.Core.Actor, core.Core.Service, TimeProvider.System, cashSettings);
         }
 
-        public static async Task<Fixture> Create()
+        public static async Task<Fixture> Create(string status = "Presented")
         {
             var core = await CashPaymentServiceTests.Fixture.Create();
             var shift = await core.Db.CashShifts.SingleAsync();
             var checkout = await core.Db.BillCheckouts.SingleAsync();
             var now = DateTime.UtcNow;
-            checkout.Status = "Presented";
+            checkout.Status = status;
             checkout.CashRegisterId = shift.CashRegisterId;
             checkout.SubmittedAt = now;
             checkout.PreparedByRef = shift.CashierUserRef;
             checkout.PreparedAt = now;
-            checkout.PresentedAt = now;
+            checkout.PresentedAt = status == "Presented" ? now : null;
             core.Db.PaymentMethods.Add(new PaymentMethod
             {
                 MethodCode = "BankTransfer",
