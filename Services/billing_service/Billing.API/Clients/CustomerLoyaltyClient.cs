@@ -58,16 +58,17 @@ public sealed class CustomerLoyaltyClient(
         }
     }
 
-    public async Task EarnPointsAsync(Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
+    public async Task EarnPointsAsync(Guid restaurantId, Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
     {
         try
         {
+            var options = CreateLoyaltyCallOptions(restaurantId, ct);
             await client.EarnPointsAsync(new EarnPointsRequest
             {
                 CustomerId = customerId.ToString(),
                 BillId = billId.ToString(),
                 FinalAmount = finalAmount.ToString("0.##", CultureInfo.InvariantCulture)
-            }, cancellationToken: ct);
+            }, options);
         }
         catch (Exception ex)
         {
@@ -75,18 +76,30 @@ public sealed class CustomerLoyaltyClient(
         }
     }
 
-    public async Task CommitPointsAsync(Guid billId, CancellationToken ct)
+    public async Task CommitPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
     {
         try
         {
+            var options = CreateLoyaltyCallOptions(restaurantId, ct);
             await client.CommitPointsAsync(new BillIdRequest
             {
                 BillId = billId.ToString()
-            }, cancellationToken: ct);
+            }, options);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Không thể xác nhận điểm thưởng đã giữ cho hóa đơn {BillId}.", billId);
         }
+    }
+
+    private CallOptions CreateLoyaltyCallOptions(Guid restaurantId, CancellationToken ct)
+    {
+        var headers = new Metadata();
+        if (restaurantId != Guid.Empty)
+        {
+            headers.Add("x-restaurant-id", restaurantId.ToString());
+        }
+
+        return new CallOptions(headers, DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), ct);
     }
 }

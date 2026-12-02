@@ -393,10 +393,6 @@ public sealed class CustomerLoyaltyService(
             };
         }
 
-        var policy = await loyalty.GetCurrentPolicyAsync(ct);
-        var spendPerPoint = policy?.SpendPerPoint ?? 100000m;
-        var pointsToEarn = (int)Math.Floor(request.FinalAmount / spendPerPoint);
-
         return await transaction.ExecuteAsync(async () =>
         {
             var customer = await customers.GetByIdAsync(request.CustomerId, ct);
@@ -405,16 +401,46 @@ public sealed class CustomerLoyaltyService(
                 throw new CustomerException(404, "Không tìm thấy khách hàng.");
             }
 
+            var existingEarn = await loyalty.GetEarnEntryByBillAsync(request.BillId, ct);
+            if (existingEarn is not null)
+            {
+                var currentPoints = await loyalty.GetAvailablePointsAsync(customer.CustomerId, ct);
+                return new LoyaltyEarnResultDTO
+                {
+                    PointsEarned = existingEarn.SignedPoint,
+                    NewTotalPoints = currentPoints,
+                    LoyaltyTierName = customer.LoyaltyTier?.LoyaltyTierName ?? "Thành viên",
+                    TierUpgraded = false
+                };
+            }
+
             var now = clock.GetUtcNow().UtcDateTime;
+            var policy = await loyalty.GetCurrentPolicyAsync(ct);
+            var spendPerPoint = policy is { SpendPerPoint: > 0 } ? policy.SpendPerPoint : 1000m;
+            var pointsToEarn = (int)Math.Floor(request.FinalAmount / spendPerPoint);
 
             if (pointsToEarn > 0)
             {
+                if (policy is null)
+                {
+                    policy = new LoyaltyPolicy
+                    {
+                        PolicyId = Guid.NewGuid(),
+                        Version = 1,
+                        SpendPerPoint = 1000m,
+                        MoneyPerRedeemedPoint = 100m,
+                        EffectiveFrom = now,
+                        RestaurantId = customer.RestaurantId
+                    };
+                    loyalty.CreatePolicy(policy);
+                }
+
                 loyalty.CreateEntry(new LoyaltyEntry
                 {
                     LoyaltyEntryId = Guid.NewGuid(),
                     CustomerId = customer.CustomerId,
                     BillRef = request.BillId,
-                    PolicyId = policy?.PolicyId ?? Guid.Empty,
+                    PolicyId = policy.PolicyId,
                     Type = "Earn",
                     SignedPoint = pointsToEarn,
                     EligibleSpend = request.FinalAmount,
@@ -517,15 +543,33 @@ public sealed class CustomerLoyaltyService(
             }
 
             reservation.Status = "Committed";
+            var existingRedeem = await loyalty.GetRedeemEntryByBillAsync(billId, ct);
+            if (existingRedeem is not null)
+            {
+                return true;
+            }
+
             var now = clock.GetUtcNow().UtcDateTime;
             var policy = await loyalty.GetCurrentPolicyAsync(ct);
+            if (policy is null)
+            {
+                policy = new LoyaltyPolicy
+                {
+                    PolicyId = Guid.NewGuid(),
+                    Version = 1,
+                    SpendPerPoint = 1000m,
+                    MoneyPerRedeemedPoint = 100m,
+                    EffectiveFrom = now
+                };
+                loyalty.CreatePolicy(policy);
+            }
 
             loyalty.CreateEntry(new LoyaltyEntry
             {
                 LoyaltyEntryId = Guid.NewGuid(),
                 CustomerId = reservation.CustomerId,
                 BillRef = billId,
-                PolicyId = policy?.PolicyId ?? Guid.Empty,
+                PolicyId = policy.PolicyId,
                 Type = "Redeem",
                 SignedPoint = -reservation.Point,
                 EligibleSpend = 0m,

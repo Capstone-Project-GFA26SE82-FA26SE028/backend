@@ -105,10 +105,13 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
             throw new BillingException(409, "Hóa đơn phải xác định đúng một phiên bàn trước khi thanh toán.");
         }
 
+        (PaymentDTO Payment, bool Created) settled;
+        (Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)? loyaltyPayload = null;
         try
         {
-            return await unitOfWork.ExecuteInTransactionAsync(async () =>
+            settled = await unitOfWork.ExecuteInTransactionAsync(async () =>
             {
+                loyaltyPayload = null;
                 if (!await payments.LockIdempotencyKeyAsync(key, ct) || !await bills.LockSessionAsync(sessions[0], ct))
                 {
                     throw new BillingException(409, "Thanh toán đang bận. Vui lòng thử lại cùng Idempotency-Key.");
@@ -334,10 +337,9 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
                         await voucherRedemptions.UpdateAsync(r, ct);
                     }
                 }
-                if (loyaltyClient is not null && bill.CustomerRef.HasValue && bill.CustomerRef.Value != Guid.Empty)
+                if (bill.CustomerRef.HasValue && bill.CustomerRef.Value != Guid.Empty)
                 {
-                    await loyaltyClient.EarnPointsAsync(bill.CustomerRef.Value, bill.BillId, bill.TotalAmount, ct);
-                    await loyaltyClient.CommitPointsAsync(bill.BillId, ct);
+                    loyaltyPayload = (bill.RestaurantId, bill.CustomerRef.Value, bill.BillId, bill.TotalAmount);
                 }
                 return (Map(payment, checkout.CheckoutId), true);
             }, ct);
@@ -354,6 +356,14 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
         {
             throw new BillingException(409, "Thanh toán đang bận. Vui lòng thử lại cùng Idempotency-Key.");
         }
+
+        if (settled.Created && loyaltyClient is not null && loyaltyPayload is { } earn)
+        {
+            await loyaltyClient.EarnPointsAsync(earn.RestaurantId, earn.CustomerId, earn.BillId, earn.TotalAmount, ct);
+            await loyaltyClient.CommitPointsAsync(earn.RestaurantId, earn.BillId, ct);
+        }
+
+        return settled;
     }
 
     public async Task<PaymentDTO> GetById(Guid id, CancellationToken ct)

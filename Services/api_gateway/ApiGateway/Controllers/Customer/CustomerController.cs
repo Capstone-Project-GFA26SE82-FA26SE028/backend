@@ -1,3 +1,4 @@
+using System.Globalization;
 using ApiGateway.DTOs.Customer;
 using Backend.Contracts.Customer;
 using Google.Protobuf.WellKnownTypes;
@@ -96,7 +97,7 @@ public sealed class CustomerController(Backend.Contracts.Customer.CustomerGrpc.C
             {
                 CustomerId = request.CustomerId.ToString(),
                 BillId = request.BillId.ToString(),
-                FinalAmount = request.FinalAmount.ToString("0.##")
+                FinalAmount = request.FinalAmount.ToString("0.##", CultureInfo.InvariantCulture)
             }, Options(ct));
 
             return new

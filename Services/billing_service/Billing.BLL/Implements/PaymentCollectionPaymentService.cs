@@ -30,8 +30,10 @@ public sealed partial class PaymentCollectionPaymentService(
         }
 
         collections.ResetTracking();
-        return await work.ExecuteInTransactionAsync(async () =>
+        List<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)> settledLoyalty = [];
+        var result = await work.ExecuteInTransactionAsync(async () =>
         {
+            settledLoyalty = [];
             var value = await Lock(restaurantId, id, ct);
             var actor = await Cashier(restaurantId, request.CashShiftId, ct, false);
             var existing = await ExistingAttempt(value, key, request, cash.Value.MethodCode, actor, ct);
@@ -63,9 +65,12 @@ public sealed partial class PaymentCollectionPaymentService(
             var attempt = Attempt(value, key, request.CashShiftId, actor, cash.Value.MethodCode);
             attempt.CashReceived = received;
             attempt.ChangeAmount = received - amount;
-            await Settle(value, attempt, locked, ct);
+            settledLoyalty = await Settle(value, attempt, locked, ct);
             return PaymentCollectionService.Map(value);
         }, ct);
+
+        await AwardLoyaltyAsync(settledLoyalty, ct);
+        return result;
     }
 
     private async Task<PaymentCollection> Lock(Guid restaurantId, Guid id, CancellationToken ct)
@@ -283,9 +288,11 @@ public sealed partial class PaymentCollectionPaymentService(
         return attempt;
     }
 
-    private async Task Settle(PaymentCollection value, PaymentCollectionAttempt attempt,
+    private async Task<List<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)>> Settle(
+        PaymentCollection value, PaymentCollectionAttempt attempt,
         IReadOnlyDictionary<Guid, Bill> locked, CancellationToken ct)
     {
+        var loyaltyBills = new List<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)>();
         var at = DateTime.SpecifyKind(new SqlDateTime(clock.GetUtcNow().UtcDateTime).Value, DateTimeKind.Utc);
         foreach (var allocation in value.Bills)
         {
@@ -342,10 +349,9 @@ public sealed partial class PaymentCollectionPaymentService(
                     }
                 }
 
-                if (loyalty is not null && bill.CustomerRef.HasValue && bill.CustomerRef.Value != Guid.Empty)
+                if (bill.CustomerRef.HasValue && bill.CustomerRef.Value != Guid.Empty)
                 {
-                    await loyalty.EarnPointsAsync(bill.CustomerRef.Value, bill.BillId, bill.TotalAmount, ct);
-                    await loyalty.CommitPointsAsync(bill.BillId, ct);
+                    loyaltyBills.Add((bill.RestaurantId, bill.CustomerRef.Value, bill.BillId, bill.TotalAmount));
                 }
             }
         }
@@ -357,6 +363,23 @@ public sealed partial class PaymentCollectionPaymentService(
         attempt.PaidAt = at;
         value.Status = "Paid";
         value.PaidAt = at;
+        return loyaltyBills;
+    }
+
+    private async Task AwardLoyaltyAsync(
+        IReadOnlyList<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)> settledBills,
+        CancellationToken ct)
+    {
+        if (loyalty is null || settledBills.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in settledBills)
+        {
+            await loyalty.EarnPointsAsync(item.RestaurantId, item.CustomerId, item.BillId, item.TotalAmount, ct);
+            await loyalty.CommitPointsAsync(item.RestaurantId, item.BillId, ct);
+        }
     }
 
     private static string Key(string text)
