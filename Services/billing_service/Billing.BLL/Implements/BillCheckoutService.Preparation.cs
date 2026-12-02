@@ -2,11 +2,14 @@ using Billing.Common.Constants;
 using Billing.Common.DTOs;
 using Billing.Common.Exceptions;
 using Billing.DAL.Models;
+using Shared.Common.Billing;
 
 namespace Billing.BLL.Implements;
 
 public sealed partial class BillCheckoutService
 {
+    private static readonly string EmptySourceHash = CheckoutHash.Compute([]);
+
     public async Task<PreparedBillDTO> PrepareAtCounter(Guid sessionId, Guid id, CancellationToken ct)
     {
         ValidateIds(sessionId, id);
@@ -20,7 +23,7 @@ public sealed partial class BillCheckoutService
         }
 
         await ordering.VerifyAsync(sessionId, string.Empty, ct);
-        var checkoutId = await InSession(sessionId, async () =>
+        var preparation = await InSession(sessionId, async () =>
         {
             var register = await DefaultCashRegister.LockAsync(registers, snapshot.RestaurantId, ct);
             var open = await shifts.GetUnclosedAsync(register.CashRegisterId, ct);
@@ -32,13 +35,28 @@ public sealed partial class BillCheckoutService
             var existing = await checkouts.GetActiveAsync(sessionId, ct);
             if (existing is not null)
             {
+                if (IsEmptyFrozenCandidate(existing)
+                    && (!existing.CashRegisterId.HasValue || existing.CashRegisterId == register.CashRegisterId))
+                {
+                    return (CheckoutId: existing.CheckoutId, ReleaseStuck: true);
+                }
+
                 RequireRouted(existing);
                 if (existing.CashRegisterId != register.CashRegisterId)
                 {
                     throw new BillingException(409, "Yêu cầu thanh toán đang thuộc quầy khác.");
                 }
 
-                return existing.CheckoutId;
+                return (CheckoutId: existing.CheckoutId, ReleaseStuck: false);
+            }
+
+            var latestSnapshot = await source.GetBySessionAsync(sessionId, ct);
+            if (latestSnapshot.Items.Count == 0)
+            {
+                var message = latestSnapshot.PendingOrderCount > 0
+                    ? "Phiên bàn còn đơn chờ xác nhận và chưa có món hợp lệ để tính hóa đơn."
+                    : "Không có món nào đã xác nhận và chưa bị hủy để tính hóa đơn.";
+                throw new BillingException(409, message, "NoBillableItems");
             }
 
             if (await checkouts.GetByIdAsync(id, ct) is not null
@@ -57,9 +75,18 @@ public sealed partial class BillCheckoutService
                 SubmittedAt = now,
                 Status = "Submitted"
             });
-            return id;
+            return (CheckoutId: id, ReleaseStuck: false);
         }, ct);
-        return await Prepare(sessionId, checkoutId, ct);
+
+        if (preparation.ReleaseStuck)
+        {
+            if (await TryReleaseEmptyCheckoutAsync(sessionId, preparation.CheckoutId, ct))
+            {
+                throw new BillingException(409, "Không có món nào đã xác nhận và chưa bị hủy để tính hóa đơn. Đã mở khóa gọi món cho phiên bàn.", "NoBillableItems");
+            }
+        }
+
+        return await Prepare(sessionId, preparation.CheckoutId, ct);
     }
 
     public async Task<PreparedBillDTO> PresentAtCounter(Guid sessionId, Guid id, CancellationToken ct)
@@ -261,6 +288,11 @@ public sealed partial class BillCheckoutService
             if (prepared is not null)
             {
                 return prepared;
+            }
+
+            if (await TryReleaseEmptyCheckoutAsync(sessionId, id, ct))
+            {
+                throw new BillingException(409, "Không có món nào đã xác nhận và chưa bị hủy để tính hóa đơn. Đã mở khóa gọi món cho phiên bàn.", "NoBillableItems");
             }
 
             throw;
@@ -466,6 +498,64 @@ public sealed partial class BillCheckoutService
         return new PreparedBillDTO(checkout.CheckoutId, checkout.TableSessionRef, checkout.Status, bill,
             checkout.PreparedByRef!.Value, AsUtc(checkout.PreparedAt!.Value),
             checkout.PresentedAt is DateTime presented ? AsUtc(presented) : null);
+    }
+
+    private static bool IsEmptyFrozenCandidate(BillCheckout checkout)
+    {
+        return !checkout.ReleasedAt.HasValue
+            && !checkout.PreparedAt.HasValue
+            && !checkout.BillId.HasValue
+            && ((checkout.Status == "Frozen" && checkout.SourceHash == EmptySourceHash)
+                || (checkout.Status == "ReleasePending" && (checkout.SourceHash is null || checkout.SourceHash == EmptySourceHash)));
+    }
+
+    private async Task<bool> TryReleaseEmptyCheckoutAsync(Guid sessionId, Guid checkoutId, CancellationToken ct)
+    {
+        var latest = await source.GetBySessionAsync(sessionId, ct);
+        if (latest.Items.Count > 0)
+        {
+            return false;
+        }
+
+        var marked = await InSession(sessionId, async () =>
+        {
+            var current = await checkouts.GetByIdAsync(checkoutId, ct);
+            if (current is null || current.TableSessionRef != sessionId || current.ReleasedAt.HasValue)
+            {
+                return false;
+            }
+
+            if (!IsEmptyFrozenCandidate(current))
+            {
+                return false;
+            }
+
+            if (await bills.SessionHasBillAsync(sessionId, ct)
+                || await checkouts.HasPaymentOrFinalBillAsync(sessionId, ct, PayOsPaymentRules.BlockingExpression))
+            {
+                return false;
+            }
+
+            current.Status = "ReleasePending";
+            return true;
+        }, ct);
+
+        if (!marked)
+        {
+            return false;
+        }
+
+        await ordering.ReleaseAsync(sessionId, checkoutId, ct);
+
+        await InSession(sessionId, async () =>
+        {
+            var current = await Find(sessionId, checkoutId, ct);
+            current.Status = "Released";
+            current.ReleasedAt ??= clock.GetUtcNow().UtcDateTime;
+            return true;
+        }, ct);
+
+        return true;
     }
 
     private static DateTimeOffset AsUtc(DateTime value)
