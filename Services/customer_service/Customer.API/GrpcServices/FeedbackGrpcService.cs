@@ -111,7 +111,7 @@ public sealed class FeedbackGrpcService(IFeedbackService service, CustomerDbCont
                         {
                             OrderItemRef = itemId,
                             Star = item.Star,
-                            Comment = item.Comment
+                            Comment = item.HasComment ? item.Comment : null
                         });
                     }
                 }
@@ -123,7 +123,7 @@ public sealed class FeedbackGrpcService(IFeedbackService service, CustomerDbCont
                 AccessToken = request.AccessToken,
                 CustomerId = customerId,
                 Star = request.Star,
-                Comment = request.Comment,
+                Comment = request.HasComment ? request.Comment : null,
                 Items = items
             }, context.CancellationToken);
 

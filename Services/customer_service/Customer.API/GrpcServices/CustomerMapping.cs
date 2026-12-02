@@ -39,21 +39,42 @@ public static class CustomerMapping
         {
             FeedbackId = dto.FeedbackId.ToString(),
             OrderRef = dto.OrderRef.ToString(),
-            CustomerId = dto.CustomerId?.ToString(),
-            CustomerName = dto.CustomerName,
             Star = dto.Star,
-            Comment = dto.Comment,
             SubmittedAt = dto.SubmittedAt.ToString("o")
         };
 
+        if (dto.CustomerId.HasValue)
+        {
+            reply.CustomerId = dto.CustomerId.Value.ToString();
+        }
+
+        if (dto.CustomerName is not null)
+        {
+            reply.CustomerName = dto.CustomerName;
+        }
+
+        if (dto.Comment is not null)
+        {
+            reply.Comment = dto.Comment;
+        }
+
         if (dto.Items is not null)
         {
-            reply.Items.AddRange(dto.Items.Select(i => new FeedbackItemInfo
+            foreach (var item in dto.Items)
             {
-                OrderItemRef = i.OrderItemRef.ToString(),
-                Star = i.Star,
-                Comment = i.Comment
-            }));
+                var mappedItem = new FeedbackItemInfo
+                {
+                    OrderItemRef = item.OrderItemRef.ToString(),
+                    Star = item.Star
+                };
+
+                if (item.Comment is not null)
+                {
+                    mappedItem.Comment = item.Comment;
+                }
+
+                reply.Items.Add(mappedItem);
+            }
         }
 
         return reply;
