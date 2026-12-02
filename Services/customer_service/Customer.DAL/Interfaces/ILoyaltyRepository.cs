@@ -34,6 +34,10 @@ public interface ILoyaltyRepository
 
     Task<PointReservation?> GetReservationByIdAsync(Guid reservationId, CancellationToken ct);
 
+    Task<LoyaltyEntry?> GetEarnEntryByBillAsync(Guid billId, CancellationToken ct);
+
+    Task<LoyaltyEntry?> GetRedeemEntryByBillAsync(Guid billId, CancellationToken ct);
+
     void CreateEntry(LoyaltyEntry entry);
 
     void CreateReservation(PointReservation reservation);

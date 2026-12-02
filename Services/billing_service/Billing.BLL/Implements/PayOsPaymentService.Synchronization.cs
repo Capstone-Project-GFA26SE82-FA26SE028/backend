@@ -12,7 +12,7 @@ public sealed partial class PayOsPaymentService
     {
         provider.EnsureConfigured();
         payments.ResetProviderTracking();
-        var (paymentResult, paidSessionId) = await Controlled(async () => await unitOfWork.ExecuteInTransactionAsync(async () =>
+        var (paymentResult, paidSessionId, loyaltyPayload) = await Controlled(async () => await unitOfWork.ExecuteInTransactionAsync(async () =>
         {
             var initial = await payments.GetDetailsAsync(id, ct) ?? throw new BillingException(404, "Không tìm thấy khoản thanh toán.");
             if (!PayOsPaymentRules.IsPayOs(initial))
@@ -22,7 +22,7 @@ public sealed partial class PayOsPaymentService
 
             if (!await payments.LockProviderWorkAsync(id, ct))
             {
-                return (Map(initial), (Guid?)null);
+                return (Map(initial), (Guid?)null, ((Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)?)null);
             }
 
             var order = long.Parse(initial.ProviderOrderCode, CultureInfo.InvariantCulture);
@@ -105,7 +105,7 @@ public sealed partial class PayOsPaymentService
                 }
             }
 
-            await Apply(payment, bank, sessionId, cancelAttempted, ct);
+            var loyaltyPayload = await Apply(payment, bank, sessionId, cancelAttempted, ct);
             if (payment.Status == PaymentStatuses.Paid || PayOsPaymentRules.IsVerifiedZero(payment) || payment.Status == PayOsStates.ReviewRequired)
             {
                 foreach (var webhook in await webhooks.PendingAsync(id, ct))
@@ -118,8 +118,14 @@ public sealed partial class PayOsPaymentService
             var result = Map(payment);
             result.ProviderAmountPaid = bank?.AmountPaid;
             result.ProviderAmountRemaining = bank?.AmountRemaining;
-            return (result, result.Status == PaymentStatuses.Paid ? (Guid?)sessionId : null);
+            return (result, result.Status == PaymentStatuses.Paid ? (Guid?)sessionId : null, loyaltyPayload);
         }, ct));
+        if (loyaltyPayload is { } earn && loyaltyClient is not null)
+        {
+            await loyaltyClient.EarnPointsAsync(earn.RestaurantId, earn.CustomerId, earn.BillId, earn.TotalAmount, ct);
+            await loyaltyClient.CommitPointsAsync(earn.RestaurantId, earn.BillId, ct);
+        }
+
         if (paidSessionId.HasValue)
         {
             await closure.TryCloseAsync(paymentResult.RestaurantId, paidSessionId.Value, ct);
@@ -128,7 +134,8 @@ public sealed partial class PayOsPaymentService
         return paymentResult;
     }
 
-    private async Task Apply(Payment payment, PayOsProviderResult? bank, Guid sessionId, bool cancellationAttempted, CancellationToken ct)
+    private async Task<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)?> Apply(Payment payment,
+        PayOsProviderResult? bank, Guid sessionId, bool cancellationAttempted, CancellationToken ct)
     {
         if (bank is null)
         {
@@ -137,26 +144,26 @@ public sealed partial class PayOsPaymentService
                 payment.Status = payment.Status == PayOsStates.CancelRequested || cancellationAttempted ? PayOsStates.CancelRequested : PayOsStates.Unknown;
             }
 
-            return;
+            return null;
         }
 
         if (bank.OrderCode.ToString(CultureInfo.InvariantCulture) != payment.ProviderOrderCode || bank.Amount != payment.Amount
             || (payment.ProviderPaymentLinkId is not null && payment.ProviderPaymentLinkId != bank.LinkId))
         {
             payment.Status = PayOsStates.ReviewRequired;
-            return;
+            return null;
         }
 
         payment.ProviderPaymentLinkId = bank.LinkId;
         if (payment.Status == PayOsStates.ReviewRequired)
         {
-            return;
+            return null;
         }
 
         if (bank.AmountPaid is not long paid || bank.AmountRemaining is not long remaining || bank.Transactions is null)
         {
             payment.Status = PayOsStates.Unknown;
-            return;
+            return null;
         }
 
         var terminal = bank.Status is "CANCELLED" or "EXPIRED" or "FAILED";
@@ -166,12 +173,12 @@ public sealed partial class PayOsPaymentService
                 || payment.CashReceived.HasValue || payment.ChangeAmount.HasValue || payment.Refunds.Count != 0 || payment.CashHandover is not null)
             {
                 payment.Status = PayOsStates.ReviewRequired;
-                return;
+                return null;
             }
 
             payment.Status = bank.Status == "FAILED" ? "Failed" : bank.Status == "EXPIRED" || payment.ExpiredAt <= clock.GetUtcNow().UtcDateTime ? "Expired" : "Cancelled";
             payment.VerificationSource = PayOsStates.ZeroVerified;
-            return;
+            return null;
         }
 
         if (paid == 0 && remaining == bank.Amount && bank.Transactions.Count == 0 && bank.Status is "PENDING" or "PROCESSING")
@@ -185,7 +192,7 @@ public sealed partial class PayOsPaymentService
                 payment.Status = payment.Status == PayOsStates.CancelRequested || cancellationAttempted ? PayOsStates.CancelRequested : PayOsStates.Pending;
             }
 
-            return;
+            return null;
         }
 
         var reference = bank.Transactions.Count == 1 ? bank.Transactions[0].Reference : null;
@@ -200,25 +207,25 @@ public sealed partial class PayOsPaymentService
         {
             payment.Status = PayOsStates.ReviewRequired;
             payment.VerificationSource = PayOsStates.QueryVerified;
-            return;
+            return null;
         }
 
         if (bank.Status is "PENDING" or "PROCESSING")
         {
             payment.Status = payment.PaidAt.HasValue ? PayOsStates.ReviewRequired : PayOsStates.Pending;
-            return;
+            return null;
         }
 
         if (bank.Status != "PAID")
         {
             payment.Status = PayOsStates.ReviewRequired;
-            return;
+            return null;
         }
 
         if (payment.Status == PaymentStatuses.Paid && payment.PaidAt.HasValue && payment.VerificationSource == PayOsStates.QueryVerified
             && payment.Bill.Status == PaymentStatuses.Paid && payment.Bill.PaidAt == payment.PaidAt && payment.Bill.TotalAmount == payment.Amount)
         {
-            return;
+            return null;
         }
 
         var checkout = await checkouts.GetActiveAsync(sessionId, ct);
@@ -234,7 +241,7 @@ public sealed partial class PayOsPaymentService
         {
             payment.Status = PayOsStates.ReviewRequired;
             payment.VerificationSource = PayOsStates.QueryVerified;
-            return;
+            return null;
         }
 
         if (!await payments.LockBankReferenceAsync(reference!, ct))
@@ -246,7 +253,7 @@ public sealed partial class PayOsPaymentService
         {
             payment.Status = PayOsStates.ReviewRequired;
             payment.VerificationSource = PayOsStates.QueryVerified;
-            return;
+            return null;
         }
 
         payment.Status = PaymentStatuses.Paid;
@@ -263,11 +270,12 @@ public sealed partial class PayOsPaymentService
             cash.CashHandover!.Status = CashHandoverStatuses.ReturnRequired;
         }
 
-        if (loyaltyClient is not null && payment.Bill.CustomerRef.HasValue && payment.Bill.CustomerRef.Value != Guid.Empty)
+        if (payment.Bill.CustomerRef.HasValue && payment.Bill.CustomerRef.Value != Guid.Empty)
         {
-            await loyaltyClient.EarnPointsAsync(payment.Bill.CustomerRef.Value, payment.Bill.BillId, payment.Bill.TotalAmount, ct);
-            await loyaltyClient.CommitPointsAsync(payment.Bill.BillId, ct);
+            return (payment.Bill.RestaurantId, payment.Bill.CustomerRef.Value, payment.Bill.BillId, payment.Bill.TotalAmount);
         }
+
+        return null;
     }
 
     private static bool CanSettleCheckout(BillCheckout checkout, Payment payment)

@@ -361,12 +361,12 @@ public sealed class BillServiceTests
             return Task.FromResult(CustomerId);
         }
 
-        public Task EarnPointsAsync(Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
+        public Task EarnPointsAsync(Guid restaurantId, Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
         {
             throw new NotSupportedException();
         }
 
-        public Task CommitPointsAsync(Guid billId, CancellationToken ct)
+        public Task CommitPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
         {
             throw new NotSupportedException();
         }

@@ -1,13 +1,20 @@
+using System.Globalization;
 using Backend.Contracts.Customer;
 using Customer.BLL.Interfaces;
 using Customer.Common.DTOs;
 using Customer.Common.Exceptions;
+using Customer.DAL.Models;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
+using Microsoft.EntityFrameworkCore;
+using Shared.Persistence.RestaurantIsolation;
 
 namespace Customer.API.GrpcServices;
 
-public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcBase
+public sealed class CustomerGrpcService(
+    ICustomerLoyaltyService service,
+    CustomerDbContext db,
+    RestaurantDataScope scope) : Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcBase
 {
     public override async Task<CustomerInfo> GetOrCreate(CreateCustomerRequest request, ServerCallContext context)
     {
@@ -80,12 +87,18 @@ public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backe
     {
         try
         {
-            if (!Guid.TryParse(request.CustomerId, out var customerId) || !Guid.TryParse(request.BillId, out var billId))
+            if (!Guid.TryParse(request.CustomerId, out var customerId) || customerId == Guid.Empty
+                || !Guid.TryParse(request.BillId, out var billId) || billId == Guid.Empty)
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã khách hàng hoặc mã hóa đơn không hợp lệ."));
             }
 
-            decimal.TryParse(request.FinalAmount, out var finalAmount);
+            if (!decimal.TryParse(request.FinalAmount, NumberStyles.Number, CultureInfo.InvariantCulture, out var finalAmount))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "Số tiền thanh toán không hợp lệ."));
+            }
+
+            await SelectCustomerScopeAsync(customerId, context);
 
             var result = await service.EarnPoints(new LoyaltyEarnRequestDTO
             {
@@ -112,10 +125,13 @@ public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backe
     {
         try
         {
-            if (!Guid.TryParse(request.CustomerId, out var customerId) || !Guid.TryParse(request.BillId, out var billId))
+            if (!Guid.TryParse(request.CustomerId, out var customerId) || customerId == Guid.Empty
+                || !Guid.TryParse(request.BillId, out var billId) || billId == Guid.Empty)
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã khách hàng hoặc mã hóa đơn không hợp lệ."));
             }
+
+            await SelectCustomerScopeAsync(customerId, context);
 
             var result = await service.ReservePoints(new PointReservationRequestDTO
             {
@@ -128,7 +144,7 @@ public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backe
             {
                 PointReservationId = result.PointReservationId.ToString(),
                 ReservedPoints = result.ReservedPoints,
-                DiscountAmount = result.DiscountAmount.ToString("0.##"),
+                DiscountAmount = result.DiscountAmount.ToString("0.##", CultureInfo.InvariantCulture),
                 RemainingPoints = result.RemainingPoints
             };
         }
@@ -142,9 +158,14 @@ public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backe
     {
         try
         {
-            if (!Guid.TryParse(request.BillId, out var billId))
+            if (!Guid.TryParse(request.BillId, out var billId) || billId == Guid.Empty)
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã hóa đơn không hợp lệ."));
+            }
+
+            if (!await SelectReservationScopeAsync(billId, context))
+            {
+                return new Empty();
             }
 
             await service.CommitPoints(billId, context.CancellationToken);
@@ -160,9 +181,14 @@ public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backe
     {
         try
         {
-            if (!Guid.TryParse(request.BillId, out var billId))
+            if (!Guid.TryParse(request.BillId, out var billId) || billId == Guid.Empty)
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã hóa đơn không hợp lệ."));
+            }
+
+            if (!await SelectReservationScopeAsync(billId, context))
+            {
+                return new Empty();
             }
 
             await service.CancelPoints(billId, context.CancellationToken);
@@ -306,8 +332,8 @@ public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backe
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã nhà hàng không hợp lệ."));
             }
 
-            decimal.TryParse(request.SpendPerPoint, out var spendPerPoint);
-            decimal.TryParse(request.MoneyPerRedeemedPoint, out var moneyPerPoint);
+            decimal.TryParse(request.SpendPerPoint, NumberStyles.Number, CultureInfo.InvariantCulture, out var spendPerPoint);
+            decimal.TryParse(request.MoneyPerRedeemedPoint, NumberStyles.Number, CultureInfo.InvariantCulture, out var moneyPerPoint);
 
             var policy = await service.SavePolicy(restaurantId, new SaveLoyaltyPolicyDTO
             {
@@ -321,6 +347,113 @@ public sealed class CustomerGrpcService(ICustomerLoyaltyService service) : Backe
         {
             throw new RpcException(new Status(MapStatusCode(ex.StatusCode), ex.Message));
         }
+    }
+
+    private async Task SelectCustomerScopeAsync(Guid customerId, ServerCallContext context)
+    {
+        var headerRestaurantId = ReadRestaurantHeader(context);
+        if (scope.RestaurantId.HasValue)
+        {
+            if (headerRestaurantId.HasValue && headerRestaurantId.Value != scope.RestaurantId.Value)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Khách hàng không thuộc nhà hàng đang thao tác."));
+            }
+
+            return;
+        }
+
+        if (!db.RequiresRestaurantScope)
+        {
+            return;
+        }
+
+        var owner = await db.Customers.IgnoreQueryFilters()
+            .Where(c => c.CustomerId == customerId)
+            .Select(c => new
+            {
+                c.CustomerId,
+                RestaurantId = EF.Property<Guid?>(c, "RestaurantId")
+            })
+            .SingleOrDefaultAsync(context.CancellationToken);
+        if (owner is null)
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, "Không tìm thấy khách hàng."));
+        }
+
+        if (headerRestaurantId.HasValue && owner.RestaurantId.HasValue && headerRestaurantId.Value != owner.RestaurantId.Value)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Khách hàng không thuộc nhà hàng đang thao tác."));
+        }
+
+        var targetRestaurantId = owner.RestaurantId ?? headerRestaurantId;
+        if (!targetRestaurantId.HasValue || targetRestaurantId.Value == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Vui lòng xác định nhà hàng của khách hàng trước khi thao tác điểm."));
+        }
+
+        scope.Select(targetRestaurantId.Value);
+    }
+
+    private async Task<bool> SelectReservationScopeAsync(Guid billId, ServerCallContext context)
+    {
+        var headerRestaurantId = ReadRestaurantHeader(context);
+        if (scope.RestaurantId.HasValue)
+        {
+            if (headerRestaurantId.HasValue && headerRestaurantId.Value != scope.RestaurantId.Value)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Yêu cầu giữ điểm không thuộc nhà hàng đang thao tác."));
+            }
+
+            return true;
+        }
+
+        if (!db.RequiresRestaurantScope)
+        {
+            return true;
+        }
+
+        var reservation = await db.PointReservations.IgnoreQueryFilters()
+            .Where(r => r.BillRef == billId && r.Status == "Pending")
+            .Select(r => new
+            {
+                r.PointReservationId,
+                RestaurantId = EF.Property<Guid?>(r, "RestaurantId")
+            })
+            .FirstOrDefaultAsync(context.CancellationToken);
+        if (reservation is null)
+        {
+            return false;
+        }
+
+        if (headerRestaurantId.HasValue && reservation.RestaurantId.HasValue && headerRestaurantId.Value != reservation.RestaurantId.Value)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Yêu cầu giữ điểm không thuộc nhà hàng đang thao tác."));
+        }
+
+        var targetRestaurantId = reservation.RestaurantId ?? headerRestaurantId;
+        if (!targetRestaurantId.HasValue || targetRestaurantId.Value == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Vui lòng xác định nhà hàng của giao dịch điểm."));
+        }
+
+        scope.Select(targetRestaurantId.Value);
+        return true;
+    }
+
+    private static Guid? ReadRestaurantHeader(ServerCallContext context)
+    {
+        var raw = context.RequestHeaders.GetValue("x-restaurant-id");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        if (!Guid.TryParse(raw, out var restaurantId) || restaurantId == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Mã nhà hàng trong yêu cầu không hợp lệ."));
+        }
+
+        return restaurantId;
     }
 
     private static StatusCode MapStatusCode(int code)
