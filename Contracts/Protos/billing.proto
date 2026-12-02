@@ -959,3 +959,81 @@ message DishReportReply {
   repeated ReportWarningInfo warnings = 6;
   string currency = 7;
 }
+
+service GuestReceiptGrpc {
+  rpc GetReceipt(GuestReceiptRequest) returns (GuestReceiptInfo);
+  rpc CreateFeedbackAccess(GuestFeedbackAccessRequest) returns (GuestFeedbackAccessReply);
+}
+
+message GuestReceiptRequest {
+  string table_session_id = 1;
+  string guest_token = 2;
+}
+
+message GuestFeedbackAccessRequest {
+  string table_session_id = 1;
+  string order_ref = 2;
+  string guest_token = 3;
+}
+
+message GuestFeedbackAccessReply {
+  string order_ref = 1;
+  string access_token = 2;
+  string expires_at = 3;
+}
+
+message GuestReceiptPaymentInfo {
+  string payment_id = 1;
+  string method_code = 2;
+  string amount = 3;
+  string paid_at = 4;
+}
+
+message GuestReceiptOptionInfo {
+  string option_id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string extra_price = 4;
+}
+
+message GuestReceiptItemInfo {
+  string bill_line_id = 1;
+  string order_ref = 2;
+  string order_item_ref = 3;
+  string item_id = 4;
+  string name = 5;
+  string quantity = 6;
+  string unit_price = 7;
+  string line_total = 8;
+  repeated GuestReceiptOptionInfo options = 9;
+}
+
+message GuestReceiptOrderInfo {
+  string order_ref = 1;
+  int32 item_count = 2;
+  bool has_feedback = 3;
+  optional string feedback_id = 4;
+  optional string submitted_at = 5;
+}
+
+message GuestReceiptInfo {
+  string bill_id = 1;
+  string bill_number = 2;
+  string table_session_id = 3;
+  string restaurant_id = 4;
+  string session_status = 5;
+  string status = 6;
+  string currency = 7;
+  string sub_total = 8;
+  string discount_amount = 9;
+  string vat_amount = 10;
+  string service_amount = 11;
+  string total_amount = 12;
+  string amount_paid = 13;
+  string payment_method = 14;
+  repeated string payment_methods = 15;
+  string paid_at = 16;
+  repeated GuestReceiptPaymentInfo payments = 17;
+  repeated GuestReceiptItemInfo items = 18;
+  repeated GuestReceiptOrderInfo orders = 19;
+}

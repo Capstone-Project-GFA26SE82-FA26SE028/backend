@@ -142,5 +142,42 @@ public sealed class FeedbackTests
         Assert.Equal(401, error.StatusCode);
         Assert.Empty(fixture.Db.Feedbacks);
     }
+
+    [Fact]
+    public async Task CreateAccessWithExpiryAndOrderStatusesTrackReviewedStateAndBlockDuplicates()
+    {
+        using var fixture = new CustomerTestFixture();
+        var reviewedOrder = Guid.NewGuid();
+        var pendingOrder = Guid.NewGuid();
+
+        var created = await fixture.FeedbackService.CreateFeedbackAccessWithExpiry(reviewedOrder, default);
+        Assert.Equal(64, created.AccessToken.Length);
+        Assert.True(created.ExpiresAt > fixture.Clock.GetUtcNow().UtcDateTime.AddDays(6));
+
+        var beforeStatuses = await fixture.FeedbackService.GetOrderStatuses([reviewedOrder, pendingOrder], default);
+        Assert.Equal(2, beforeStatuses.Count);
+        Assert.All(beforeStatuses, item => Assert.False(item.HasFeedback));
+
+        var submitted = await fixture.FeedbackService.SubmitFeedback(new SubmitFeedbackDTO
+        {
+            OrderRef = reviewedOrder,
+            AccessToken = created.AccessToken,
+            Star = 5,
+            Comment = "Rất ngon"
+        }, default);
+
+        var afterStatuses = await fixture.FeedbackService.GetOrderStatuses([reviewedOrder, pendingOrder], default);
+        var reviewedStatus = afterStatuses.Single(item => item.OrderRef == reviewedOrder);
+        var pendingStatus = afterStatuses.Single(item => item.OrderRef == pendingOrder);
+        Assert.True(reviewedStatus.HasFeedback);
+        Assert.Equal(submitted.FeedbackId, reviewedStatus.FeedbackId);
+        Assert.NotNull(reviewedStatus.SubmittedAt);
+        Assert.False(pendingStatus.HasFeedback);
+        Assert.Null(pendingStatus.FeedbackId);
+
+        var duplicateAccess = await Assert.ThrowsAsync<CustomerException>(
+            () => fixture.FeedbackService.CreateFeedbackAccessWithExpiry(reviewedOrder, default));
+        Assert.Equal(409, duplicateAccess.StatusCode);
+    }
 }
 

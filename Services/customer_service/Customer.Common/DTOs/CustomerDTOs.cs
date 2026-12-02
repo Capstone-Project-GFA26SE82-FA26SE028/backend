@@ -98,6 +98,20 @@ public sealed class FeedbackSummaryDTO
     public int Star1Count { get; set; }
 }
 
+public sealed class FeedbackAccessResultDTO
+{
+    public string AccessToken { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+}
+
+public sealed class FeedbackOrderStatusDTO
+{
+    public Guid OrderRef { get; set; }
+    public bool HasFeedback { get; set; }
+    public Guid? FeedbackId { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+}
+
 public sealed class SaveLoyaltyTierDTO
 {
     public Guid? LoyaltyTierId { get; set; }

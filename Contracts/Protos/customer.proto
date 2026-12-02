@@ -138,10 +138,28 @@ service CustomerGrpc {
 
 message FeedbackAccessRequest {
   string order_ref = 1;
+  optional string restaurant_id = 2;
 }
 
 message FeedbackAccessReply {
   string access_token = 1;
+  optional string expires_at = 2;
+}
+
+message FeedbackStatusRequest {
+  string restaurant_id = 1;
+  repeated string order_refs = 2;
+}
+
+message FeedbackOrderStatusInfo {
+  string order_ref = 1;
+  bool has_feedback = 2;
+  optional string feedback_id = 3;
+  optional string submitted_at = 4;
+}
+
+message FeedbackStatusReply {
+  repeated FeedbackOrderStatusInfo items = 1;
 }
 
 message FeedbackItemInfo {
@@ -199,6 +217,7 @@ service FeedbackGrpc {
   rpc CreateAccess(FeedbackAccessRequest) returns (FeedbackAccessReply);
   rpc Submit(SubmitFeedbackRequest) returns (FeedbackInfo);
   rpc GetByOrder(FeedbackOrderRequest) returns (FeedbackInfo);
+  rpc GetOrderStatuses(FeedbackStatusRequest) returns (FeedbackStatusReply);
   rpc GetAll(FeedbackListRequest) returns (FeedbackListReply);
   rpc GetSummary(google.protobuf.Empty) returns (FeedbackSummaryReply);
 }

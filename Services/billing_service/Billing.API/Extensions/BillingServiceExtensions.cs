@@ -87,7 +87,12 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<GuestAccessGrpc.GuestAccessGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         services.AddScoped<IPaidSessionClosureClient, PaidSessionClosureClient>();
+        services.AddScoped<IGuestReceiptAccessClient, GuestReceiptAccessClient>();
         services.AddScoped<IPaymentSettlementService, PaymentSettlementService>();
         services.AddScoped<IPaymentSubmissionService, PaymentSubmissionService>();
         services.AddGrpcClient<Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcClient>(options =>
@@ -98,7 +103,17 @@ public static class BillingServiceExtensions
                 options.Address = customerUri;
             }
         });
+        services.AddGrpcClient<Backend.Contracts.Customer.FeedbackGrpc.FeedbackGrpcClient>(options =>
+        {
+            var customerAddress = configuration["GrpcServices:Customer"] ?? "https://localhost:5005";
+            if (Uri.TryCreate(customerAddress, UriKind.Absolute, out var customerUri))
+            {
+                options.Address = customerUri;
+            }
+        });
         services.AddScoped<ICustomerLoyaltyClient, CustomerLoyaltyClient>();
+        services.AddScoped<IGuestFeedbackClient, GuestFeedbackClient>();
+        services.AddScoped<IGuestReceiptService, GuestReceiptService>();
         services.AddGrpcClient<Backend.Contracts.Ordering.BillingOrderGrpc.BillingOrderGrpcClient>(options =>
         {
             var orderingAddress = configuration["GrpcServices:Ordering"];

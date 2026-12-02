@@ -90,6 +90,10 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<GuestReceiptGrpc.GuestReceiptGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         return services;
     }
 }

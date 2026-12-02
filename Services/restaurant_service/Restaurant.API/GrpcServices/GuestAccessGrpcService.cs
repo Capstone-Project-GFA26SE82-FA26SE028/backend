@@ -19,6 +19,28 @@ public sealed class GuestAccessGrpcService(IGuestAccessService service) : GuestA
         return Map(await service.GetMe(ParseId(request.TableSessionId), request.Token, context.CancellationToken));
     }
 
+    public override async Task<GuestReceiptAccessReply> VerifyReceiptAccess(GuestAccessRequest request, ServerCallContext context)
+    {
+        var result = await service.VerifyReceiptAccess(ParseId(request.TableSessionId), request.Token, context.CancellationToken);
+        var reply = new GuestReceiptAccessReply
+        {
+            TableSessionId = result.TableSessionId.ToString(),
+            RestaurantId = result.RestaurantId.ToString(),
+            SessionStatus = result.SessionStatus
+        };
+        if (result.ClosedAt.HasValue)
+        {
+            reply.ClosedAt = result.ClosedAt.Value.ToString("O");
+        }
+
+        if (result.CustomerId.HasValue)
+        {
+            reply.CustomerId = result.CustomerId.Value.ToString();
+        }
+
+        return reply;
+    }
+
     private static Guid ParseId(string value)
     {
         if (!Guid.TryParse(value, out var id) || id == Guid.Empty)
