@@ -15,6 +15,78 @@ namespace Billing.Tests;
 public sealed class BillServiceTests
 {
     [Fact]
+    public async Task TableTransferGuardBlocksEitherSessionOnceAnInvoiceExists()
+    {
+        await using var fixture = await BillFixture.Create();
+        var source = fixture.Source.Value.TableSessionId;
+        var target = Guid.NewGuid();
+        Assert.True(await fixture.Service.CanTransfer(source, target, default));
+        await fixture.Service.Create(source, default);
+        Assert.False(await fixture.Service.CanTransfer(source, target, default));
+        Assert.False(await fixture.Service.CanTransfer(target, source, default));
+    }
+
+    [Fact]
+    public async Task CreationCopiesCustomerRefFromSource()
+    {
+        await using var fixture = await BillFixture.Create();
+        var customerId = Guid.NewGuid();
+        fixture.Source.Value.CustomerRef = customerId;
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        Assert.Equal(customerId, bill.CustomerRef);
+        var stored = await fixture.Service.GetById(bill.BillId, default);
+        Assert.Equal(customerId, stored.CustomerRef);
+    }
+
+    [Fact]
+    public async Task AssignCustomerUpdatesUnpaidBillAndRejectsPaidBill()
+    {
+        await using var fixture = await BillFixture.Create();
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        Assert.Null(bill.CustomerRef);
+
+        var customerId = fixture.Customers.CustomerId;
+        var updated = await fixture.Service.AssignCustomer(bill.BillId, null, "0901234567", default);
+        Assert.Equal(customerId, updated.CustomerRef);
+        Assert.Equal((bill.RestaurantId, (Guid?)null, "0901234567"), Assert.Single(fixture.Customers.Requests));
+
+        var stored = await fixture.Service.GetById(bill.BillId, default);
+        Assert.Equal(customerId, stored.CustomerRef);
+
+        var dbBill = await fixture.Db.Bills.FindAsync(bill.BillId);
+        dbBill!.Status = "Paid";
+        await fixture.Db.SaveChangesAsync();
+
+        await Status(409, () => fixture.Service.AssignCustomer(bill.BillId, Guid.NewGuid(), null, default));
+        Assert.Single(fixture.Customers.Requests);
+    }
+
+    [Fact]
+    public async Task AssignCustomerChecksRestaurantAndCashierBeforeCustomerLookup()
+    {
+        await using var fixture = await BillFixture.Create();
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        var actorId = fixture.Actor.Scope.UserId;
+        fixture.Actor.Scope = new BillingAccessScope
+        {
+            UserId = actorId,
+            RoleId = "cashier",
+            RestaurantIds = [Guid.NewGuid()]
+        };
+        await Status(403, () => fixture.Service.AssignCustomer(bill.BillId, null, "0901234567", default));
+
+        fixture.Actor.Scope = new BillingAccessScope
+        {
+            UserId = actorId,
+            RoleId = "manager",
+            RestaurantIds = [bill.RestaurantId]
+        };
+        await Status(403, () => fixture.Service.AssignCustomer(bill.BillId, null, "0901234567", default));
+        Assert.Empty(fixture.Customers.Requests);
+        Assert.Null((await fixture.Db.Bills.AsNoTracking().SingleAsync()).CustomerRef);
+    }
+
+    [Fact]
     public async Task CookingAndServingProgressDoesNotInvalidateFinancialSnapshot()
     {
         await using var fixture = await BillFixture.Create();
@@ -23,6 +95,18 @@ public sealed class BillServiceTests
         Assert.Equal("Current", (await fixture.Service.GetById(bill.BillId, default)).SourceStatus);
         fixture.Source.Value.PendingOrderCount = 1;
         Assert.Equal("Stale", (await fixture.Service.GetById(bill.BillId, default)).SourceStatus);
+    }
+
+    [Fact]
+    public async Task CreationPersistsActualCostSeparatelyFromTheAmountCharged()
+    {
+        await using var fixture = await BillFixture.Create();
+        Assert.Single(fixture.Source.Value.Items).CogsSnapshot = 52500m;
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        Assert.True(bill.HasCompleteCogs);
+        Assert.Equal(52500m, Assert.Single(bill.Items).CogsSnapshot);
+        Assert.Equal(52500m, (await fixture.Db.BillLines.SingleAsync()).CogsSnapshot);
+        Assert.Equal(232m, bill.TotalAmount);
     }
 
     [Fact]
@@ -228,6 +312,7 @@ public sealed class BillServiceTests
             OrderPriceBasis = "Exclusive"
         };
         public BillService Service { get; }
+        public BillCustomerClient Customers { get; } = new();
 
         private BillFixture(SqliteConnection connection)
         {
@@ -244,7 +329,7 @@ public sealed class BillServiceTests
                 {
                     CashierRoleIds = ["cashier"],
                     ManagerRoleIds = ["manager"]
-                }), Options.Create(Settings), TimeProvider.System);
+                }), Options.Create(Settings), TimeProvider.System, Customers);
         }
 
         public static async Task<BillFixture> Create()
@@ -262,6 +347,28 @@ public sealed class BillServiceTests
         {
             await Db.DisposeAsync();
             await connection.DisposeAsync();
+        }
+    }
+
+    internal sealed class BillCustomerClient : ICustomerLoyaltyClient
+    {
+        public Guid CustomerId { get; } = Guid.NewGuid();
+        public List<(Guid RestaurantId, Guid? CustomerId, string? PhoneNumber)> Requests { get; } = [];
+
+        public Task<Guid> ResolveForBillAsync(Guid restaurantId, Guid? customerId, string? phoneNumber, CancellationToken ct)
+        {
+            Requests.Add((restaurantId, customerId, phoneNumber));
+            return Task.FromResult(CustomerId);
+        }
+
+        public Task EarnPointsAsync(Guid restaurantId, Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task CommitPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
+        {
+            throw new NotSupportedException();
         }
     }
 

@@ -171,6 +171,195 @@ public sealed class BillCheckoutTests
         Assert.False((await service.GetCurrent(state.TableSessionId, "qr", default)).OrderingReopened);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task PrepareAtCounterRejectsEmptySessionBeforeCreatingCheckoutOrLockingOrdering(int pendingOrderCount)
+    {
+        await using var fixture = await BillServiceTests.BillFixture.Create();
+        await SeedActiveShift(fixture);
+        fixture.Source.Value.Items.Clear();
+        fixture.Source.Value.PendingOrderCount = pendingOrderCount;
+        var remote = new Remote(fixture.Source);
+        var service = Service(fixture, remote);
+
+        var error = await Assert.ThrowsAsync<BillingException>(() =>
+            service.PrepareAtCounter(fixture.Source.Value.TableSessionId, Guid.NewGuid(), default));
+        Assert.Equal(409, error.StatusCode);
+        Assert.Equal("NoBillableItems", error.Code);
+        Assert.Empty(await fixture.Db.BillCheckouts.ToListAsync());
+        Assert.Empty(remote.HeldCheckouts);
+        Assert.Equal(0, remote.BeginCalls);
+    }
+
+    [Fact]
+    public async Task PrepareAtCounterReleasesLockAndCheckoutWhenItemsDisappearBeforeBillCreation()
+    {
+        await using var fixture = await BillServiceTests.BillFixture.Create();
+        await SeedActiveShift(fixture);
+        var savedItem = fixture.Source.Value.Items.Single();
+        var remote = new Remote(fixture.Source)
+        {
+            OnBegin = () => fixture.Source.Value.Items.Clear()
+        };
+        var service = Service(fixture, remote);
+        remote.BeforeRelease = (sessionId, checkoutId) => service.AuthorizeRelease(sessionId, checkoutId, default);
+
+        var firstId = Guid.NewGuid();
+        var error = await Assert.ThrowsAsync<BillingException>(() =>
+            service.PrepareAtCounter(fixture.Source.Value.TableSessionId, firstId, default));
+        Assert.Equal(409, error.StatusCode);
+        Assert.Equal("NoBillableItems", error.Code);
+        Assert.Empty(remote.HeldCheckouts);
+
+        var released = await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync();
+        Assert.Equal(firstId, released.CheckoutId);
+        Assert.Equal("Released", released.Status);
+        Assert.NotNull(released.ReleasedAt);
+        Assert.Empty(await fixture.Db.Bills.ToListAsync());
+
+        // Guest can now order again and cashier can prepare a new counter bill cleanly.
+        remote.OnBegin = null;
+        fixture.Source.Value.Items.Add(savedItem);
+        var nextId = Guid.NewGuid();
+        var prepared = await service.PrepareAtCounter(fixture.Source.Value.TableSessionId, nextId, default);
+        Assert.Equal("Prepared", prepared.CheckoutStatus);
+        Assert.Equal(nextId, prepared.CheckoutId);
+    }
+
+    [Fact]
+    public async Task PrepareAtCounterRecoversExistingStuckEmptyFrozenSessionWithoutBillOrPayment()
+    {
+        await using var fixture = await BillServiceTests.BillFixture.Create();
+        var registerId = await SeedActiveShift(fixture);
+        var savedItem = fixture.Source.Value.Items.Single();
+        fixture.Source.Value.Items.Clear();
+
+        var stuckId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        fixture.Db.BillCheckouts.Add(new BillCheckout
+        {
+            CheckoutId = stuckId,
+            TableSessionRef = fixture.Source.Value.TableSessionId,
+            CashRegisterId = registerId,
+            CreatedAt = now,
+            SubmittedAt = now,
+            Status = "Frozen",
+            SourceHash = CheckoutHash.Compute([])
+        });
+        await fixture.Db.SaveChangesAsync();
+
+        var remote = new Remote(fixture.Source);
+        remote.HeldCheckouts.Add(stuckId);
+        var service = Service(fixture, remote);
+        remote.BeforeRelease = (sessionId, checkoutId) => service.AuthorizeRelease(sessionId, checkoutId, default);
+
+        var error = await Assert.ThrowsAsync<BillingException>(() =>
+            service.PrepareAtCounter(fixture.Source.Value.TableSessionId, Guid.NewGuid(), default));
+        Assert.Equal(409, error.StatusCode);
+        Assert.Equal("NoBillableItems", error.Code);
+        Assert.Empty(remote.HeldCheckouts);
+
+        var unstuck = await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync(value => value.CheckoutId == stuckId);
+        Assert.Equal("Released", unstuck.Status);
+        Assert.NotNull(unstuck.ReleasedAt);
+
+        // Once guest orders again, counter preparation works with a fresh checkout id.
+        fixture.Source.Value.Items.Add(savedItem);
+        var prepared = await service.PrepareAtCounter(fixture.Source.Value.TableSessionId, Guid.NewGuid(), default);
+        Assert.Equal("Prepared", prepared.CheckoutStatus);
+    }
+
+    [Fact]
+    public async Task PrepareAtCounterDoesNotReleaseFrozenCheckoutWhenBillOrPaymentAlreadyExists()
+    {
+        await using var fixture = await BillServiceTests.BillFixture.Create();
+        var registerId = await SeedActiveShift(fixture);
+        var createdBill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        var storedBill = await fixture.Db.Bills.SingleAsync(value => value.BillId == createdBill.BillId);
+        storedBill.Status = "Paid";
+        storedBill.PaidAt = DateTime.UtcNow;
+        fixture.Source.Value.Items.Clear();
+
+        var stuckId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        fixture.Db.BillCheckouts.Add(new BillCheckout
+        {
+            CheckoutId = stuckId,
+            TableSessionRef = fixture.Source.Value.TableSessionId,
+            CashRegisterId = registerId,
+            CreatedAt = now,
+            SubmittedAt = now,
+            Status = "Frozen",
+            SourceHash = CheckoutHash.Compute([])
+        });
+        await fixture.Db.SaveChangesAsync();
+
+        var remote = new Remote(fixture.Source);
+        remote.HeldCheckouts.Add(stuckId);
+        var service = Service(fixture, remote);
+
+        await Error(409, () => service.PrepareAtCounter(fixture.Source.Value.TableSessionId, Guid.NewGuid(), default));
+        var stored = await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync(value => value.CheckoutId == stuckId);
+        Assert.Equal("Frozen", stored.Status);
+        Assert.Null(stored.ReleasedAt);
+        Assert.Contains(stuckId, remote.HeldCheckouts);
+    }
+
+    [Fact]
+    public async Task CancelCanReleaseStuckEmptyFrozenRoutedCheckoutButStillRejectsPreparedCheckout()
+    {
+        await using var fixture = await BillServiceTests.BillFixture.Create();
+        var registerId = await SeedActiveShift(fixture);
+        fixture.Source.Value.Items.Clear();
+
+        var stuckId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        fixture.Db.BillCheckouts.Add(new BillCheckout
+        {
+            CheckoutId = stuckId,
+            TableSessionRef = fixture.Source.Value.TableSessionId,
+            CashRegisterId = registerId,
+            CreatedAt = now,
+            SubmittedAt = now,
+            Status = "Frozen",
+            SourceHash = CheckoutHash.Compute([])
+        });
+        await fixture.Db.SaveChangesAsync();
+
+        var remote = new Remote(fixture.Source);
+        remote.HeldCheckouts.Add(stuckId);
+        var service = Service(fixture, remote);
+        remote.BeforeRelease = (sessionId, checkoutId) => service.AuthorizeRelease(sessionId, checkoutId, default);
+
+        var released = await service.Cancel(fixture.Source.Value.TableSessionId, stuckId, default);
+        Assert.Equal("Released", released.Status);
+        Assert.True(released.OrderingReopened);
+        Assert.Empty(remote.HeldCheckouts);
+    }
+
+    private static async Task<Guid> SeedActiveShift(BillServiceTests.BillFixture fixture)
+    {
+        var registerId = Guid.NewGuid();
+        fixture.Db.CashRegisters.Add(new CashRegister
+        {
+            CashRegisterId = registerId,
+            RestaurantId = fixture.Source.Value.RestaurantId,
+            Code = "MAIN"
+        });
+        fixture.Db.CashShifts.Add(new CashShift
+        {
+            CashShiftId = Guid.NewGuid(),
+            CashRegisterId = registerId,
+            CashierUserRef = fixture.Actor.Scope.UserId,
+            Status = "Active",
+            OpeningCash = 1000m,
+            OpenedAt = DateTime.UtcNow
+        });
+        await fixture.Db.SaveChangesAsync();
+        return registerId;
+    }
+
     private static BillCheckoutService Service(BillServiceTests.BillFixture fixture, Remote remote)
     {
         return new BillCheckoutService(new BillCheckoutRepository(fixture.Db), new BillRepository(fixture.Db),
@@ -179,7 +368,7 @@ public sealed class BillCheckoutTests
             {
                 CashierRoleIds = ["cashier"]
             }), TimeProvider.System, new CashRegisterRepository(fixture.Db), new CashShiftRepository(fixture.Db),
-            new TestPaymentReviewClient());
+            new TestPaymentReviewClient(), new TestPaidSessionClosureClient());
     }
 
     private static async Task Error(int status, Func<Task> action)
@@ -192,6 +381,9 @@ public sealed class BillCheckoutTests
         public bool LoseBeginReply { get; set; }
         public bool LoseReleaseReply { get; set; }
         public bool LoseBindReply { get; set; }
+        public int BeginCalls { get; private set; }
+        public Action? OnBegin { get; set; }
+        public Func<Guid, Guid, Task>? BeforeRelease { get; set; }
         public HashSet<Guid> HeldCheckouts { get; } = [];
 
         public Task VerifyAsync(Guid sessionId, string guestToken, CancellationToken ct)
@@ -201,6 +393,8 @@ public sealed class BillCheckoutTests
 
         public Task<BillCheckoutDTO> BeginAsync(Guid sessionId, Guid id, string guestToken, CancellationToken ct)
         {
+            BeginCalls++;
+            OnBegin?.Invoke();
             HeldCheckouts.Add(id);
             if (LoseBeginReply)
             {
@@ -218,15 +412,19 @@ public sealed class BillCheckoutTests
             });
         }
 
-        public Task ReleaseAsync(Guid sessionId, Guid id, CancellationToken ct)
+        public async Task ReleaseAsync(Guid sessionId, Guid id, CancellationToken ct)
         {
+            if (BeforeRelease is not null)
+            {
+                await BeforeRelease(sessionId, id);
+            }
+
             if (LoseReleaseReply)
             {
                 throw new BillingException(503, "Reply lost.");
             }
 
             HeldCheckouts.Remove(id);
-            return Task.CompletedTask;
         }
 
         public Task BindAsync(Guid sessionId, Guid id, Guid billId, string hash, CancellationToken ct)

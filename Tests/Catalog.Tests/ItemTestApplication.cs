@@ -24,6 +24,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Shared.Persistence.Interfaces;
 using Shared.Persistence.UnitOfWorks;
 using Xunit;
+using RecipeInventory = gateway::Backend.Contracts.Inventory;
 using GatewayItemController = gateway::ApiGateway.Controllers.CatalogController.ItemController;
 using GatewayItemGrpc = gateway::Backend.Contracts.Catalog.ItemGrpc;
 using GatewayCatalogClientSettings = gateway::ApiGateway.Settings.CatalogClientSettings;
@@ -49,12 +50,15 @@ internal sealed class ItemTestApplication : IDisposable
 
     public static DateTimeOffset Now { get; } = new(2030, 1, 15, 8, 0, 0, TimeSpan.Zero);
 
-    public static async Task<ItemTestApplication> Create(string initialAvailability = "Inactive", IKitchenStationLookup? stationLookup = null, IInventoryRecipeLookup? inventoryLookup = null, TestImageStorage? imageStorage = null)
+    public static async Task<ItemTestApplication> Create(string initialAvailability = "Inactive", IKitchenStationLookup? stationLookup = null, IInventoryRecipeLookup? inventoryLookup = null, TestImageStorage? imageStorage = null,
+        string cloudName = "test", IRecipeMediaStorage? recipeMediaStorage = null, int? maximumVideoBytes = null, Guid? verifiedRestaurantId = null)
     {
         var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["Cloudinary:CloudName"] = cloudName,
+            ["RecipeMedia:MaximumVideoBytes"] = (maximumVideoBytes ?? Shared.Common.Images.RecipeMediaSettings.VideoLimitBytes).ToString(),
             ["GrpcServices:Identity"] = "http://identity.test",
             ["CatalogManagement:IdentityTimeoutSeconds"] = "5",
             ["CatalogManagement:MenuManagerRoleIds:0"] = "test-menu-manager",
@@ -74,7 +78,18 @@ internal sealed class ItemTestApplication : IDisposable
                 services.AddRouting();
                 services.AddGrpc();
                 services.AddCatalogManagement(configuration);
+                services.AddScoped(_ =>
+                {
+                    var scope = new Shared.Persistence.RestaurantIsolation.RestaurantDataScope();
+                    if (verifiedRestaurantId.HasValue)
+                    {
+                        scope.Select(verifiedRestaurantId.Value);
+                    }
+
+                    return scope;
+                });
                 services.AddSingleton<Shared.Common.Images.IImageStorage>(imageStorage ?? new TestImageStorage());
+                services.AddSingleton<IRecipeMediaStorage>(recipeMediaStorage ?? new TestRecipeMediaStorage());
                 services.AddSingleton<IInventoryRecipeLookup>(inventoryLookup ?? new TestInventoryLookup());
                 if (stationLookup is not null)
                 {
@@ -109,6 +124,7 @@ internal sealed class ItemTestApplication : IDisposable
                     endpoints.MapGrpcService<OptionGrpcService>();
                     endpoints.MapGrpcService<ItemOptionGroupGrpcService>();
                     endpoints.MapGrpcService<RecipeGrpcService>();
+                    endpoints.MapGrpcService<RecipeMediaGrpcService>();
                 });
             }));
 
@@ -117,6 +133,11 @@ internal sealed class ItemTestApplication : IDisposable
             {
                 services.AddRouting();
                 services.AddControllers().AddApplicationPart(typeof(GatewayItemController).Assembly);
+                services.Configure<Shared.Common.Images.RecipeMediaSettings>(configuration.GetSection("RecipeMedia"));
+                services.AddGrpcClient<gateway::Backend.Contracts.Catalog.RecipeMediaGrpc.RecipeMediaGrpcClient>(options =>
+                {
+                    options.Address = new Uri("http://catalog.test");
+                }).ConfigurePrimaryHttpMessageHandler(catalog.CreateHandler);
                 services.AddGrpcClient<gateway::Backend.Contracts.Catalog.ItemImageGrpc.ItemImageGrpcClient>(options =>
                 {
                     options.Address = new Uri("http://catalog.test");
@@ -149,6 +170,8 @@ internal sealed class ItemTestApplication : IDisposable
                 {
                     options.Address = new Uri("http://catalog.test");
                 }).ConfigurePrimaryHttpMessageHandler(catalog.CreateHandler);
+                services.AddSingleton<RecipeInventory.IngredientGrpc.IngredientGrpcClient>(new RecipeReferencesClient());
+                services.AddSingleton<RecipeInventory.StockLotGrpc.StockLotGrpcClient>(new StockCostClient());
                 services.AddGrpcClient<gateway::Backend.Contracts.Catalog.RecipeGrpc.RecipeGrpcClient>(options =>
                 {
                     options.Address = new Uri("http://catalog.test");
@@ -222,7 +245,7 @@ internal sealed class ItemTestApplication : IDisposable
             categoryId,
             itemName = name,
             description = "  A seasonal vegetable soup.  ",
-            imageUrl = "https://example.test/soup.png"
+            imageUrl = "https://res.cloudinary.com/test/image/upload/catalog/items/11111111111111111111111111111111.png"
         });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -253,6 +276,62 @@ internal sealed class ItemTestApplication : IDisposable
         }
     }
 
+    private sealed class StockCostClient : RecipeInventory.StockLotGrpc.StockLotGrpcClient
+    {
+        public override AsyncUnaryCall<RecipeInventory.StockCostBasisReply> GetCostBasisAsync(
+            RecipeInventory.StockCostBasisRequest request, CallOptions options)
+        {
+            if (options.Headers?.GetValue("authorization") == "Bearer kitchen")
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Manager required."));
+            }
+
+            var reply = new RecipeInventory.StockCostBasisReply();
+            foreach (var id in request.IngredientIds)
+            {
+                var item = new RecipeInventory.StockCostBasisInfo
+                {
+                    IngredientId = id,
+                    RemainingQuantity = "200"
+                };
+                if (options.Headers?.GetValue("x-restaurant-id") != "no-price")
+                {
+                    item.WeightedUnitCost = "125.5";
+                }
+
+                reply.Items.Add(item);
+            }
+
+            return new AsyncUnaryCall<RecipeInventory.StockCostBasisReply>(Task.FromResult(reply),
+                Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => new Metadata(), () => { });
+        }
+    }
+
+    private sealed class RecipeReferencesClient : RecipeInventory.IngredientGrpc.IngredientGrpcClient
+    {
+        public override AsyncUnaryCall<RecipeInventory.RecipeReferenceReply> GetRecipeReferencesAsync(
+            RecipeInventory.RecipeReferenceRequest request, CallOptions options)
+        {
+            var reply = new RecipeInventory.RecipeReferenceReply();
+            reply.Ingredients.AddRange(request.IngredientIds.Select(id => new RecipeInventory.IngredientReferenceInfo
+            {
+                Id = id,
+                Code = "TEST-ING",
+                Name = "Nguyên liệu thử"
+            }));
+            reply.Units.AddRange(request.UnitIds.Select(id => new RecipeInventory.UnitInfo
+            {
+                Id = id,
+                Code = "g",
+                Name = "Gram"
+            }));
+            return new AsyncUnaryCall<RecipeInventory.RecipeReferenceReply>(Task.FromResult(reply),
+                Task.FromResult(new Metadata()), () => Status.DefaultSuccess, () => new Metadata(), () =>
+                {
+                });
+        }
+    }
+
     private sealed class ItemIdentityInvoker : CallInvoker
     {
         public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(
@@ -277,6 +356,7 @@ internal sealed class ItemTestApplication : IDisposable
                         "Bearer customer" => "customer",
                         "Bearer manager" => "test-menu-manager",
                         "Bearer kitchen" => "test-kitchen",
+                        "Bearer cashier" => "cashier",
                         "Bearer waiter" => "test-waiter",
                         _ => "ordinary-user"
                     },

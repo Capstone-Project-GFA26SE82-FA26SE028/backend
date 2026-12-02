@@ -16,7 +16,9 @@ public sealed partial class BillCheckoutService(IBillCheckoutRepository checkout
     IUnitOfWork unitOfWork, ICheckoutSourceClient ordering, IBillSourceClient source,
     IBillService billService, IBillingAccess access, IOptions<CashRegisterAccessSettings> roles,
     TimeProvider clock, ICashRegisterRepository registers, ICashShiftRepository shifts,
-    IPaymentReviewClient reviews) : IBillCheckoutService
+    IPaymentReviewClient reviews, IPaidSessionClosureClient closure,
+    IPayOsPaymentService? payOs = null, IPaymentRepository? payments = null,
+    IPaymentCollectionRepository? collections = null) : IBillCheckoutService
 {
     public async Task<BillCheckoutDTO> Request(Guid sessionId, Guid id, string guestToken, CancellationToken ct)
     {
@@ -171,7 +173,15 @@ public sealed partial class BillCheckoutService(IBillCheckoutRepository checkout
         var value = await InSession(sessionId, async () =>
         {
             var current = await Find(sessionId, id, ct);
-            RequireLegacyCheckout(current);
+            if (!IsEmptyFrozenCandidate(current))
+            {
+                RequireLegacyCheckout(current);
+            }
+            else if (await bills.SessionHasBillAsync(sessionId, ct))
+            {
+                throw new BillingException(409, "Không thể hủy yêu cầu thanh toán khi phiên bàn đã có hóa đơn.");
+            }
+
             if (await checkouts.HasPaymentOrFinalBillAsync(sessionId, ct, PayOsPaymentRules.BlockingExpression))
             {
                 throw new BillingException(409, "Không thể hủy yêu cầu thanh toán sau khi đã bắt đầu thanh toán hoặc hóa đơn đã hoàn tất.");

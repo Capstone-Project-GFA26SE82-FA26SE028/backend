@@ -4,12 +4,13 @@ SET QUOTED_IDENTIFIER ON
 GO
 CREATE TABLE [dbo].[Restaurant](
 	[RestaurantId] [uniqueidentifier] NOT NULL,
-	[RestaurantName] [varchar](255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[RestaurantName] [nvarchar](255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[TaxCode] [varchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
-	[Address] [varchar](500) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[Address] [nvarchar](500) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[Hotline] [varchar](20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
-	[LogoUrl] [varchar](max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+	[LogoUrl] [nvarchar](max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
 	[TimeZone] [varchar](100) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[CreatedAt] [datetime2] NOT NULL CONSTRAINT [DF_Restaurant_CreatedAt] DEFAULT (SYSUTCDATETIME()),
  CONSTRAINT [PK_Restaurant] PRIMARY KEY CLUSTERED 
 (
 	[RestaurantId] ASC
@@ -24,8 +25,8 @@ GO
 CREATE TABLE [dbo].[Reservation](
 	[ReservationId] [uniqueidentifier] NOT NULL,
 	[RestaurantId] [uniqueidentifier] NOT NULL,
-	[RequestedAreaId] [uniqueidentifier] NOT NULL,
-	[ContactName] [varchar](255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[RequestedAreaId] [uniqueidentifier] NULL,
+	[ContactName] [nvarchar](255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[Phone] [varchar](20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[PartySize] [int] NOT NULL,
 	[StartAt] [datetime] NOT NULL,
@@ -73,11 +74,12 @@ GO
 CREATE TABLE [dbo].[Area](
 	[AreaId] [uniqueidentifier] NOT NULL,
 	[RestaurantId] [uniqueidentifier] NOT NULL,
-	[AreaCode] [varchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
-	[AreaName] [varchar](100) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[AreaCode] [nvarchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[AreaName] [nvarchar](100) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[ServiceType] [varchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[SpaceType] [varchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[IsActive] [bit] NOT NULL,
+	[CreatedAt] [datetime2] NOT NULL CONSTRAINT [DF_Area_CreatedAt] DEFAULT (SYSUTCDATETIME()),
  CONSTRAINT [PK_Area] PRIMARY KEY CLUSTERED 
 (
 	[AreaId] ASC
@@ -127,13 +129,14 @@ GO
 CREATE TABLE [dbo].[Table](
 	[TableId] [uniqueidentifier] NOT NULL,
 	[AreaId] [uniqueidentifier] NOT NULL,
-	[TableCode] [varchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[TableCode] [nvarchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[Capacity] [int] NOT NULL,
 	[PositionX] [decimal](10, 2) NULL,
 	[PositionY] [decimal](10, 2) NULL,
 	[IsActive] [bit] NOT NULL,
 	[CleaningStatus] [varchar](50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[Version] [timestamp] NOT NULL,
+	[CreatedAt] [datetime2] NOT NULL CONSTRAINT [DF_Table_CreatedAt] DEFAULT (SYSUTCDATETIME()),
  CONSTRAINT [PK_Table] PRIMARY KEY CLUSTERED 
 (
 	[TableId] ASC
@@ -187,7 +190,7 @@ CREATE TABLE [dbo].[SessionTable](
 	[AssignedAt] [datetime] NOT NULL,
 	[ReleasedAt] [datetime] NULL,
 	[ChangedByRef] [uniqueidentifier] NULL,
-	[MoveReason] [varchar](500) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+	[MoveReason] [nvarchar](500) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
  CONSTRAINT [PK_SessionTable] PRIMARY KEY CLUSTERED 
 (
 	[SessionTableId] ASC
@@ -205,6 +208,7 @@ CREATE TABLE [dbo].[Qr](
 	[TokenHash] [varchar](255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
 	[CreatedAt] [datetime] NOT NULL,
 	[RevokedAt] [datetime] NULL,
+	[ImageUrl] [nvarchar](2048) NULL,
  CONSTRAINT [PK_Qr] PRIMARY KEY CLUSTERED 
 (
 	[QrId] ASC
@@ -321,4 +325,48 @@ CREATE TABLE dbo.StaffTransferReceipt (
     Message nvarchar(500) NULL,
     CreatedAt datetime2 NOT NULL
 );
+GO
+
+CREATE TABLE [dbo].[TableTransferSession] (
+    [OperationId] uniqueidentifier NOT NULL PRIMARY KEY,
+    [SourceSessionId] uniqueidentifier NOT NULL,
+    [TargetSessionId] uniqueidentifier NOT NULL,
+    [TargetTableId] uniqueidentifier NOT NULL,
+    [ActorId] uniqueidentifier NOT NULL,
+    [RestaurantId] uniqueidentifier NOT NULL,
+    [RequestHash] nvarchar(64) NOT NULL,
+    [Mode] nvarchar(10) NOT NULL,
+    [Reason] nvarchar(1000) NOT NULL,
+    [Status] nvarchar(20) NOT NULL,
+    [CreatedAt] datetime2 NOT NULL, [TargetCreated] bit NOT NULL
+);
+GO
+CREATE INDEX IX_TableTransferSession_Source ON [dbo].[TableTransferSession] ([SourceSessionId], [Status]);
+CREATE INDEX IX_TableTransferSession_Target ON [dbo].[TableTransferSession] ([TargetSessionId], [Status]);
+GO
+
+CREATE TABLE dbo.[RestaurantRegistration] (
+    [RegistrationId] uniqueidentifier NOT NULL,
+    [ApplicantUserRef] uniqueidentifier NOT NULL,
+    [NewAccount] bit NOT NULL,
+    [Email] nvarchar(255) NOT NULL,
+    [RestaurantDetails] nvarchar(max) NOT NULL,
+    [BusinessCertificateAssetId] varchar(100) NOT NULL,
+    [FoodSafetyCertificateAssetId] varchar(100) NOT NULL,
+    [Status] varchar(20) NOT NULL,
+    [SubmittedAt] datetime2(7) NOT NULL,
+    [ReviewedAt] datetime2(7) NULL,
+    [ReviewedByRef] uniqueidentifier NULL,
+    [RestaurantId] uniqueidentifier NULL
+);
+GO
+ALTER TABLE dbo.[RestaurantRegistration] ADD CONSTRAINT [PK_RestaurantRegistration] PRIMARY KEY ([RegistrationId]);
+ALTER TABLE dbo.[RestaurantRegistration] ADD CONSTRAINT [FK_RestaurantRegistration_Restaurant] FOREIGN KEY ([RestaurantId]) REFERENCES dbo.[Restaurant] ([RestaurantId]);
+ALTER TABLE dbo.[RestaurantRegistration] ADD CONSTRAINT [CK_RestaurantRegistration_Status] CHECK (
+    ([Status] = 'Pending' AND [RestaurantId] IS NULL AND [ReviewedByRef] IS NULL AND [ReviewedAt] IS NULL)
+    OR ([Status] IN ('Provisioning', 'Approved') AND [RestaurantId] IS NOT NULL AND [ReviewedByRef] IS NOT NULL AND [ReviewedAt] IS NOT NULL));
+ALTER TABLE dbo.[RestaurantRegistration] ADD CONSTRAINT [CK_RestaurantRegistration_Details] CHECK (ISJSON([RestaurantDetails]) = 1);
+CREATE UNIQUE INDEX [UX_RestaurantRegistration_Applicant] ON dbo.[RestaurantRegistration] ([ApplicantUserRef]);
+CREATE UNIQUE INDEX [UX_RestaurantRegistration_Restaurant] ON dbo.[RestaurantRegistration] ([RestaurantId]) WHERE [RestaurantId] IS NOT NULL;
+CREATE INDEX [IX_RestaurantRegistration_Review] ON dbo.[RestaurantRegistration] ([Status], [SubmittedAt] DESC, [RegistrationId]);
 GO

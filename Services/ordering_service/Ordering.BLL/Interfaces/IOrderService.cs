@@ -14,6 +14,8 @@ public interface IOrderService
 
     Task<(OrderDTO Order, bool Created)> CreateTakeaway(Guid restaurantId, string key, SubmitTakeawayDTO request, CancellationToken ct);
 
+    Task<(List<OrderDTO> Items, int TotalCount)> GetMyTakeawayOrders(string? status, int page, int pageSize, CancellationToken ct);
+
     Task<OrderDTO> GetTakeawayById(Guid restaurantId, Guid id, CancellationToken ct);
 
     Task<List<OrderDTO>> GetAllTakeaway(Guid restaurantId, string? status, int page, int pageSize, CancellationToken ct);
@@ -30,7 +32,7 @@ public interface IOrderService
 
     Task<RefundAccountDTO> GetRefundAccount(Guid restaurantId, Guid id, CancellationToken ct);
     Task<RefundAccountDTO> SaveRefundAccount(Guid restaurantId, Guid id, RefundAccountDTO request, CancellationToken ct);
-    Task<OrderDTO> VerifyTakeawayRefund(Guid restaurantId, Guid id, string reference, string evidence, CancellationToken ct);
+    Task<OrderDTO> VerifyTakeawayRefund(Guid restaurantId, Guid id, byte[] receiptImage, string? reference, CancellationToken ct);
 
     Task<OrderDTO> ServeItem(Guid sessionId, Guid id, Guid orderItemId, string? version, CancellationToken ct);
 }

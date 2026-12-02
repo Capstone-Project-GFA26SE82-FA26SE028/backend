@@ -7,7 +7,23 @@ public sealed class StockIssueRepository(InventoryDbContext db)
 {
     public Task<StockIssue?> GetByIdAsync(Guid id, CancellationToken ct)
     {
-        return db.Set<StockIssue>().Include(x => x.Movements).SingleOrDefaultAsync(x => x.StockIssueId == id, ct);
+        return db.Set<StockIssue>()
+            .Include(x => x.Movements)
+                .ThenInclude(m => m.GoodsReceiptItem)
+                    .ThenInclude(item => item.GoodsReceipt)
+            .SingleOrDefaultAsync(x => x.StockIssueId == id, ct);
+    }
+
+    public Task<List<StockMovement>> GetCookingMovementsAsync(Guid[] taskIds, CancellationToken ct)
+    {
+        return db.StockMovements.AsNoTracking()
+            .Where(x => x.KitchenTaskRef.HasValue && taskIds.Contains(x.KitchenTaskRef.Value) && x.MovementType == "Cooking")
+            .ToListAsync(ct);
+    }
+
+    public Guid? GetRestaurantId(StockIssue issue)
+    {
+        return db.Entry(issue).Property<Guid?>("RestaurantId").CurrentValue;
     }
 
     public async Task CreateAsync(StockIssue issue, CancellationToken ct)

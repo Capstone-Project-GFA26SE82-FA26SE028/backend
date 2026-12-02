@@ -8,6 +8,7 @@ service IngredientGrpc {
   rpc SetStatus (IngredientStatusRequest) returns (IngredientInfo);
   rpc GetById (InventoryIdRequest) returns (IngredientInfo);
   rpc GetAll (IngredientListRequest) returns (IngredientPage);
+  rpc GetRecipeReferences (RecipeReferenceRequest) returns (RecipeReferenceReply);
 }
 service GoodsReceiptGrpc {
   rpc Create (ReceiptWriteRequest) returns (ReceiptInfo);
@@ -45,6 +46,19 @@ message IngredientInfo {
   bool is_low_stock = 8;
   string stock_version = 9;
 }
+message RecipeReferenceRequest {
+  repeated string ingredient_ids = 1;
+  repeated string unit_ids = 2;
+}
+message IngredientReferenceInfo {
+  string id = 1;
+  string code = 2;
+  string name = 3;
+}
+message RecipeReferenceReply {
+  repeated IngredientReferenceInfo ingredients = 1;
+  repeated UnitInfo units = 2;
+}
 message IngredientPage {
   repeated IngredientInfo items = 1;
   int32 total_count = 2;
@@ -59,6 +73,8 @@ message ReceiptLine {
   optional string unit_id = 5;
   optional string input_quantity = 6;
   optional string conversion_factor = 7;
+  optional string purchase_unit_price = 8;
+  optional string purchase_amount = 9;
 }
 
 service UnitGrpc {
@@ -112,15 +128,26 @@ message MovementInfo {
   optional string stock_issue_id = 9;
   optional string cooking_event_ref = 10;
   optional string order_item_ref = 11;
+  optional string received_at = 12;
+  optional string expiry_date = 13;
+  optional string performed_by_name = 14;
 }
 
 service StockLotGrpc {
   rpc GetAll (MovementListRequest) returns (StockLotPage);
+  rpc GetCostBasis (StockCostBasisRequest) returns (StockCostBasisReply);
 }
 service StockIssueGrpc {
   rpc Create (StockIssueWriteRequest) returns (StockIssueInfo);
   rpc GetById (InventoryIdRequest) returns (StockIssueInfo);
   rpc DeductForCooking (CookingDeductionRequest) returns (CookingDeductionReply);
+}
+message StockCostBasisRequest { repeated string ingredient_ids = 1; }
+message StockCostBasisReply { repeated StockCostBasisInfo items = 1; }
+message StockCostBasisInfo {
+  string ingredient_id = 1;
+  string remaining_quantity = 2;
+  optional string weighted_unit_cost = 3;
 }
 message StockLotInfo {
   string receipt_item_id = 1;
@@ -131,6 +158,8 @@ message StockLotInfo {
   string remaining_quantity = 6;
   string expiry_status = 7;
   bool can_issue = 8;
+  optional string receipt_code = 9;
+  optional string lot_code = 10;
 }
 message StockLotPage {
   repeated StockLotInfo items = 1;
@@ -138,7 +167,12 @@ message StockLotPage {
   int32 page = 3;
   int32 page_size = 4;
 }
-message StockIssueLine { string ingredient_id = 1; string quantity = 2; }
+message StockIssueLine {
+  string ingredient_id = 1;
+  string quantity = 2;
+  optional string receipt_item_id = 3;
+  optional bool is_disposal = 4;
+}
 message StockIssueWriteRequest {
   string id = 1;
   string reason = 2;
@@ -150,6 +184,7 @@ message StockIssueInfo {
   string created_at = 3;
   string reason = 4;
   repeated MovementInfo allocations = 5;
+  optional string created_by_name = 6;
 }
 message MovementPage {
   repeated MovementInfo items = 1;
@@ -185,4 +220,9 @@ message CookingDeductionReply {
   string stock_issue_id = 4;
   repeated MovementInfo movements = 5;
   repeated LowStockAlert low_stock_alerts = 6;
+  repeated CookingTaskCost task_costs = 7;
+}
+message CookingTaskCost {
+  string task_id = 1;
+  string cost = 2;
 }

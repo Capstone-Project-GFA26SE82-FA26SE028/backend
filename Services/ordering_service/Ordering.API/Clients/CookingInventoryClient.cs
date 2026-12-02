@@ -17,7 +17,7 @@ public sealed class CookingInventoryClient(
     IOptions<OrderingSettings> settings,
     ILogger<CookingInventoryClient> logger) : ICookingInventoryClient
 {
-    public async Task DeductCookingIngredientsAsync(
+    public async Task<IReadOnlyDictionary<Guid, decimal>> DeductCookingIngredientsAsync(
         Guid cookingEventId,
         IReadOnlyList<KitchenTask> tasks,
         CancellationToken ct)
@@ -27,9 +27,10 @@ public sealed class CookingInventoryClient(
             throw new OrderingException(400, "Mã sự kiện nấu bếp không hợp lệ.");
         }
 
+        var costs = new Dictionary<Guid, decimal>();
         if (tasks is null || tasks.Count == 0)
         {
-            return;
+            return costs;
         }
 
         var headers = new Metadata();
@@ -50,6 +51,7 @@ public sealed class CookingInventoryClient(
             CookingEventId = cookingEventId.ToString()
         };
 
+        var completeRecipes = new HashSet<Guid>();
         foreach (var task in tasks)
         {
             if (task.OrderItem is null)
@@ -58,6 +60,7 @@ public sealed class CookingInventoryClient(
             }
 
             var itemIngredients = new Dictionary<Guid, decimal>();
+            var hasCompleteRecipe = true;
 
             RecipeInfo? dishRecipe = null;
             try
@@ -99,10 +102,12 @@ public sealed class CookingInventoryClient(
             {
             }
 
+            hasCompleteRecipe = dishRecipe is { Ingredients.Count: > 0 };
             if (dishRecipe is not null)
             {
                 foreach (var ing in dishRecipe.Ingredients)
                 {
+                    hasCompleteRecipe &= HasBaseQuantity(ing);
                     var qtyStr = string.IsNullOrEmpty(ing.BaseQuantitySnapshot) || ing.BaseQuantitySnapshot == "0"
                         ? ing.Quantity
                         : ing.BaseQuantitySnapshot;
@@ -158,6 +163,7 @@ public sealed class CookingInventoryClient(
                     {
                         foreach (var ing in optionRecipe.Ingredients)
                         {
+                            hasCompleteRecipe &= HasBaseQuantity(ing);
                             var qtyStr = string.IsNullOrEmpty(ing.BaseQuantitySnapshot) || ing.BaseQuantitySnapshot == "0"
                                 ? ing.Quantity
                                 : ing.BaseQuantitySnapshot;
@@ -201,12 +207,16 @@ public sealed class CookingInventoryClient(
                 }
 
                 deductionRequest.Items.Add(itemDeduction);
+                if (hasCompleteRecipe)
+                {
+                    completeRecipes.Add(task.KitchenTaskId);
+                }
             }
         }
 
         if (deductionRequest.Items.Count == 0)
         {
-            return;
+            return costs;
         }
 
         try
@@ -216,6 +226,16 @@ public sealed class CookingInventoryClient(
                 headers,
                 deadline: deadline,
                 cancellationToken: ct);
+
+            foreach (var item in reply.TaskCosts)
+            {
+                if (Guid.TryParse(item.TaskId, out var id) && completeRecipes.Contains(id)
+                    && decimal.TryParse(item.Cost, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var cost)
+                    && cost >= 0 && cost <= 9999999999999999.99m)
+                {
+                    costs.Add(id, cost);
+                }
+            }
 
             if (reply.LowStockAlerts is not null && reply.LowStockAlerts.Count > 0)
             {
@@ -245,5 +265,14 @@ public sealed class CookingInventoryClient(
 
             throw new OrderingException(status, ex.Status.Detail);
         }
+
+        return costs;
+    }
+
+    private static bool HasBaseQuantity(RecipeIngredientInfo ingredient)
+    {
+        return Guid.TryParse(ingredient.IngredientRef, out var id) && id != Guid.Empty
+            && decimal.TryParse(ingredient.BaseQuantitySnapshot, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var quantity)
+            && quantity > 0;
     }
 }

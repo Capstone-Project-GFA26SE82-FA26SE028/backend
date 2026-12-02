@@ -9,8 +9,9 @@ using Microsoft.Extensions.Options;
 
 namespace Identity.BLL.Implements;
 
-public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementSettings> settings,
-    IUserRestaurantAccess? restaurants = null, IStaffProvisioner? provisioner = null, IRestaurantNames? restaurantNames = null) : IUserService
+public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementSettings> settings,
+    IUserRestaurantAccess? restaurants = null, IStaffProvisioner? provisioner = null, IRestaurantNames? restaurantNames = null,
+    Shared.Common.Images.IImageStorage? images = null) : IUserService
 {
     private static readonly string[] StaffRoles = ["manager", "waiter", "cashier", "kitchen", "inventory"];
 
@@ -94,7 +95,14 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
     public async Task<ResponseDTO> GetMe(Guid actorId, CancellationToken ct)
     {
         var user = await unitOfWork.UserRepo.FindUserAsync(actorId, ct);
-        return user is null ? Missing() : new("Thành công.", 200, true, Map(user));
+        if (user is null)
+        {
+            return Missing();
+        }
+
+        var result = Map(user);
+        await FillRestaurantNames([result], ct);
+        return new("Thành công.", 200, true, result);
     }
 
     public async Task<ResponseDTO> UpdateMe(Guid actorId, UpdateProfileDTO request, CancellationToken ct)
@@ -113,6 +121,16 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
         if (user is null)
         {
             return Missing();
+        }
+
+        if (request.AvatarUrl is null)
+        {
+            avatar = user.AvatarUrl;
+        }
+
+        if (!CanKeepAvatar(avatar, user.AvatarUrl))
+        {
+            return AvatarUploadRequired();
         }
 
         unitOfWork.RecordAudit(actorId, "UPDATE_PROFILE", "User", user.UserId.ToString(),
@@ -167,13 +185,7 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
             return Forbidden();
         }
 
-        var response = await GetMe(userId, ct);
-        if (response.Result is UserDTO user)
-        {
-            await FillRestaurantNames([user], ct);
-        }
-
-        return response;
+        return await GetMe(userId, ct);
     }
 
     public async Task<ResponseDTO> SetStatus(Guid actorId, Guid userId, bool isActive, CancellationToken ct)
@@ -205,6 +217,11 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
         var role = request.RoleId?.Trim();
         var avatar = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
         var phone = string.IsNullOrWhiteSpace(request.PhoneNumber) ? null : request.PhoneNumber.Trim();
+        if (avatar is not null)
+        {
+            return AvatarUploadRequired();
+        }
+
         if (string.IsNullOrEmpty(name) || name.Length > 100 || name.Any(char.IsWhiteSpace)
             || string.IsNullOrEmpty(email) || email.Length > 255 || !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email)
             || string.IsNullOrEmpty(fullName) || fullName.Length > 255 || string.IsNullOrEmpty(role) || role.Length > 50
@@ -254,7 +271,7 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
             AvatarUrl = avatar!,
             CreatedAt = DateTime.UtcNow
         };
-        var result = await unitOfWork.ExecuteInTransactionAsync(() => unitOfWork.UserRepo.CreateEmployeeAsync(actorId, user, settings.Value.AdminRoleIds, ct, managedRestaurant, StaffRoles), ct);
+        var result = await unitOfWork.ExecuteLoginWriteAsync(() => unitOfWork.UserRepo.CreateEmployeeAsync(actorId, user, settings.Value.AdminRoleIds, ct, managedRestaurant, StaffRoles), ct);
         if (result.Status == 201 && user.ProvisioningPending && !await TryProvision(user, ct))
         {
             return new("Tài khoản đang chờ phân công vào nhà hàng và chưa thể đăng nhập.", 202, true, Map(user));
@@ -291,7 +308,7 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
             return new ResponseDTO("Thông tin tài khoản không hợp lệ.", 400);
         }
 
-        return await unitOfWork.ExecuteInTransactionAsync(async () =>
+        return await unitOfWork.ExecuteLoginWriteAsync(async () =>
         {
             if (!await CanManage(actorId, userId, ct))
             {
@@ -310,6 +327,16 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
             }
 
             var before = Map(user);
+            if (request.AvatarUrl is null)
+            {
+                avatar = user.AvatarUrl;
+            }
+
+            if (!CanKeepAvatar(avatar, user.AvatarUrl))
+            {
+                return AvatarUploadRequired();
+            }
+
             user.UserName = name;
             user.Email = email;
             user.FullName = fullName;
@@ -358,10 +385,33 @@ public sealed class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementS
         }
 
         var ids = users.Where(user => user.RestaurantId.HasValue).Select(user => user.RestaurantId!.Value).Distinct().ToArray();
-        var names = await restaurantNames.GetAsync(ids, ct);
+        if (ids.Length == 0)
+        {
+            return;
+        }
+
+        IReadOnlyDictionary<Guid, RestaurantSummary> summaries;
+        try
+        {
+            summaries = await restaurantNames.GetSummariesAsync(ids, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return;
+        }
+
         foreach (var user in users)
         {
-            user.RestaurantName = user.RestaurantId.HasValue ? names.GetValueOrDefault(user.RestaurantId.Value) : null;
+            if (user.RestaurantId.HasValue && summaries.TryGetValue(user.RestaurantId.Value, out var summary))
+            {
+                user.RestaurantName = summary.Name;
+                user.RestaurantLogoUrl = string.IsNullOrWhiteSpace(summary.LogoUrl) ? null : summary.LogoUrl;
+            }
+            else
+            {
+                user.RestaurantName = null;
+                user.RestaurantLogoUrl = null;
+            }
         }
     }
 

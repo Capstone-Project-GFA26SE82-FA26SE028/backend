@@ -18,7 +18,7 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
     ICashShiftRepository shifts, IPaymentMethodRepository methods, IUnitOfWork unitOfWork,
     IBillingAccess access, IPaymentReviewClient reviews, IPaymentService paymentService,
     IOptions<CashRegisterAccessSettings> roles, IOptions<CashPaymentSettings> settings, TimeProvider clock,
-    IPaidSessionClosureClient closure) : ICashHandoverService
+    IPaidSessionClosureClient closure, IPaymentCollectionRepository? collections = null) : ICashHandoverService
 {
     public async Task<(CashHandoverDTO Handover, bool Created)> Create(Guid billId, string key,
         CreateCashHandoverDTO request, CancellationToken ct)
@@ -66,10 +66,10 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
                     return (Map(saved, existing), false);
                 }
 
-                if (checkout.Status != "Presented" || !checkout.PresentedAt.HasValue || !checkout.PreparedAt.HasValue
+                if (checkout.Status is not ("Presented" or PaymentStatuses.Paid) || !checkout.PresentedAt.HasValue || !checkout.PreparedAt.HasValue
                     || !checkout.PreparedByRef.HasValue || !checkout.SubmittedAt.HasValue || string.IsNullOrEmpty(checkout.SourceHash))
                 {
-                    throw new BillingException(409, "Phục vụ phải xác nhận đã đưa hóa đơn cho khách trước khi ghi nhận thu hộ.");
+                    throw new BillingException(409, "Phục vụ phải xác nhận đã đưa hóa đơn cho khách trước khi ghi nhận thu hộ.", "BillNotPresented");
                 }
 
                 var review = await reviews.GetReviewAsync(sessionId, checkout.CheckoutId, ct);
@@ -90,6 +90,20 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
                     throw new BillingException(403, "Quầy nhận không thuộc nhà hàng của hóa đơn.");
                 }
 
+                var bill = await bills.GetForRefreshAsync(billId, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
+                if (collections is not null && (await collections.GetAllocationsAsync([billId], ct)).Count > 0)
+                {
+                    throw new BillingException(409, "Hóa đơn thuộc phiếu trả hộ/gộp. Thu qua phiếu hoặc hủy phiếu chưa thu trước.", "CollectionReserved");
+                }
+
+                if (bill.RestaurantId == register.RestaurantId
+                    && bill.Payments.Any(payment => PayOsPaymentRules.BelongsToCheckout(payment, checkout.CheckoutId)
+                        && PayOsPaymentRules.IsVerifiedPaid(payment)))
+                {
+                    throw new BillingException(409, "Hóa đơn đã thanh toán qua PayOS. Trả lại toàn bộ tiền mặt đã nhận.",
+                        "CashReturnRequired", received);
+                }
+
                 var open = await shifts.GetUnclosedAsync(register.CashRegisterId, ct);
                 var shift = open.Count == 1 ? await shifts.LockByIdAsync(open[0].CashShiftId, ct) : null;
                 if (shift is null || shift.Status != CashShiftStatuses.Active
@@ -98,10 +112,11 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
                     throw new BillingException(409, "Quầy phải có đúng một ca thu ngân đang hoạt động để nhận tiền.");
                 }
 
-                var bill = await bills.GetForRefreshAsync(billId, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
                 if (bill.RestaurantId != register.RestaurantId || bill.Status != "Unpaid" || bill.PaidAt.HasValue
                     || bill.Currency != "VND" || bill.TotalAmount <= 0 || bill.TotalAmount > PaymentService.MaximumMoney
-                    || decimal.Truncate(bill.TotalAmount) != bill.TotalAmount || bill.Payments.Any(PayOsPaymentRules.IsBlocking)
+                    || decimal.Truncate(bill.TotalAmount) != bill.TotalAmount
+                    || bill.Payments.Any(payment => PayOsPaymentRules.IsBlocking(payment)
+                        && !PayOsPaymentRules.BelongsToCheckout(payment, checkout.CheckoutId))
                     || GetSessionId(bill) != sessionId || BillCheckoutService.BillHash(BillService.Map(bill)) != checkout.SourceHash)
                 {
                     throw new BillingException(409, "Hóa đơn không còn đủ điều kiện thu hộ, đã có giao dịch hoặc không khớp bản chụp món.");
@@ -110,6 +125,12 @@ public sealed class CashHandoverService(ICashHandoverRepository handovers, IPaym
                 if (received < bill.TotalAmount)
                 {
                     throw new BillingException(400, "Tiền khách đưa phải đủ toàn bộ giá trị hóa đơn.");
+                }
+
+                if (!bill.Payments.Any(payment => PayOsPaymentRules.BelongsToCheckout(payment, checkout.CheckoutId)
+                    && payment.Amount == bill.TotalAmount && PayOsPaymentRules.HasIssuedQr(payment)))
+                {
+                    throw new BillingException(409, "Cần tạo QR PayOS trên hóa đơn trước khi thu hộ.", "QrRequired");
                 }
 
                 var method = await methods.LockByCodeAsync(settings.Value.MethodCode, ct);

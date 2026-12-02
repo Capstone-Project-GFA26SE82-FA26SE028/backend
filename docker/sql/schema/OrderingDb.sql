@@ -36,7 +36,7 @@ CREATE TABLE dbo.[CartItem]
     [CartId] uniqueidentifier NOT NULL,
     [ItemRef] uniqueidentifier NOT NULL,
     [Quantity] int NOT NULL,
-    [Note] varchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+    [Note] nvarchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
     [RestaurantId] uniqueidentifier NULL
 );
 GO
@@ -80,7 +80,8 @@ CREATE TABLE dbo.[KitchenAssignment]
 (
     [KitchenStationId] uniqueidentifier NOT NULL,
     [UserRef] uniqueidentifier NOT NULL,
-    [RestaurantId] uniqueidentifier NULL
+    [RestaurantId] uniqueidentifier NULL,
+    [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_KitchenAssignment_CreatedAt] DEFAULT (SYSUTCDATETIME())
 );
 GO
 
@@ -88,9 +89,10 @@ CREATE TABLE dbo.[KitchenStation]
 (
     [KitchenStationId] uniqueidentifier NOT NULL,
     [KitchenStationCode] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
-    [KitchenStationName] varchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [KitchenStationName] nvarchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [IsActive] bit NOT NULL,
-    [RestaurantId] uniqueidentifier NULL
+    [RestaurantId] uniqueidentifier NULL,
+    [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_KitchenStation_CreatedAt] DEFAULT (SYSUTCDATETIME())
 );
 GO
 
@@ -106,6 +108,7 @@ CREATE TABLE dbo.[KitchenTask]
     [EstimatedMinutes] int NULL,
     [QueuedAt] datetime NOT NULL,
     [CookingAt] datetime NULL,
+    [CookingCostSnapshot] decimal(18,2) NULL,
     [ReadyAt] datetime NULL,
     [Version] timestamp NOT NULL,
     [RestaurantId] uniqueidentifier NULL
@@ -156,11 +159,11 @@ CREATE TABLE dbo.[OrderItem]
     [RecipeVersionRef] uniqueidentifier NULL,
     [OriginalTableRef] uniqueidentifier NULL,
     [ComboGroupId] uniqueidentifier NULL,
-    [NameSnapshot] varchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [NameSnapshot] nvarchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [UnitPriceSnapshot] decimal(18,2) NOT NULL,
     [Quantity] int NOT NULL,
     [CancelledQuantity] int NOT NULL,
-    [Note] varchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+    [Note] nvarchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
     [Status] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [Version] timestamp NOT NULL,
     [RestaurantId] uniqueidentifier NULL
@@ -172,7 +175,7 @@ CREATE TABLE dbo.[OrderItemOption]
     [Id] uniqueidentifier NOT NULL,
     [OrderItemId] uniqueidentifier NOT NULL,
     [OptionRef] uniqueidentifier NOT NULL,
-    [NameSnapshot] varchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [NameSnapshot] nvarchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [ExtraPriceSnapshot] decimal(18,2) NOT NULL,
     [Quantity] int NOT NULL,
     [RestaurantId] uniqueidentifier NULL
@@ -299,4 +302,22 @@ CREATE INDEX IX_NotificationOutbox_ProcessedAt_NextAttemptAt ON dbo.Notification
 GO
 
 CREATE UNIQUE NONCLUSTERED INDEX [UX_CancellationRequest_PendingItem] ON dbo.[CancellationRequest] ([OrderItemId]) WHERE [Status] = 'Pending';
+GO
+
+CREATE TABLE [dbo].[TableTransfer] (
+    [OperationId] uniqueidentifier NOT NULL PRIMARY KEY,
+    [SourceSessionId] uniqueidentifier NOT NULL,
+    [TargetSessionId] uniqueidentifier NOT NULL,
+    [TargetTableId] uniqueidentifier NOT NULL,
+    [ActorId] uniqueidentifier NOT NULL,
+    [RestaurantId] uniqueidentifier NOT NULL,
+    [RequestHash] nvarchar(64) NOT NULL,
+    [Mode] nvarchar(10) NOT NULL,
+    [Reason] nvarchar(1000) NOT NULL,
+    [Status] nvarchar(20) NOT NULL,
+    [CreatedAt] datetime2 NOT NULL
+);
+GO
+CREATE INDEX IX_TableTransfer_Source ON [dbo].[TableTransfer] ([SourceSessionId], [Status]);
+CREATE INDEX IX_TableTransfer_Target ON [dbo].[TableTransfer] ([TargetSessionId], [Status]);
 GO

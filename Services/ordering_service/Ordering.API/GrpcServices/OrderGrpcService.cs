@@ -70,6 +70,19 @@ public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrp
         return reply;
     }
 
+    public override async Task<MyTakeawayOrdersReply> GetMyTakeawayOrders(MyTakeawayOrdersRequest request,
+        ServerCallContext context)
+    {
+        var (items, totalCount) = await service.GetMyTakeawayOrders(
+            request.HasStatus ? request.Status : null, request.Page, request.PageSize, context.CancellationToken);
+        var reply = new MyTakeawayOrdersReply
+        {
+            TotalCount = totalCount
+        };
+        reply.Items.AddRange(items.Select(OrderingMapping.Map));
+        return reply;
+    }
+
     public override async Task<OrderInfo> CollectTakeaway(TakeawayIdRequest request, ServerCallContext context)
     {
         return OrderingMapping.Map(await service.CollectTakeaway(Guid.Parse(request.RestaurantId),
@@ -96,8 +109,12 @@ public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrp
 
     public override async Task<OrderInfo> VerifyTakeawayRefund(TakeawayIdRequest request, ServerCallContext context)
     {
-        return OrderingMapping.Map(await service.VerifyTakeawayRefund(Guid.Parse(request.RestaurantId),
-            Guid.Parse(request.OrderId), request.RefundReference, request.RefundEvidence, context.CancellationToken));
+        return OrderingMapping.Map(await service.VerifyTakeawayRefund(
+            Guid.Parse(request.RestaurantId),
+            Guid.Parse(request.OrderId),
+            request.RefundReceiptImage.ToByteArray(),
+            request.RefundReference,
+            context.CancellationToken));
     }
 
     public override async Task<CreateOrderReply> Create(CreateOrderRequest request, ServerCallContext context)

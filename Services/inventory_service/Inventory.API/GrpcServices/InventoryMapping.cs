@@ -36,7 +36,7 @@ internal static class InventoryMapping
         return date;
     }
 
-    public static IngredientInfo Map(Ingredient value)
+    public static IngredientInfo Map(Ingredient value, bool isLowStock)
     {
         return new IngredientInfo
         {
@@ -47,7 +47,23 @@ internal static class InventoryMapping
             StockQuantity = value.StockQuantity.ToString(CultureInfo.InvariantCulture),
             LowStockThreshold = value.LowStockThreshold.ToString(CultureInfo.InvariantCulture),
             IsActive = value.IsActive,
-            IsLowStock = value.StockQuantity <= value.LowStockThreshold,
+            IsLowStock = isLowStock,
+            StockVersion = Convert.ToBase64String(value.StockVersion ?? [])
+        };
+    }
+
+    public static IngredientInfo Map(IngredientSummaryDTO value)
+    {
+        return new IngredientInfo
+        {
+            Id = value.IngredientId.ToString(),
+            Code = value.IngredientCode,
+            Name = value.IngredientName,
+            BaseUnit = value.BaseUnit,
+            StockQuantity = value.StockQuantity.ToString(CultureInfo.InvariantCulture),
+            LowStockThreshold = value.LowStockThreshold.ToString(CultureInfo.InvariantCulture),
+            IsActive = value.IsActive,
+            IsLowStock = value.IsLowStock,
             StockVersion = Convert.ToBase64String(value.StockVersion ?? [])
         };
     }
@@ -67,16 +83,25 @@ internal static class InventoryMapping
         {
             reply.ConfirmedAt = DateTime.SpecifyKind(value.ConfirmAt.Value, DateTimeKind.Utc).ToString("O");
         }
-        reply.Items.AddRange(value.GoodsReceiptItems.OrderBy(x => x.GoodsReceiptItemId).Select(line => new ReceiptLine
+        foreach (var line in value.GoodsReceiptItems.OrderBy(x => x.GoodsReceiptItemId))
         {
-            Id = line.GoodsReceiptItemId.ToString(),
-            UnitId = line.InputUnitId?.ToString() ?? "",
-            InputQuantity = (line.InputQuantity ?? line.ReceivedQuantity).ToString(CultureInfo.InvariantCulture),
-            ConversionFactor = (line.ConversionFactorSnapshot ?? 1m).ToString(CultureInfo.InvariantCulture),
-            IngredientId = line.IngredientId.ToString(),
-            ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
-            ExpiryDate = line.ExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""
-        }));
+            var item = new ReceiptLine
+            {
+                Id = line.GoodsReceiptItemId.ToString(),
+                UnitId = line.InputUnitId?.ToString() ?? "",
+                InputQuantity = (line.InputQuantity ?? line.ReceivedQuantity).ToString(CultureInfo.InvariantCulture),
+                ConversionFactor = (line.ConversionFactorSnapshot ?? 1m).ToString(CultureInfo.InvariantCulture),
+                IngredientId = line.IngredientId.ToString(),
+                ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
+                ExpiryDate = line.ExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""
+            };
+            if (line.PurchaseAmount.HasValue)
+            {
+                item.PurchaseAmount = line.PurchaseAmount.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            reply.Items.Add(item);
+        }
         return reply;
     }
 
@@ -103,6 +128,21 @@ internal static class InventoryMapping
         if (value.OrderItemRef.HasValue)
         {
             info.OrderItemRef = value.OrderItemRef.Value.ToString();
+        }
+
+        if (value.GoodsReceiptItem is not null)
+        {
+            if (value.GoodsReceiptItem.GoodsReceipt is not null)
+            {
+                var receivedAt = value.GoodsReceiptItem.GoodsReceipt.ConfirmAt
+                    ?? value.GoodsReceiptItem.GoodsReceipt.CreatedAt;
+                info.ReceivedAt = DateTime.SpecifyKind(receivedAt, DateTimeKind.Utc).ToString("O");
+            }
+
+            if (value.GoodsReceiptItem.ExpiryDate.HasValue)
+            {
+                info.ExpiryDate = value.GoodsReceiptItem.ExpiryDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
         }
 
         return info;

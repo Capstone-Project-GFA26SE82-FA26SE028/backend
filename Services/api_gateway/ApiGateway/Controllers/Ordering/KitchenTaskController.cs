@@ -2,6 +2,8 @@ using ApiGateway.DTOs.Ordering;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
+using Backend.Contracts.Restaurant;
+using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -12,6 +14,7 @@ namespace ApiGateway.Controllers.Ordering;
 [RequireBearerToken]
 public sealed class KitchenTaskController(
     KitchenTaskGrpc.KitchenTaskGrpcClient client,
+    TableGrpc.TableGrpcClient tables,
     IOptions<OrderingClientSettings> settings) : OrderingControllerBase(settings)
 {
     [HttpGet]
@@ -53,9 +56,10 @@ public sealed class KitchenTaskController(
             }
 
             var reply = await client.GetAllAsync(request, Options(ct));
+            var tableCodes = await GetTableCodes(reply.Items, ct);
             return Result(new
             {
-                Items = reply.Items.Select(OrderingMapping.Map).ToList(),
+                Items = reply.Items.Select(task => OrderingMapping.Map(task, tableCodes)).ToList(),
                 reply.TotalCount,
                 reply.Page,
                 reply.PageSize
@@ -89,7 +93,8 @@ public sealed class KitchenTaskController(
                 Id = id.ToString()
             }, Options(ct));
 
-            return Result(OrderingMapping.Map(reply));
+            var tableCodes = await GetTableCodes([reply], ct);
+            return Result(OrderingMapping.Map(reply, tableCodes));
         }, ct);
     }
 
@@ -191,6 +196,43 @@ public sealed class KitchenTaskController(
             var reply = await client.RemakeTaskAsync(request, Options(ct));
             return Result(OrderingMapping.Map(reply));
         }, ct);
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>> GetTableCodes(
+        IEnumerable<KitchenTaskInfo> tasks, CancellationToken ct)
+    {
+        var tableIds = tasks.Where(task => task.HasOriginalTableId)
+            .Select(task => task.OriginalTableId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var codes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (tableIds.Length == 0)
+        {
+            return codes;
+        }
+
+        var request = new TableCodeListRequest();
+        var restaurant = Request.Headers["x-restaurant-id"].ToString();
+        if (!string.IsNullOrWhiteSpace(restaurant))
+        {
+            request.RestaurantId = restaurant;
+        }
+
+        request.TableIds.AddRange(tableIds);
+        try
+        {
+            var reply = await tables.GetDisplayCodesAsync(request, Options(ct).WithDeadline(DateTime.UtcNow.AddSeconds(3)));
+            foreach (var table in reply.Items)
+            {
+                codes[table.TableId] = table.TableCode;
+            }
+        }
+        catch (RpcException) when (!ct.IsCancellationRequested)
+        {
+            // Tasks remain readable when table labels are temporarily unavailable.
+        }
+
+        return codes;
     }
 
     [HttpPost("fire-course")]

@@ -4,6 +4,7 @@ public sealed class BillingOrderSnapshotDTO
 {
     public Guid TableSessionId { get; set; }
     public Guid RestaurantId { get; set; }
+    public Guid? CustomerRef { get; set; }
     public int PendingOrderCount { get; set; }
     public List<BillingOrderLineDTO> Items { get; set; } = [];
 }
@@ -18,6 +19,7 @@ public sealed class BillingOrderLineDTO
     public string Name { get; set; } = string.Empty;
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
+    public decimal? CogsSnapshot { get; set; }
     public string Status { get; set; } = string.Empty;
     public List<QuotedOptionDTO> Options { get; set; } = [];
 }

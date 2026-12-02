@@ -4,6 +4,7 @@ public sealed class BillDTO
 {
     public Guid BillId { get; set; }
     public Guid RestaurantId { get; set; }
+    public Guid? CustomerRef { get; set; }
     public string BillNumber { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public string Currency { get; set; } = string.Empty;
@@ -14,11 +15,14 @@ public sealed class BillDTO
     public decimal VatAmount { get; set; }
     public decimal ServiceAmount { get; set; }
     public decimal TotalAmount { get; set; }
+    public decimal AmountPaid { get; set; }
+    public decimal RemainingAmount { get; set; }
     public decimal RoundingAdjustment { get; set; }
     public string SourceStatus { get; set; } = "NotChecked";
     public string Version { get; set; } = string.Empty;
     public bool HasCompleteCogs { get; set; }
     public List<string> Warnings { get; set; } = [];
+    public List<BillAdjustmentDTO> Adjustments { get; set; } = [];
     public List<BillLineDTO> Items { get; set; } = [];
 }
 

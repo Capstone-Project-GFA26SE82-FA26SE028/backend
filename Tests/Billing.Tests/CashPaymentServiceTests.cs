@@ -1,5 +1,6 @@
 using Billing.BLL.Implements;
 using Billing.BLL.Interfaces;
+using Billing.Common.Constants;
 using Billing.Common.DTOs;
 using Billing.Common.Exceptions;
 using Billing.Common.Settings;
@@ -25,7 +26,7 @@ public sealed class CashPaymentServiceTests
             {
                 CashierRoleIds = ["cashier"]
             }), TimeProvider.System, new CashRegisterRepository(fixture.Db), new CashShiftRepository(fixture.Db),
-            new TestPaymentReviewClient());
+            new TestPaymentReviewClient(), new TestPaidSessionClosureClient());
         var sessionId = fixture.Core.Source.Value.TableSessionId;
         Assert.Equal("Paid", (await checkout.GetCurrent(sessionId, "guest-session", default)).Status);
         await Status(409, () => checkout.Request(sessionId, fixture.CheckoutId, "guest-session", default));
@@ -208,6 +209,83 @@ public sealed class CashPaymentServiceTests
         Assert.Equal(paid.Payment.PaymentId, (await fixture.Service.GetById(paid.Payment.PaymentId, default)).PaymentId);
     }
 
+    [Fact]
+    public async Task CashPaymentAwardsAndCommitsLoyaltyPointsWithRestaurantIdAfterCommit()
+    {
+        await using var fixture = await Fixture.Create();
+        var customerId = Guid.NewGuid();
+        var bill = await fixture.Db.Bills.SingleAsync();
+        bill.CustomerRef = customerId;
+        var shift = await fixture.Db.CashShifts.SingleAsync();
+        var checkout = await fixture.Db.BillCheckouts.SingleAsync();
+        var now = DateTime.UtcNow;
+        checkout.Status = "Presented";
+        checkout.CashRegisterId = shift.CashRegisterId;
+        checkout.SubmittedAt = now;
+        checkout.PreparedAt = now;
+        checkout.PreparedByRef = shift.CashierUserRef;
+        checkout.PresentedAt = now;
+        fixture.Db.PaymentMethods.Add(new PaymentMethod
+        {
+            MethodCode = PayOsStates.Method,
+            IsEnabled = true
+        });
+        fixture.Db.Payments.Add(new Payment
+        {
+            PaymentId = Guid.NewGuid(),
+            BillId = bill.BillId,
+            CashShiftId = shift.CashShiftId,
+            MethodCode = PayOsStates.Method,
+            Amount = bill.TotalAmount,
+            Status = "Cancelled",
+            VerificationSource = PayOsStates.ZeroVerified,
+            ProviderPaymentLinkId = "link-1",
+            ProviderCheckoutUrl = "https://pay.payos.vn/web/link-1",
+            ProviderQrCode = "000201010212",
+            ProviderOrderCode = "123456789",
+            IdempotencyKey = $"{PayOsStates.KeyPrefix}1:{checkout.CheckoutId:N}"
+        });
+        await fixture.Db.SaveChangesAsync();
+
+        var loyalty = new RecordingLoyaltyClient();
+        var service = new PaymentService(new PaymentRepository(fixture.Db), new BillRepository(fixture.Db),
+            new BillCheckoutRepository(fixture.Db), new CashShiftRepository(fixture.Db),
+            new CashRegisterRepository(fixture.Db), new CashMovementRepository(fixture.Db),
+            new UnitOfWork<BillingDbContext>(fixture.Db), fixture.Core.Actor, fixture.Core.Service,
+            fixture.Remote, Options.Create(new CashRegisterAccessSettings
+            {
+                CashierRoleIds = ["cashier"],
+                ManagerRoleIds = ["manager"]
+            }), Options.Create(new CashPaymentSettings
+            {
+                MethodCode = "Cash"
+            }), TimeProvider.System, loyaltyClient: loyalty, methods: new PaymentMethodRepository(fixture.Db));
+
+        // Insufficient cash fails before commit and must not earn points.
+        await Status(400, () => service.PayCash(fixture.Bill.BillId, fixture.Key, fixture.Body(fixture.Bill.TotalAmount - 1), default));
+        Assert.Empty(loyalty.Earned);
+        Assert.Empty(loyalty.Committed);
+
+        // Full cash payment succeeds and triggers EarnPointsAsync + CommitPointsAsync with bill.RestaurantId.
+        var (payment, created) = await service.PayCash(fixture.Bill.BillId, fixture.Key, fixture.Body(fixture.Bill.TotalAmount), default);
+        Assert.True(created);
+        Assert.Equal("Paid", payment.Status);
+        var earned = Assert.Single(loyalty.Earned);
+        Assert.Equal(fixture.Bill.RestaurantId, earned.RestaurantId);
+        Assert.Equal(customerId, earned.CustomerId);
+        Assert.Equal(fixture.Bill.BillId, earned.BillId);
+        Assert.Equal(fixture.Bill.TotalAmount, earned.FinalAmount);
+        var committed = Assert.Single(loyalty.Committed);
+        Assert.Equal(fixture.Bill.RestaurantId, committed.RestaurantId);
+        Assert.Equal(fixture.Bill.BillId, committed.BillId);
+
+        // Idempotent retry must not re-invoke loyalty calls.
+        var (_, createdRetry) = await service.PayCash(fixture.Bill.BillId, fixture.Key, fixture.Body(fixture.Bill.TotalAmount), default);
+        Assert.False(createdRetry);
+        Assert.Single(loyalty.Earned);
+        Assert.Single(loyalty.Committed);
+    }
+
     private static async Task Status(int expected, Func<Task> action)
     {
         Assert.Equal(expected, (await Assert.ThrowsAsync<BillingException>(action)).StatusCode);
@@ -246,9 +324,10 @@ public sealed class CashPaymentServiceTests
                 }), TimeProvider.System);
         }
 
-        public static async Task<Fixture> Create(bool withHandover = false)
+        public static async Task<Fixture> Create(bool withHandover = false, int quantity = 1)
         {
             var fixture = new Fixture(await BillServiceTests.BillFixture.Create());
+            fixture.Core.Source.Value.Items[0].Quantity = quantity;
             fixture.Bill = await fixture.Core.Service.Create(fixture.Core.Source.Value.TableSessionId, default);
             fixture.Db.CashShifts.Add(new CashShift
             {
@@ -408,6 +487,29 @@ public sealed class CashPaymentServiceTests
                 throw Failure;
             }
 
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingLoyaltyClient : ICustomerLoyaltyClient
+    {
+        public List<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal FinalAmount)> Earned { get; } = [];
+        public List<(Guid RestaurantId, Guid BillId)> Committed { get; } = [];
+
+        public Task<Guid> ResolveForBillAsync(Guid restaurantId, Guid? customerId, string? phoneNumber, CancellationToken ct)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task EarnPointsAsync(Guid restaurantId, Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
+        {
+            Earned.Add((restaurantId, customerId, billId, finalAmount));
+            return Task.CompletedTask;
+        }
+
+        public Task CommitPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
+        {
+            Committed.Add((restaurantId, billId));
             return Task.CompletedTask;
         }
     }

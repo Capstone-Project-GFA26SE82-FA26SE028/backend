@@ -118,6 +118,100 @@ public sealed partial class GatewayFlowTests
         Assert.Empty(await db.GuestAccesses.ToListAsync());
     }
 
+    [Fact]
+    public async Task GuestJoinWithCustomerIdSetsLoyaltyCustomerRefOnTableSession()
+    {
+        var session = await CreateGuestSession();
+        using var scope = _restaurant.Services.CreateScope();
+        var guestService = scope.ServiceProvider.GetRequiredService<Restaurant.BLL.Interfaces.IGuestAccessService>();
+        var customerId = Guid.NewGuid();
+
+        await guestService.Join(session.TableSessionId, "0987654321", customerId, default);
+
+        var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+        var dbSession = await db.TableSessions.FindAsync(session.TableSessionId);
+        Assert.Equal(customerId, dbSession!.LoyaltyCustomerRef);
+
+        await guestService.Join(session.TableSessionId, "321", Guid.NewGuid(), default);
+        db.ChangeTracker.Clear();
+        var reloaded = await db.TableSessions.FindAsync(session.TableSessionId);
+        Assert.Equal(customerId, reloaded!.LoyaltyCustomerRef);
+    }
+
+    [Fact]
+    public async Task BillingSessionInfoReturnsLinkedLoyaltyCustomerRef()
+    {
+        var session = await CreateGuestSession();
+        using var scope = _restaurant.Services.CreateScope();
+        var httpContextAccessor = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        httpContext.Request.Headers.Authorization = "Bearer admin";
+        httpContextAccessor.HttpContext = httpContext;
+
+        var guestService = scope.ServiceProvider.GetRequiredService<Restaurant.BLL.Interfaces.IGuestAccessService>();
+        var billingSessionService = scope.ServiceProvider.GetRequiredService<Restaurant.BLL.Interfaces.IBillingSessionService>();
+        var customerId = Guid.NewGuid();
+
+        await guestService.Join(session.TableSessionId, "0912345678", customerId, default);
+
+        var sessionInfo = await billingSessionService.GetById(session.TableSessionId, default);
+        Assert.NotNull(sessionInfo);
+        Assert.Equal(customerId, sessionInfo.CustomerRef);
+    }
+
+    [Fact]
+    public async Task VerifyReceiptAccessAllowsClosedSessionForSameGuestWhileBlockingOrderingAndWrongSession()
+    {
+        var session = await CreateGuestSession();
+        using var scope = _restaurant.Services.CreateScope();
+        var guestService = scope.ServiceProvider.GetRequiredService<Restaurant.BLL.Interfaces.IGuestAccessService>();
+        var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+
+        var joined = await guestService.Join(session.TableSessionId, "123", default);
+        var openReceipt = await guestService.VerifyReceiptAccess(session.TableSessionId, joined.Token, default);
+        Assert.Equal(session.RestaurantId, openReceipt.RestaurantId);
+        Assert.Equal("Open", openReceipt.SessionStatus);
+
+        // Simulate CloseAfterPayment: session closes and guest access is revoked at the exact same timestamp.
+        var closedAt = DateTime.UtcNow;
+        var storedAccess = await db.GuestAccesses.Include(x => x.TableSession).SingleAsync();
+        storedAccess.TableSession.Status = "Closed";
+        storedAccess.TableSession.ClosedAt = closedAt;
+        storedAccess.RevokedAt = closedAt;
+        await db.SaveChangesAsync();
+
+        // Ordering access (GetMe) must remain blocked.
+        var getMeError = await Assert.ThrowsAsync<Restaurant.Common.Exceptions.ManagementException>(
+            () => guestService.GetMe(session.TableSessionId, joined.Token, default));
+        Assert.Equal(401, getMeError.StatusCode);
+
+        // Receipt access remains valid for this exact session.
+        var closedReceipt = await guestService.VerifyReceiptAccess(session.TableSessionId, joined.Token, default);
+        Assert.Equal(session.RestaurantId, closedReceipt.RestaurantId);
+        Assert.Equal("Closed", closedReceipt.SessionStatus);
+        Assert.NotNull(closedReceipt.ClosedAt);
+
+        // Wrong session id must be rejected.
+        var wrongSession = await Assert.ThrowsAsync<Restaurant.Common.Exceptions.ManagementException>(
+            () => guestService.VerifyReceiptAccess(Guid.NewGuid(), joined.Token, default));
+        Assert.Equal(401, wrongSession.StatusCode);
+
+        // Pre-closure revocation must be rejected.
+        storedAccess.RevokedAt = closedAt.AddMinutes(-5);
+        await db.SaveChangesAsync();
+        var preRevoked = await Assert.ThrowsAsync<Restaurant.Common.Exceptions.ManagementException>(
+            () => guestService.VerifyReceiptAccess(session.TableSessionId, joined.Token, default));
+        Assert.Equal(401, preRevoked.StatusCode);
+
+        // Expired token must be rejected.
+        storedAccess.RevokedAt = closedAt;
+        storedAccess.ExpiredAt = DateTime.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
+        var expired = await Assert.ThrowsAsync<Restaurant.Common.Exceptions.ManagementException>(
+            () => guestService.VerifyReceiptAccess(session.TableSessionId, joined.Token, default));
+        Assert.Equal(401, expired.StatusCode);
+    }
+
     private async Task<TableSessionScanDto> CreateGuestSession()
     {
         var restaurant = await CreateRestaurant();

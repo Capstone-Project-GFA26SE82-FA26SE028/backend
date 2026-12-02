@@ -38,6 +38,39 @@ public sealed class PaymentProviderConfigController(PaymentProviderConfigGrpc.Pa
         }, options)), ct);
     }
 
+    [HttpPost("test-qr")]
+    [RequestSizeLimit(16384)]
+    public Task<IActionResult> TestQr(Guid restaurantId,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] TestPayOsConfigurationDTO? body,
+        CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var result = await client.TestQrAsync(new TestPayOsConfigurationRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                ClientId = body?.ClientId ?? string.Empty,
+                ApiKey = body?.ApiKey ?? string.Empty,
+                ChecksumKey = body?.ChecksumKey ?? string.Empty,
+                UseSavedConfiguration = body?.UseSavedConfiguration ?? false
+            }, options);
+
+            return new
+            {
+                accountName = result.AccountName,
+                accountNumber = result.AccountNumber,
+                bin = result.Bin,
+                result.Amount,
+                result.Description,
+                result.OrderCode,
+                result.QrCode,
+                result.CheckoutUrl,
+                result.PaymentLinkId,
+                result.Status
+            };
+        }, ct);
+    }
+
     private static object Map(PayOsConfigurationInfo value)
     {
         return new

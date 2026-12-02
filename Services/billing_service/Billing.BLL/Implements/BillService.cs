@@ -14,8 +14,26 @@ namespace Billing.BLL.Implements;
 
 public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository policies,
     IUnitOfWork unitOfWork, IBillingAccess access, IBillSourceClient source,
-    IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock) : IBillService
+    IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock,
+    ICustomerLoyaltyClient? customers = null) : IBillService
 {
+    public Task<bool> CanTransfer(Guid source, Guid target, CancellationToken ct)
+    {
+        return unitOfWork.ExecuteInTransactionAsync(async () =>
+        {
+            foreach (var id in new[] { source, target }.Order())
+            {
+                if (!await bills.LockSessionAsync(id, ct)
+                    || await bills.SessionHasBillAsync(id, ct)
+                    || await bills.GetActiveCheckoutAsync(id, ct) is not null)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }, ct);
+    }
+
     private const decimal MaximumMoney = 9999999999999999.99m;
 
     public Task<BillDTO> Create(Guid tableSessionId, CancellationToken ct)
@@ -83,6 +101,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             {
                 BillId = Guid.NewGuid(),
                 RestaurantId = snapshot.RestaurantId,
+                CustomerRef = snapshot.CustomerRef,
                 Status = "Unpaid",
                 Currency = settings.Value.Currency,
                 DiscountAmount = 0,
@@ -107,7 +126,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
                     ItemSnapshot = JsonSerializer.Serialize(line.Item),
                     Quantity = line.Quantity,
                     UnitPriceSnapshot = unitPrice,
-                    CogsSnapshot = null
+                    CogsSnapshot = line.CogsSnapshot
                 });
             }
 
@@ -226,6 +245,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
                 existing.ItemSnapshot = updated.ItemSnapshot;
                 existing.Quantity = updated.Quantity;
+                existing.CogsSnapshot = updated.CogsSnapshot;
                 existing.UnitPriceSnapshot = updated.UnitPriceSnapshot;
                 existing.OriginalTableRef = updated.OriginalTableRef;
                 existing.ComboGroupRef = updated.ComboGroupRef;
@@ -267,6 +287,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             }
 
             var quantity = 0;
+            decimal? cost = null;
             var price = previous.UnitPriceSnapshot;
             var table = previous.OriginalTableRef;
             var combo = previous.ComboGroupRef;
@@ -279,6 +300,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
                 item = line.Item;
                 quantity = line.Quantity;
+                cost = line.CogsSnapshot ?? (line.Quantity == previous.Quantity ? previous.CogsSnapshot : null);
                 price = UnitPrice(item);
                 table = line.OriginalTableId;
                 combo = line.ComboGroupId;
@@ -299,7 +321,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
                 ComboGroupRef = combo,
                 Quantity = quantity,
                 UnitPriceSnapshot = price,
-                CogsSnapshot = previous.CogsSnapshot,
+                CogsSnapshot = cost,
                 ItemSnapshot = JsonSerializer.Serialize(item)
             });
         }
@@ -317,7 +339,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
                 ComboGroupRef = line.ComboGroupId,
                 Quantity = line.Quantity,
                 UnitPriceSnapshot = UnitPrice(line.Item),
-                CogsSnapshot = null,
+                CogsSnapshot = line.CogsSnapshot,
                 ItemSnapshot = JsonSerializer.Serialize(line.Item)
             });
         }
@@ -336,11 +358,13 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         return Money(item.BaseUnitPrice + item.Options.Sum(option => option.ExtraPrice * option.Quantity));
     }
 
-    private static void CalculateTotals(Bill bill, decimal serviceRate, decimal vatRate)
+    internal static void CalculateTotals(Bill bill, decimal serviceRate, decimal vatRate)
     {
-        bill.ServiceAmount = Money(decimal.Round(bill.SubTotal * serviceRate, 2, MidpointRounding.AwayFromZero));
-        bill.VatAmount = Money(decimal.Round((bill.SubTotal + bill.ServiceAmount) * vatRate, 2, MidpointRounding.AwayFromZero));
-        bill.TotalAmount = Money(decimal.Round(bill.SubTotal + bill.ServiceAmount + bill.VatAmount, 0, MidpointRounding.AwayFromZero));
+        var discountedSubTotal = Math.Max(0, bill.SubTotal - bill.DiscountAmount);
+        bill.ServiceAmount = Money(decimal.Round(discountedSubTotal * serviceRate, 2, MidpointRounding.AwayFromZero));
+        bill.VatAmount = Money(decimal.Round((discountedSubTotal + bill.ServiceAmount) * vatRate, 2, MidpointRounding.AwayFromZero));
+        bill.TotalAmount = Money(decimal.Round(discountedSubTotal + bill.ServiceAmount + bill.VatAmount, 0, MidpointRounding.AwayFromZero));
+        Allocate(bill.BillLines, bill.SubTotal, bill.DiscountAmount, (line, value) => line.DiscountAllocated = value);
         Allocate(bill.BillLines, bill.SubTotal, bill.ServiceAmount, (line, value) => line.ServiceAllocated = value);
         Allocate(bill.BillLines, bill.SubTotal, bill.VatAmount, (line, value) => line.VatAllocated = value);
     }
@@ -409,6 +433,36 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         return result;
     }
 
+    public async Task<BillDTO> AssignCustomer(Guid billId, Guid? customerId, string? phoneNumber, CancellationToken ct)
+    {
+        if (billId == Guid.Empty || customerId == Guid.Empty
+            || (!customerId.HasValue && string.IsNullOrWhiteSpace(phoneNumber)))
+        {
+            throw new BillingException(400, "Vui lòng cung cấp mã hóa đơn và mã khách hàng hoặc số điện thoại hợp lệ.");
+        }
+
+        var actor = await access.GetCurrentScopeAsync(null, ct);
+        RequireRole(actor, true);
+        return await unitOfWork.ExecuteInTransactionAsync(async () =>
+        {
+            var bill = await bills.GetForRefreshAsync(billId, ct)
+                ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
+            RequireBranch(actor, bill.RestaurantId);
+            if (bill.Status != "Unpaid" || bill.PaidAt.HasValue)
+            {
+                throw new BillingException(409, "Chỉ có thể gán khách hàng thành viên cho hóa đơn chưa thanh toán.");
+            }
+
+            if (customers is null)
+            {
+                throw new BillingException(503, "Dịch vụ khách hàng chưa khả dụng.");
+            }
+
+            bill.CustomerRef = await customers.ResolveForBillAsync(bill.RestaurantId, customerId, phoneNumber, ct);
+            return Map(bill);
+        }, ct);
+    }
+
     private void RequireRole(BillingAccessScope actor, bool create)
     {
         if (actor.UserId == Guid.Empty)
@@ -420,7 +474,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         var manager = roles.Value.ManagerRoleIds.Contains(actor.RoleId, StringComparer.Ordinal);
         if (create ? actor.IsAdministrator || !cashier : !actor.IsAdministrator && !cashier && !manager)
         {
-            throw new BillingException(403, create ? "Chỉ thu ngân mới có quyền tạo hoặc làm mới hóa đơn." : "Yêu cầu quyền xem thông tin hóa đơn.");
+            throw new BillingException(403, create ? "Chỉ thu ngân mới có quyền thực hiện thao tác này trên hóa đơn." : "Yêu cầu quyền xem thông tin hóa đơn.");
         }
 
         if (!actor.IsAdministrator && actor.RestaurantIds.Count == 0)
@@ -510,6 +564,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         {
             BillId = bill.BillId,
             RestaurantId = bill.RestaurantId,
+            CustomerRef = bill.CustomerRef,
             BillNumber = bill.BillNumber,
             Status = bill.Status,
             Currency = bill.Currency,
@@ -520,9 +575,23 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             VatAmount = bill.VatAmount,
             ServiceAmount = bill.ServiceAmount,
             TotalAmount = bill.TotalAmount,
+            AmountPaid = bill.Payments.Where(payment => payment.Status == "Paid").Sum(payment => payment.Amount),
+            RemainingAmount = Math.Max(0, bill.TotalAmount - bill.Payments.Where(payment => payment.Status == "Paid").Sum(payment => payment.Amount)),
             RoundingAdjustment = bill.TotalAmount - (bill.SubTotal - bill.DiscountAmount + bill.ServiceAmount + bill.VatAmount),
             Version = Convert.ToBase64String(bill.Version ?? []),
             HasCompleteCogs = bill.BillLines.Count > 0 && bill.BillLines.All(line => line.CogsSnapshot.HasValue),
+            Adjustments = bill.BillAdjustments?.Select(a => new BillAdjustmentDTO
+            {
+                BillAdjustmentId = a.BillAdjustmentId,
+                BillId = a.BillId,
+                VoucherId = a.VoucherId,
+                PromotionId = a.PromotionId,
+                Type = a.Type,
+                Amount = a.Amount,
+                RuleSnapshot = a.RuleSnapshot,
+                ActorUserRef = a.ActorUserRef,
+                Reason = a.Reason
+            }).ToList() ?? [],
             Items = bill.BillLines.OrderBy(line => line.OrderItemRef).Select(line => new BillLineDTO
             {
                 BillLineId = line.BillLineId,

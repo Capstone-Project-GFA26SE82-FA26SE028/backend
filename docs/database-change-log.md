@@ -306,7 +306,7 @@ init.sh chạy data upgrade cho cả database mới và database đã tồn tạ
 
 ### Bằng chứng và giới hạn kiểm thử
 
-Bằng chứng cục bộ trong .ai/billing-cash (Git ignore); không đưa cookie/token/secret hoặc dữ liệu test vào commit. Các con số được cập nhật sau khi chạy hoàn tất. Test SQL tạo database CodexBillingCash riêng và tự xóa; Gateway dùng năm database CashPaymentCheck riêng, dữ liệu nền seed chỉ để kiểm thử. Không coi dữ liệu seed là dữ liệu nghiệp vụ thực tế.
+Bằng chứng cục bộ trong .ai/billing-cash (Git ignore); không đưa cookie/token/secret hoặc dữ liệu test vào commit. Các con số được cập nhật sau khi chạy hoàn tất. Test SQL tạo database TestBillingCash riêng và tự xóa; Gateway dùng năm database CashPaymentCheck riêng, dữ liệu nền seed chỉ để kiểm thử. Không coi dữ liệu seed là dữ liệu nghiệp vụ thực tế.
 
 Kết quả cuối của đợt:
 
@@ -342,7 +342,7 @@ Kết quả cuối của đợt:
 Bằng chứng cục bộ nằm trong .ai/billing-movements (Git ignore); không commit fixture, token hoặc secret. Source bắt đầu sạch tại 05fa991 trên feature/Billing. Không commit/push hoặc sửa lịch sử Git.
 - Build solution và Docker Billing/Gateway đạt, không có lỗi. Các cảnh báo nullable từ Identity.Common/Shared.Persistence là code có sẵn, không sửa ngoài phạm vi.
 - Test solution: **816 pass, 63 conditional skip, 0 fail**; riêng Billing **237 pass, 26 SQL conditional skip** trong lượt thường. Chạy riêng CashMovementSqlServerTests và CashPaymentSqlServerTests: **9 pass, 0 skip, 0 fail** (4 test SQL mới và 5 test hồi quy thu tiền). Không tính các SQL test cũ còn skip là đã kiểm chứng.
-- SQL Server test dùng database CodexBillingLedger/CodexBillingCash cô lập, source/access giả lập. Bao phủ hai CashOut khác key không âm quỹ; cùng key chỉ một dòng; Cash Payment đồng thời với CashOut dùng cùng khóa ca; lỗi ghi SQL rollback rồi retry đúng một lần. Không mô phỏng mất điện đúng mốc commit.
+- SQL Server test dùng database TestBillingLedger/TestBillingCash cô lập, source/access giả lập. Bao phủ hai CashOut khác key không âm quỹ; cùng key chỉ một dòng; Cash Payment đồng thời với CashOut dùng cùng khóa ca; lỗi ghi SQL rollback rồi retry đúng một lần. Không mô phỏng mất điện đúng mốc commit.
 - **64 kiểm tra Gateway đạt**, dùng Identity/Restaurant/Catalog/Ordering/Billing thật trên năm database CashLedgerCheck riêng. Guest join và checkout qua API thực; menu/phiên/đơn nền là dữ liệu seed test. Các tình huống quyền, thiếu/sai input, request lặp, thanh toán và thu/chi chạy qua Gateway/gRPC đầy đủ; ca đóng và đổi chủ ca được mô phỏng bằng SQL chỉ trong fixture để kiểm tra chặn ghi, không phải API đóng/chuyển ca đã triển khai.
 - Ví dụ kiểm chứng: OpeningCash=1000, CashIn=200, CashOut=300, Payment Sale=120121. Hai CashOut 80000 đồng thời trả 201+409; hai request cùng key cho CashOut 1 trả 201+200/cùng ID. Cuối lượt: **5 CashMovement = 1 CashIn (+200), 3 CashOut (-80301), 1 Sale (+120121)**; MovementTotal=40020, ExpectedCash=41020. Có đúng **1 Payment**, tender=200000, change=79879. Tổng không cộng lại Payment/tender/change hoặc quỹ đầu ca lần hai.
 - Read trả đúng ShiftOwnerDerived cho khoản ngoài bill mới, PaymentConfirmation cho Sale. Legacy Unknown được kiểm tra trong bài test nghiệp vụ với client giả lập/SQLite; không tuyên bố đã xác minh được người thao tác của dữ liệu legacy thực tế.
@@ -385,7 +385,7 @@ Kết quả kiểm chứng cuối:
 
 - Build solution đạt, 0 lỗi; build Docker Billing/Gateway đạt. Có các cảnh báo nullable có sẵn ở Identity.Common/Shared.Persistence trong lượt build sạch, không sửa ngoài phạm vi.
 - Test solution cuối **840 pass, 68 conditional skip, 0 fail**; riêng Billing **261 pass, 31 SQL conditional skip** trong lượt thường. Chạy riêng ShiftReportSqlServerTests + CashMovementSqlServerTests + CashPaymentSqlServerTests trên SQL Server thật: **14 pass, 0 skip, 0 fail** (5 đóng ca mới + 9 hồi quy). Những SQL test cũ khác còn skip không được tính là đã đạt.
-- Các test SQL dùng client nguồn/quyền giả lập và database CodexBillingClose/… tạm. Bao phủ Close cùng input chỉ một report (201+200), khác input một thắng/một 409, Close đấu với manual posting/Payment không bỏ sót giao dịch đã ghi, lỗi insert report rollback cả report và trạng thái/thời điểm ca rồi retry thành công. Chưa mô phỏng mất điện đúng mốc commit; không coi giả lập lỗi DB là kiểm thử toàn bộ sự cố phần cứng.
+- Các test SQL dùng client nguồn/quyền giả lập và database TestBillingClose/… tạm. Bao phủ Close cùng input chỉ một report (201+200), khác input một thắng/một 409, Close đấu với manual posting/Payment không bỏ sót giao dịch đã ghi, lỗi insert report rollback cả report và trạng thái/thời điểm ca rồi retry thành công. Chưa mô phỏng mất điện đúng mốc commit; không coi giả lập lỗi DB là kiểm thử toàn bộ sự cố phần cứng.
 - **87 kiểm tra Gateway chính đạt**, với Identity/Restaurant/Catalog/Ordering/Billing thật, phiên guest join qua API và năm database ShiftCloseCheck cô lập. Menu/phiên/đơn nền là dữ liệu seed test. Trạng thái Pending/luồng BankTransfer/CashHandover/Sale sai được mô phỏng bằng SQL chỉ trong fixture rồi khôi phục để chứng minh preview nhận diện và Close chặn; không phải đã triển khai API thu chuyển khoản hoặc xử lý bàn giao.
 - Kiểm tra bổ sung trên binary mới: 4 kiểm tra dữ liệu trùng qua Gateway đạt (không tính 5 lượt login lặp là tính năng mới). Tạo legacy Payment trùng bill ở ca khác và key bút toán trùng chỉ trong fixture; preview nêu DuplicateBillPayments/DuplicateMovementKey, Close trả 409, report cũ vẫn snapshot; khôi phục đúng những dòng mô phỏng rồi preview ca sau hợp lệ. Các request login diễn ra riêng, không bỏ qua xác thực.
 - Báo cáo ca A thật: OpeningCash=1000; CashIn=200; CashOut=-100; Sale=120121; ExpectedCash=121221, ActualCash=121220 **trước khi nộp**, CashHandleOver=100000, Difference=-1, RemainingCash=21220. SQL xác minh đúng 3 CashMovement cho ca A, không ghi CashOut 100000, đúng 1 Payment, report và shift cùng ClosedAt. Ca B rỗng đóng với actual/handover=0 nhập rõ qua API thật, report 0; không dùng default giả.
@@ -480,7 +480,7 @@ Danh sách file của đợt sửa:
 
 ### Đồng bộ repo SQL riêng trong Downloads — 2026-10-28
 
-Đã đồng bộ `C:/Users/phucg/Downloads/Database-SQLServer-main/Database-SQLServer/BillingDb.sql`: thêm đúng ba cột PayOS nullable/không default và seed Cash/BankTransfer nếu thiếu, giữ bản ghi đã có kể cả bị tắt. Đây là đưa các thay đổi Billing đã được phép vào bản SQL riêng, không phát sinh schema mới. Chỉ file BillingDb.sql thay đổi trong repo SQL; OrderingDb.sql giữ nguyên. Đã kiểm thử bản sao script trên database SQL Server Docker cô lập CodexBillingSqlSync_* và kiểm tra đúng varchar(100)/varchar(2048)/varchar(max), NULL, default=0 cùng hai seed; đã xóa database thử. Không chạy script reset vào BillingDb đang dùng. File Downloads là script tạo mới có DROP/CREATE; nâng cấp database có dữ liệu dùng docker/sql/upgrades/BillingPayOs.sql trong backend. Repo SQL và backend đều chưa commit/push ở lần đồng bộ này.
+Đã đồng bộ `C:/Users/phucg/Downloads/Database-SQLServer-main/Database-SQLServer/BillingDb.sql`: thêm đúng ba cột PayOS nullable/không default và seed Cash/BankTransfer nếu thiếu, giữ bản ghi đã có kể cả bị tắt. Đây là đưa các thay đổi Billing đã được phép vào bản SQL riêng, không phát sinh schema mới. Chỉ file BillingDb.sql thay đổi trong repo SQL; OrderingDb.sql giữ nguyên. Đã kiểm thử bản sao script trên database SQL Server Docker cô lập TestBillingSqlSync_* và kiểm tra đúng varchar(100)/varchar(2048)/varchar(max), NULL, default=0 cùng hai seed; đã xóa database thử. Không chạy script reset vào BillingDb đang dùng. File Downloads là script tạo mới có DROP/CREATE; nâng cấp database có dữ liệu dùng docker/sql/upgrades/BillingPayOs.sql trong backend. Repo SQL và backend đều chưa commit/push ở lần đồng bộ này.
 
 ### B2 — Chuyển yêu cầu thanh toán đến quầy mặc định
 
@@ -523,3 +523,427 @@ Chỉ Cashier đứng ca tại quầy nhận tạo QR mới khi checkout ở `Pr
 ### B6 — Tự đóng phiên sau khi thanh toán
 
 **Không có thay đổi schema.** Dùng các trường đã có `TableSession.Status/ClosedAt`, `SessionTable.ReleasedAt`, `GuestAccess.RevokedAt` và `ServiceRequest.Status/CompletedAt` để đóng phiên sau khi xác minh giao dịch. Giữ nguyên khóa, index và quan hệ ERD. Không có script SQL nâng cấp cho B6.
+
+### 2026-11-21 — Kiểm kê Billing/AI và nâng cấp Docker có dữ liệu
+
+#### Phạm vi và bằng chứng
+
+Kiểm kê working tree của `feature/AI-restaurant-rework`, HEAD `df9aaa3`; mốc SQL Docker đầu tiên có trong lịch sử là `072863b`. Dùng `git show <commit> -- docker/sql/schema/<database>.sql` để xem bằng chứng thay đổi. Đối chiếu thêm model EF đang chạy, script upgrade và SQL tạo mới. Không coi mọi thay đổi do các thành viên nhập vào dev là sản phẩm của riêng đợt Billing/AI rework. Không đối chiếu model mới rồi tự kết luận bảng mới.
+
+BillingDb ở mốc `072863b` đã có **22 bảng**: Bill, CashRegister, PaymentProviderConfig, PaymentMethod, Voucher, TaxFeePolicy, Promotion, DiscountLimit, VoucherRedemption, ElectronicInvoice, CashShift, ReceiptPrint, PromotionTarget, BillLine, BillAdjustment, ShiftReport, Payment, Refund, CashMovement, CashHandover, PaymentWebhook, RefundLine. Do đó thu hộ, sổ quỹ, ca, báo cáo, in bill và webhook không mặc nhiên là các bảng được tạo thêm khi triển khai nghiệp vụ.
+
+SQL Billing hiện có 25 bảng: ngoài 22 bảng trên là BillCheckout, OnlinePayments và NotificationOutbox. OnlinePayments và NotificationOutbox được đưa vào qua các thay đổi dùng chung của repository, tách riêng dưới đây. Việc một bảng từng có trong một bản SQL cũ nhưng không còn trong bản tạo mới không chứng minh database thật đã DROP bảng.
+
+#### Những thay đổi schema trực tiếp của các đợt Billing
+
+Các cột trong bảng dưới không có DEFAULT, trừ khi ghi rõ. Các file schema là bản tạo mới; file trong `docker/sql/upgrades/` là nâng cấp bảo toàn dữ liệu, không thay thế bằng cách chạy lại CREATE/DROP database.
+
+| Database/bảng | Thay đổi so với SQL gốc | Khóa, quan hệ và ERD | File và commit bằng chứng |
+| --- | --- | --- | --- |
+| BillingDb.CashRegister | Thêm `RestaurantId uniqueidentifier NOT NULL` | Tham chiếu logic Restaurant 1–0..1 CashRegister theo quy tắc một quầy hiện tại; không FK xuyên DB. `UX_CashRegister_Restaurant` là UNIQUE(RestaurantId), được thêm ở B2; PK đã có | `BillingDb.sql`, `BillingCashRegisterRestaurant.sql`: `e1a41ac`; unique index: `8bc315a`, `BillingCheckoutSubmission.sql` |
+| BillingDb.Bill | Thêm `RestaurantId uniqueidentifier NOT NULL` | Restaurant 1–n Bill là logic, PK_Bill giữ nguyên | `BillingDb.sql`, `BillingBillRestaurant.sql`: `6814ad9` |
+| BillingDb.BillLine | `CogsSnapshot decimal(18,2) NOT NULL` → `decimal(18,2) NULL` | Không thêm bảng, không đổi PK/FK/dây ERD. NULL là chưa có giá vốn | Cùng script và commit `6814ad9` |
+| BillingDb.BillCheckout | Bảng mới ban đầu: `CheckoutId uniqueidentifier NOT NULL`, `BillId uniqueidentifier NULL`, `TableSessionRef uniqueidentifier NOT NULL`, `SourceHash char(64) NULL`, `Status varchar(20) NOT NULL`, `CreatedAt datetime2(7) NOT NULL`, `ReleasedAt datetime2(7) NULL` | PK(CheckoutId); FK_BillCheckout_Bill → Bill(BillId): Bill 1–n checkout, checkout có 0..1 bill; UNIQUE `UX_BillCheckout_ActiveSession` trên TableSessionRef WHERE ReleasedAt IS NULL. TableSession 1–n checkout là logic | `BillingDb.sql`: `8dfe450`; đường upgrade hiện tại: `BillingCheckoutTables.sql` |
+| OrderingDb.CheckoutLock | Bảng mới ban đầu: `CheckoutId uniqueidentifier NOT NULL`, `BillIdRef uniqueidentifier NULL`, `TableSessionRef uniqueidentifier NOT NULL`, `SourceHash char(64) NULL`, `Status varchar(20) NOT NULL`, `CreatedAt datetime2(7) NOT NULL`, `ReleasedAt datetime2(7) NULL` | PK(CheckoutId); UNIQUE `UX_CheckoutLock_ActiveSession` trên TableSessionRef WHERE ReleasedAt IS NULL. Bill 1–n CheckoutLock, TableSession 1–n CheckoutLock và đối chiếu CheckoutId giữa hai service là logic; không FK xuyên DB | `OrderingDb.sql`: `8dfe450`; đường upgrade hiện tại: `OrderingCheckoutLock.sql` |
+| BillingDb.Payment | Thêm `ProviderPaymentLinkId varchar(100) NULL`, `ProviderCheckoutUrl varchar(2048) NULL`, `ProviderQrCode varchar(max) NULL` | Không thêm PK/FK/index hoặc đổi dây ERD. Các cột ProviderOrderCode/ProviderTransactionId đã có từ SQL gốc | `BillingDb.sql`, `BillingPayOs.sql`: `ccd65f3` |
+| BillingDb.BillCheckout (B2) | Thêm `CashRegisterId uniqueidentifier NULL`, `SubmittedAt datetime2(7) NULL` | FK_BillCheckout_CashRegister → CashRegister(CashRegisterId): quầy 1–n checkout, checkout cũ có thể chưa có quầy | `BillingDb.sql`, `BillingCheckoutSubmission.sql`: `8bc315a` |
+| BillingDb.BillCheckout (B3) | Thêm `PreparedByRef uniqueidentifier NULL`, `PreparedAt datetime2(7) NULL`, `PresentedAt datetime2(7) NULL` | PreparedByRef là tham chiếu logic Identity.User 1–n checkout; không thêm FK/index | `BillingDb.sql`, `BillingCheckoutPreparation.sql`: `e67abb4` |
+| BillingDb.CashHandover (B4) | Cột `RestaurantId uniqueidentifier NULL` vốn đã có trong schema đa nhà hàng, không phải bảng mới/cột mới của B4 | Upgrade B4 bảo đảm cột và `IX_CashHandover_RestaurantIsolation` NONCLUSTERED(RestaurantId) tồn tại; chỉ backfill khi Bill và CashRegister xác nhận cùng nhà hàng. Restaurant 1–n CashHandover là logic | `BillingCashHandoverRestaurantIsolation.sql`: `85be05b`; xem thêm snapshot `2264c8a` |
+| BillingDb.PaymentMethod | Seed `Cash, IsEnabled=1` và `BankTransfer, IsEnabled=1` chỉ khi thiếu; giữ phương thức đã tắt | **DML, không đổi schema/ERD** | `BillingCashMethod.sql`: `10d8a29`; `BillingPayOs.sql`: `ccd65f3` |
+
+Các phần đóng ca/đối soát, thu chi, thu tiền mặt, phục hồi timeout, cập nhật trạng thái thanh toán và tự đóng phiên không tự tạo thêm cột ngoài các dòng đã nêu. Không có cột `CashMovement.PostedByRef` trong schema hiện tại; người thao tác thu chi được suy từ ca theo nghiệp vụ đã chốt. Các trường của ShiftReport, CashShift, CashMovement, CashHandover và ReceiptPrint còn lại đã có trong baseline.
+
+#### Thay đổi dùng chung đã có trong dev, cần cho Billing/AI hoạt động
+
+| Database/bảng | Cột/kiểu/NULL/DEFAULT | Khóa và quan hệ | Bằng chứng |
+| --- | --- | --- | --- |
+| BillingDb: BillAdjustment, BillLine, CashHandover, CashMovement, CashShift, DiscountLimit, ElectronicInvoice, Payment, PaymentWebhook, Promotion, PromotionTarget, ReceiptPrint, Refund, RefundLine, ShiftReport, TaxFeePolicy, Voucher, VoucherRedemption | Mỗi bảng thêm `RestaurantId uniqueidentifier NULL`, không DEFAULT; BillCheckout và Ordering.CheckoutLock cũng có cột cùng định nghĩa. Đây là phân vùng dữ liệu đa nhà hàng | Các `IX_<table>_RestaurantIsolation` theo RestaurantId; Restaurant 1–n mỗi bảng là logic. Không FK xuyên DB | Snapshot schema `2264c8a`, cơ chế scope/model trong `a40106c`; không gán tất cả vào đợt rework |
+| BillingDb.PaymentProviderConfig | Thêm `Enabled bit NOT NULL`, `ReturnUrl varchar(2048) NOT NULL`, `CancelUrl varchar(2048) NOT NULL`; `RestaurantId uniqueidentifier NULL` → NOT NULL; `SecretReference varchar(500) NOT NULL` → `varchar(max) NOT NULL`; không DEFAULT | UNIQUE `IX_PaymentProviderConfig_RestaurantId_Provider` trên (RestaurantId,Provider); Restaurant 1–n cấu hình provider là logic. PK_PaymentProviderConfig giữ nguyên | `ff89e44`; schema `BillingDb.sql`; đường upgrade mới `BillingProviderConfiguration.sql` |
+| BillingDb.OnlinePayments | Bảng mới của luồng mang đi: `OrderId uniqueidentifier NOT NULL` (PK), `RestaurantId uniqueidentifier NOT NULL`, `CustomerUserId uniqueidentifier NOT NULL`, `ProviderOrderCode bigint NOT NULL`, `Amount decimal(18,2) NOT NULL`, `Status nvarchar(30) NOT NULL`, `LinkId nvarchar(100) NULL`, `CheckoutUrl nvarchar(2048) NULL`, `ExpiresAt datetime2(7) NOT NULL`, `PaidAt datetime2(7) NULL`, `TransactionReference nvarchar(255) NULL`, `RefundReason nvarchar(1000) NULL`, `RefundReference nvarchar(255) NULL`, `RefundEvidence nvarchar(2048) NULL`, `RefundVerifiedBy uniqueidentifier NULL`, `RefundedAt datetime2(7) NULL`; không DEFAULT | UNIQUE ProviderOrderCode; UNIQUE TransactionReference/RefundReference khi không NULL; IX_OnlinePayments_RestaurantIsolation. Order–OnlinePayment là logic 1–0..1 qua OrderId; không FK xuyên DB | `4ae0ce1`, snapshot `2264c8a`; không tạo lại hay sửa nghiệp vụ OnlinePayment trong đợt này |
+| BillingDb.NotificationOutbox và OrderingDb.NotificationOutbox | Mỗi DB có bảng riêng: `NotificationOutboxId uniqueidentifier NOT NULL`, `RestaurantId uniqueidentifier NOT NULL`, `EventKey nvarchar(200) NOT NULL`, `Payload nvarchar(max) NOT NULL`, `CreatedAt datetime2(7) NOT NULL`, `NextAttemptAt datetime2(7) NOT NULL`, `ProcessedAt datetime2(7) NULL`, `Attempts int NOT NULL`, `LastError nvarchar(100) NULL`; không DEFAULT | PK(NotificationOutboxId); UNIQUE IX_NotificationOutbox_EventKey(EventKey); IX_NotificationOutbox_ProcessedAt_NextAttemptAt(ProcessedAt,NextAttemptAt); Restaurant 1–n outbox là logic | Schema `51d11a7`, notification code `b714411`; đường upgrade mới `NotificationOutbox.sql` chạy riêng mỗi DB |
+| OrderingDb.Order | Thêm `RefundBankName nvarchar(100) NULL`, `RefundAccountNumber nvarchar(34) NULL`, `RefundAccountHolder nvarchar(150) NULL`; không DEFAULT | Không thêm PK/FK/index/dây ERD. Truy vấn toàn entity Order từ Billing có thể cần các cột này dù không xử lý hoàn tiền | `cc78682`; đường upgrade mới `OrderingRefundAccount.sql` |
+| RestaurantDb.Qr | `ImageUrl varchar(2048) NULL`, không DEFAULT, đã có trong model nhưng thiếu SQL tạo mới | Không đổi PK/FK/index/dây ERD | Script/model Cloudinary `def8bfe`, initializer cũ `ea2c454`; đợt này đồng bộ CREATE schema và chạy lại `RestaurantCloudinary.sql` |
+
+`PayoutRequest` từng có trong snapshot `2264c8a` rồi bị bỏ khỏi SQL tạo mới ở `ff89e44`. Đợt này **không DROP** bảng hay xóa dữ liệu payout trên database cũ. Các cột mang đi/giỏ khách hàng trên Ordering do `4ae0ce1` và schema đa nhà hàng đưa vào là dependency hiện hữu, không phải DDL của AI rework; không sửa nghiệp vụ đó.
+
+#### AI và SQL
+
+**AI Service không có AI database, DbContext, migration hay bảng SQL riêng.** Chat và gợi ý giỏ gọi hợp đồng Restaurant/Catalog/Ordering; không đọc trực tiếp database service khác. Ngữ cảnh hội thoại dùng token được bảo vệ và khóa Data Protection ở volume `ai-chat-keys`, không phải bảng SQL. Gemini API key là cấu hình môi trường, không phải cột database. Không có DDL Ollama/Qwen/local model.
+
+`scripts/ai/acceptance-menu.sql` (`df9aaa3`) chỉ là **DML cho dữ liệu thử**, có INSERT/UPDATE/DELETE đối với các ID tổng hợp đã định; không CREATE/ALTER bảng, không được `db-init` tự chạy và không được coi là migration hay seed sản xuất. Những bảng RecipeVersion, Item, Price, Cart… AI sử dụng đã thuộc các service hiện hữu, không phải bảng mới của AI.
+
+#### Sửa trong đợt này và điều kiện nâng cấp
+
+- Không thay đổi model hoặc nghiệp vụ thanh toán/AI, không bổ sung trường nghiệp vụ mới. SQL tạo mới duy nhất được đồng bộ là `RestaurantDb.Qr.ImageUrl` cho đúng model và upgrade đã có.
+- Dockerfile đóng gói thư mục upgrades; `init.sh` gọi các script Billing được liệt kê tường minh theo thứ tự, rồi nâng cấp CheckoutLock/refund account/outbox ở Ordering và Qr.ImageUrl ở Restaurant. Không tự chạy mọi script trong thư mục, không tự chạy dữ liệu AI nghiệm thu, không sửa Identity/Inventory/Catalog.
+- Các script mới chỉ đưa database cũ đến cấu trúc đã có trong schema hiện tại: BillingCheckoutTables, BillingProviderConfiguration, OrderingCheckoutLock, OrderingRefundAccount, NotificationOutbox. Không thêm bảng/column mới ngoài hợp đồng schema hiện hữu.
+- Sau upgrade, initializer đọc **0 dòng** từ từng bảng/cột được khai báo trong schema Billing, Ordering, Catalog, Restaurant, Inventory và Identity. Thiếu bảng/cột bất kỳ ở dependency sẽ làm `db-init` thất bại rõ ràng thay vì báo thành công rồi lỗi tại API. Đây là kiểm tra bảng/cột, không phải bằng chứng dữ liệu hoặc mọi quy tắc nghiệp vụ đều hợp lệ.
+- Hỗ trợ database mới hoặc baseline Docker `DockerBootstrapVersion=2`. Database version khác hoặc database có bảng nhưng không có marker bị từ chối để kiểm kê riêng, không tự đánh dấu là đã nâng cấp. Không thể tự chuyển mọi schema tùy biến/lịch sử không xác định thành schema mới mà không có ánh xạ dữ liệu.
+- Quầy/bill cũ thiếu restaurant mapping, nhiều quầy một nhà hàng, cấu hình PayOS cũ thiếu Enabled/URL/nhà hàng, cấu hình trùng provider hoặc index tùy biến cần xử lý rõ trước; không điền giá trị giả, không xóa dữ liệu, không tự bật phương thức bị tắt. Lỗi bước sau không đồng nghĩa hoàn tác các script bước trước đã thành công; từng script có transaction và chạy lại được.
+- Chỉ áp dụng vào SQL Server Docker và LocalDB **thử nghiệm cô lập** trong lượt này. Không chạy upgrade trên BillingDb/OrderingDb/RestaurantDb đang dùng; repo SQL riêng có thay đổi sẵn được giữ nguyên, không ghi đè hoặc commit.
+
+Kiểm thử: `pwsh -File scripts/Test-BillingDockerBootstrap.ps1` build image từ working tree, kiểm tra khởi tạo mới, tái hiện schema cũ thiếu cột, nâng cấp lặp và giữ checkout cũ, đối chiếu toàn bộ metadata cột Billing/Ordering với schema mới, tạo checkout tables khi thiếu, giữ phương thức đã tắt, chặn thiếu cấu hình PayOS/nhiều quầy và chặn thiếu cột dependency AI. Tài nguyên test riêng được dọn. Các kết quả build/test và phần Gateway được báo ở bàn giao; không dùng kết quả LocalDB để khẳng định Docker của thành viên khác đã được nâng cấp.
+
+**Dependency Identity cần chốt riêng:** `e3f36b3` đã đưa `User.RestaurantId uniqueidentifier NULL` và `User.ProvisioningPending bit NOT NULL DEFAULT(0)` vào model; bản schema cũ `2264c8a` chưa có hai cột này. `AuthService.Login` đọc User qua repository nên thiếu cột có thể làm lỗi đăng nhập, không chỉ Billing. Các bảng Notification/NotificationRecipient/NotificationSetting/Announcement cũng đã được thêm vào Identity qua chức năng thông báo. Trong lượt này chỉ kiểm tra và chặn initializer nếu Identity thiếu bảng/cột; chưa thêm DDL hoặc sửa code Identity. Đã gửi câu hỏi phạm vi để người dùng chốt có cho phép bổ sung upgrade Identity theo schema hiện có hay không. Không tự gán RestaurantId cho user cũ.
+
+Đã chạy thêm Compose thật từ `compose.yaml` bằng project test riêng: `up -d --build sqlserver db-init` → db-init Exited(0); sau khi cố tình bỏ 5 cột checkout trong BillingDb test, chạy lại db-init → bổ sung đủ cột, Exited(0). Database/volume/project test đã dọn; không chạy lệnh xóa volume của project backend đang dùng.
+
+### 2026-11-23 — Dữ liệu màn Bàn & hóa đơn thu ngân
+
+**Không có thay đổi schema.** Không thêm/sửa/xóa bảng, cột, kiểu dữ liệu, NULL/NOT NULL, DEFAULT, PK, FK, UNIQUE, CHECK hoặc index; không cần scaffold hoặc SQL upgrade; không đổi dây ERD. Không sửa repository SQL riêng hoặc database đang dùng.
+
+Billing đọc mã/tổng bill hiện có, Payment.CashShiftId/Status/PaidAt để xác định tab đã thanh toán trong ca, và đọc metadata bàn/khu vực qua RPC mới `BillingSessionGrpc.GetDisplays` ở Restaurant. DTO/gRPC bổ sung `tables[]`, các trường bàn/khu vực đơn khi xác định duy nhất, billCode (từ BillNumber), tổng, số khách và thời điểm. Bộ lọc/tổng tính trước phân trang. Đây là thay đổi code/hợp đồng đọc, không phải cột SQL mới. Luồng tiền mặt, PayOS, thu hộ, đóng phiên và quyền quản trị giữ nguyên theo BM04 F-WF02-06.
+
+Đã kiểm chứng: Billing 381/381 test (bao gồm 2 test SQL mới về ca Paid và chống nhân đôi); 6/6 test luồng PaymentSubmission qua Gateway TestServer/SQL Server LocalDB, có bổ sung bộ lọc và thẻ; kiểm tra lại riêng hai luồng tiền mặt/PayOS sau khi thêm assertion Paid. PayOS trong các test dùng HTTP fixture, không gọi cổng thanh toán thật. Fixture Billing seed sơ đồ trực tiếp vào database thử vì quyền API quản lý sơ đồ trên dev đã thay đổi; không đổi quyền production để phục vụ test.
+
+Compose thật dùng project/container/volume riêng và dữ liệu seed thử: đăng nhập Cashier, mở ca qua API, đọc incoming/tìm mã bill/tab Paid/chi tiết bill đều HTTP 200. Dataset có 2 thẻ chờ, 1 bill chưa lập, tổng bill đã lập 45.000 VND; tìm BOARD-UNPAID trả bàn T02/45.000 VND; tab Paid trả bàn T03 đã đóng phiên/90.000 VND theo ca. Đây là kiểm chứng API đọc bằng dữ liệu SQL thử, không phải kiểm chứng toàn luồng thu tiền thật trong Docker. Tài nguyên thử đã dọn, không reset database backend đang dùng.
+
+### 2026-11-23 — Upgrade Identity StaffTransfer và quyền QR theo nhà hàng
+
+Phạm vi: sửa lỗi đổi vai trò/trạng thái tài khoản khi database Docker cũ thiếu `dbo.StaffTransfer`; cho `admin` nhà hàng quản lý QR trong phân công đang hoạt động, giữ nguyên quyền `platform_admin`. Không thay đổi nghiệp vụ chuyển nhân viên hoặc quyền quản trị dùng chung.
+
+**SQL/ERD:** `StaffTransfer` đã tồn tại trong file tạo mới `docker/sql/schema/IdentityDb.sql` (từ chức năng chuyển nhân viên), không phải bảng nghiệp vụ mới do đợt QR tạo ra. Đợt này thêm `docker/sql/upgrades/IdentityStaffTransfer.sql` và gọi tại `docker/sql/init.sh` để bổ sung đối tượng còn thiếu trên database đang dùng. Không sửa baseline, model/DbContext hoặc dữ liệu User; không cần scaffold vì mô hình đã có đúng bảng này.
+
+| Database/bảng | Cột | Kiểu SQL đầy đủ | NULL | DEFAULT |
+| --- | --- | --- | --- | --- |
+| IdentityDb.dbo.StaffTransfer | StaffTransferId | uniqueidentifier | Không | Không |
+| IdentityDb.dbo.StaffTransfer | UserId | uniqueidentifier | Không | Không |
+| IdentityDb.dbo.StaffTransfer | SourceRestaurantId | uniqueidentifier | Không | Không |
+| IdentityDb.dbo.StaffTransfer | TargetRestaurantId | uniqueidentifier | Không | Không |
+| IdentityDb.dbo.StaffTransfer | RequestedBy | uniqueidentifier | Không | Không |
+| IdentityDb.dbo.StaffTransfer | WasActive | bit | Không | Không |
+| IdentityDb.dbo.StaffTransfer | CompletedAt | datetime2(7) | Có | Không |
+| IdentityDb.dbo.StaffTransfer | Status | nvarchar(20) | Không | Không |
+| IdentityDb.dbo.StaffTransfer | Message | nvarchar(500) | Có | Không |
+| IdentityDb.dbo.StaffTransfer | CreatedAt | datetime2(7) | Không | Không |
+
+Khóa/index: PK `PK_StaffTransfer(StaffTransferId)`; index không UNIQUE `IX_StaffTransfer_UserId_Status(UserId, Status)`. Không thêm FK, UNIQUE, CHECK hay DEFAULT; không xóa/sửa cột. Script kiểm tra cấu trúc hiện có, giữ nguyên dữ liệu và dừng/rollback nếu không tương thích; dùng transaction và application lock, chạy lặp an toàn.
+
+Dây ERD: User 1–n StaffTransfer qua UserId (nhân viên được chuyển); User 1–n StaffTransfer qua RequestedBy (người yêu cầu). Đây là tham chiếu logic, schema hiện tại không khai báo FK. Restaurant 1–n StaffTransfer qua từng vai trò SourceRestaurantId/TargetRestaurantId là tham chiếu logic sang RestaurantDb; không tạo FK xuyên database. Nếu ERD đã có bảng theo schema gốc thì không cần thêm bảng/dây lần nữa; nếu chưa có, bổ sung theo mô tả này. Phần QR không có thay đổi schema.
+
+Trạng thái áp dụng: đã chạy script hai lần trên `IdentityDb` trong container Docker hiện có `backend-sqlserver-1`; trước upgrade thiếu bảng, sau upgrade có đủ PK/index, User giữ 7 bản ghi trước/sau và StaffTransfer có 0 bản ghi (không seed chuyển nhân viên). Không xóa volume, không chạy lại schema/seed cho database này. Không thay đổi repo Database-SQLServer riêng vì đợt này chỉ thêm đường upgrade Docker cho định nghĩa đã có. Chưa commit/push.
+
+Kiểm chứng riêng: test SQL Server LocalDB tái hiện lỗi 208 khi bảng thiếu rồi đổi vai trò thành công sau upgrade; chạy lặp giữ User/lịch sử chuyển nhân viên, khôi phục index thiếu, từ chối schema không tương thích. Gateway TestServer dùng SQLite và Identity/Cloudinary giả lập kiểm tra tạo/tạo lại/tải ảnh đúng nhà hàng, lọc trước phân trang, chặn khác nhà hàng, phân công đã thu hồi và các vai trò không được cấp quyền; giữ regression Platform Admin và resolve QR công khai. Một test mới chạy với QrService cũ đã thất bại, chạy lại bản sửa đạt.
+
+Docker Compose project thử `identity-qr-check` build từ working tree: SQL Server, db-init, Identity, Restaurant, Gateway thật. Dùng seed thử riêng và tài khoản đăng nhập thật; thiếu bảng gây PATCH role HTTP 502, chạy lại initializer giữ 7 User và PATCH role HTTP 200. Admin nhà hàng GET /api/qr HTTP 200; truy cập QR của nhà hàng khác qua list/image/create/regenerate đều HTTP 403; Manager GET list HTTP 403. Upload/download ảnh Cloudinary thành công chỉ được kiểm tra bằng test image store trong TestServer, chưa dùng credential Cloudinary thật. Không thay đổi vai trò tài khoản trên database Docker chính để kiểm thử.
+
+Kết quả tổng hợp cuối lượt: build `Backend.sln -c Release --no-restore` đạt; test toàn solution `-c Release --no-build --no-restore` với `IDENTITY_SQL_TEST_CONNECTION` trỏ SQL Server LocalDB đạt 1.167, lỗi 0; 100 test SQL khác bị bỏ qua do chưa bật điều kiện riêng (không tính đạt). Identity 76/76 gồm 3 test SQL upgrade mới; Restaurant 141 đạt, 51 bỏ qua, gồm 8 test QR mới. Các test Gateway QR dùng nhận diện tài khoản/Cloudinary giả lập; kiểm chứng Docker bổ sung dùng Identity và Restaurant thật như mô tả trên. Chưa kiểm chứng upload/tải ảnh thành công với Cloudinary thật hoặc chạy lại GitHub Actions trên Ubuntu.
+
+Kiểm tra Docker sau rebuild Restaurant cuối cùng: lượt gọi ngay sau recreate chưa đạt assertion; kiểm tra lại khi service đã nhận request trả GET /api/qr?pageSize=1 HTTP 200, totalCount=1, chỉ bàn T01 của nhà hàng được phân công. Thu hồi phân công trong database thử làm cùng tài khoản/token nhận HTTP 403; đã khôi phục phân công thử sau test. Project thử đã dừng; không xóa container SQL chính hoặc bất kỳ volume database nào.
+
+### 2026-11-23 — Metadata nhà hàng và khu vực khi quét QR
+
+**Không có thay đổi schema.** Không thêm/sửa/xóa bảng, cột, kiểu dữ liệu, NULL/NOT NULL, DEFAULT, PK/FK, UNIQUE, CHECK hoặc index; không đổi quan hệ/dây ERD, không cần SQL upgrade hoặc scaffold.
+
+`POST /api/table-sessions/scan` bổ sung `restaurantName`, `areaName`, `logoUrl` từ quan hệ bàn đã xác thực → Area → Restaurant, đọc trong transaction mở/tái sử dụng phiên. `LogoUrl` NULL/rỗng/khoảng trắng được trả thành JSON null. Giữ nguyên trường cũ và quét ẩn danh; không dùng tên/ID do client gửi để chọn nhà hàng, không cấp GuestAccess/cookie chỉ vì quét QR. `TableSessionScanReply` bổ sung field 9/10/11, không đổi field cũ. Endpoint Waiter mở bàn dùng chung response cũng có metadata, giữ nguyên kiểm tra quyền.
+
+Kiểm chứng metadata: 5 test mới qua Gateway TestServer với SQLite và image store/nhận diện tài khoản giả lập kiểm tra QR đúng nhà hàng (kể cả client gửi ID/tên khác), tên nhà hàng/khu vực, logo NULL/rỗng/khoảng trắng/có URL, tạo và tái sử dụng phiên, metadata cập nhật từ DB, không tạo GuestAccess/cookie khi chỉ scan. Build toàn solution Release đạt. Test riêng scan/QR: 30 đạt, 4 SQL test bỏ qua.
+
+Docker: đã rebuild Restaurant, Identity và Gateway từ working tree, dùng project/database thử `identity-qr-check`; request scan không có Authorization trả HTTP 200, tên/area đúng DB và logoUrl JSON null; cập nhật URL logo trong DB thử rồi scan lại trả URL mới, cùng phiên, isNewSession=false; token sai trả 404. Không thay đổi dữ liệu hoặc schema trên volume/database Docker chính trong đợt metadata. Lượt khởi động Docker đầu có lỗi db-init kết nối IdentityDb trong lúc SQL khởi động; chạy lại sau khi DB sẵn sàng thì initializer Exited(0) và API chạy được. SQL gốc dùng varchar/collation SQL_Latin1_General_CP1_CI_AS cho RestaurantName/AreaName; fixture Docker dùng tên ASCII sau khi assertion tên tiếng Việt không khớp, không tự đổi kiểu cột trong đợt này. Dữ liệu tiếng Việt được kiểm tra trên SQLite không thay thế việc kiểm tra lưu Unicode ở SQL Server.
+
+Lượt test solution đầu chạy song song với Docker build có hai lỗi: AI TotalBudgetIncludesDataReadAndModelTime đo 1,8766 giây vượt ngưỡng 1,8 giây; test Identity IncompatibleExistingSchemaIsRejectedWithoutRewritingData timeout ở khởi tạo kết nối LocalDB. Chưa sửa code/test ngoài phạm vi metadata; giữ kết quả lượt này để đối chiếu và chạy lại solution tuần tự sau khi dừng Docker thử.
+
+Kết quả chạy lại tuần tự sau khi dừng Docker thử: dotnet test Backend.sln -c Release --no-build --no-restore -m:1 đạt 1.172, lỗi 0, bỏ qua 100; hai test lỗi ở lượt song song đã đạt mà không sửa code hoặc assertion. Identity 76/76, Restaurant 146 đạt/51 bỏ qua, AI 163/163. Chưa chạy GitHub Actions Ubuntu. Đã rà diff; chưa commit/push.
+
+
+## 2026-11-24 — Bảo toàn tiếng Việt trên toàn backend
+
+Nhánh `fix/vietnamese-unicode`, baseline `9a2bbe0`; thay đổi chưa commit. Các bảng/cột dưới đây đã tồn tại. Chỉ sửa kiểu chuỗi, giữ độ dài ký tự, NULL/NOT NULL, collation và DEFAULT hiện có; không thêm DEFAULT. Không thêm/xóa bảng/cột, PK, FK hoặc quan hệ; cardinality và dây ERD không đổi. Chỉ đổi nhãn kiểu dữ liệu cho 56 cột dưới đây.
+
+SQL tạo mới: `docker/sql/schema/{Database}.sql` cho 7 database. SQL nâng cấp bảo toàn dữ liệu: `docker/sql/upgrades/UnicodeText.sql`, tự gọi trong `docker/sql/init.sh` sau các upgrade nghiệp vụ. `BillingPayOs.sql`, `BillingProviderConfiguration.sql`, `RestaurantCloudinary.sql` được cập nhật kiểu tạo mới/kiểm tra tương thích để chạy lại được sau nâng cấp. Index/UQ/CHECK/DEFAULT phụ thuộc được dựng lại cùng tên/định nghĩa/tùy chọn; không thêm ràng buộc nghiệp vụ. Script từ chối dependency không hỗ trợ thay vì xóa âm thầm.
+
+Đã áp dụng và kiểm tra trên SQL Server Docker **tách biệt** (database mới, fixture schema varchar cũ, chạy lặp, đối chiếu số dòng/index/giá trị cũ). Chưa áp dụng database dev đang chạy của nhóm. Đã scaffold từ database thử bằng EF 8.0.24; chỉ cập nhật mapping ảnh hưởng, giữ các tùy chỉnh tenant. Repo SQL riêng được đồng bộ 54 định nghĩa có sẵn và file upgrade Unicode; hai cột PaymentProviderConfig.ReturnUrl/CancelUrl chưa có ở baseline SQL riêng nên không tự thêm. Bản SQL riêng cần hoàn tất các upgrade nghiệp vụ hiện tại trước khi áp dụng UnicodeText.sql; không coi nó đã đồng bộ toàn bộ Billing. Không ghi đè thay đổi Billing/README đã tồn tại.
+
+| Database | Bảng.cột có sẵn | Thay đổi kiểu | Nullability giữ nguyên |
+| --- | --- | --- | --- |
+| IdentityDb | Role.RoleName | varchar(50) → nvarchar(50) | NOT NULL |
+| IdentityDb | Role.Description | varchar(max) → nvarchar(max) | NULL |
+| IdentityDb | User.UserName | varchar(100) → nvarchar(100) | NOT NULL |
+| IdentityDb | User.Email | varchar(255) → nvarchar(255) | NOT NULL |
+| IdentityDb | User.FullName | varchar(255) → nvarchar(255) | NOT NULL |
+| IdentityDb | User.AvatarUrl | varchar(max) → nvarchar(max) | NULL |
+| IdentityDb | UserSession.UserAgent | varchar(max) → nvarchar(max) | NULL |
+| IdentityDb | UserSession.DeviceType | varchar(50) → nvarchar(50) | NULL |
+| IdentityDb | AuditLog.OldValue | varchar(max) → nvarchar(max) | NULL |
+| IdentityDb | AuditLog.NewValue | varchar(max) → nvarchar(max) | NULL |
+| RestaurantDb | Restaurant.RestaurantName | varchar(255) → nvarchar(255) | NOT NULL |
+| RestaurantDb | Restaurant.Address | varchar(500) → nvarchar(500) | NOT NULL |
+| RestaurantDb | Restaurant.LogoUrl | varchar(max) → nvarchar(max) | NULL |
+| RestaurantDb | Reservation.ContactName | varchar(255) → nvarchar(255) | NOT NULL |
+| RestaurantDb | Area.AreaCode | varchar(50) → nvarchar(50) | NOT NULL |
+| RestaurantDb | Area.AreaName | varchar(100) → nvarchar(100) | NOT NULL |
+| RestaurantDb | Table.TableCode | varchar(50) → nvarchar(50) | NOT NULL |
+| RestaurantDb | SessionTable.MoveReason | varchar(500) → nvarchar(500) | NULL |
+| RestaurantDb | Qr.ImageUrl | varchar(2048) → nvarchar(2048) | NULL |
+| CatalogDb | Category.CategoryName | varchar(255) → nvarchar(255) | NOT NULL |
+| CatalogDb | Item.ItemName | varchar(255) → nvarchar(255) | NOT NULL |
+| CatalogDb | Item.Description | varchar(max) → nvarchar(max) | NULL |
+| CatalogDb | Item.ImageUrl | varchar(max) → nvarchar(max) | NULL |
+| CatalogDb | Option.OptionName | varchar(255) → nvarchar(255) | NOT NULL |
+| CatalogDb | OptionGroup.OptionGroupName | varchar(255) → nvarchar(255) | NOT NULL |
+| CatalogDb | RecipeMedia.Url | varchar(max) → nvarchar(max) | NOT NULL |
+| CatalogDb | RecipeVersion.Instructions | varchar(max) → nvarchar(max) | NULL |
+| InventoryDb | GoodsReceipt.Note | varchar(max) → nvarchar(max) | NULL |
+| InventoryDb | Ingredient.IngredientName | varchar(255) → nvarchar(255) | NOT NULL |
+| InventoryDb | StockMovement.Reason | varchar(max) → nvarchar(max) | NULL |
+| InventoryDb | StocktakeItem.DiscrepancyReason | varchar(max) → nvarchar(max) | NULL |
+| OrderingDb | CartItem.Note | varchar(max) → nvarchar(max) | NULL |
+| OrderingDb | KitchenStation.KitchenStationName | varchar(255) → nvarchar(255) | NOT NULL |
+| OrderingDb | OrderItem.NameSnapshot | varchar(255) → nvarchar(255) | NOT NULL |
+| OrderingDb | OrderItem.Note | varchar(max) → nvarchar(max) | NULL |
+| OrderingDb | OrderItemOption.NameSnapshot | varchar(255) → nvarchar(255) | NOT NULL |
+| CustomerDb | Customer.CustomerName | varchar(255) → nvarchar(255) | NOT NULL |
+| CustomerDb | Feedback.Comment | varchar(max) → nvarchar(max) | NULL |
+| CustomerDb | FeedbackItem.Comment | varchar(max) → nvarchar(max) | NULL |
+| CustomerDb | LoyaltyTier.LoyaltyTierName | varchar(100) → nvarchar(100) | NOT NULL |
+| BillingDb | BillAdjustment.RuleSnapshot | varchar(max) → nvarchar(max) | NULL |
+| BillingDb | BillAdjustment.Reason | varchar(1000) → nvarchar(1000) | NULL |
+| BillingDb | BillLine.ItemSnapshot | varchar(max) → nvarchar(max) | NOT NULL |
+| BillingDb | CashMovement.Reason | varchar(1000) → nvarchar(1000) | NULL |
+| BillingDb | ElectronicInvoice.CompanyName | varchar(255) → nvarchar(255) | NOT NULL |
+| BillingDb | ElectronicInvoice.Address | varchar(500) → nvarchar(500) | NOT NULL |
+| BillingDb | ElectronicInvoice.Email | varchar(320) → nvarchar(320) | NOT NULL |
+| BillingDb | Payment.ProviderCheckoutUrl | varchar(2048) → nvarchar(2048) | NULL |
+| BillingDb | Payment.ProviderQrCode | varchar(max) → nvarchar(max) | NULL |
+| BillingDb | Payment.EvidenceUrl | varchar(2048) → nvarchar(2048) | NULL |
+| BillingDb | PaymentProviderConfig.ReturnUrl | varchar(2048) → nvarchar(2048) | NOT NULL |
+| BillingDb | PaymentProviderConfig.CancelUrl | varchar(2048) → nvarchar(2048) | NOT NULL |
+| BillingDb | PaymentProviderConfig.WebhookUrl | varchar(2048) → nvarchar(2048) | NOT NULL |
+| BillingDb | Promotion.PromotionName | varchar(255) → nvarchar(255) | NOT NULL |
+| BillingDb | Refund.Reason | varchar(1000) → nvarchar(1000) | NOT NULL |
+| BillingDb | ShiftReport.DifferenceReason | varchar(1000) → nvarchar(1000) | NULL |
+
+Giới hạn: chuỗi đã thành `?` trước nâng cấp không thể tự khôi phục; cần nguồn dữ liệu đúng để nhập lại. Mã kỹ thuật/status/hash/secret ciphertext giữ varchar; BaseUnit liên kết mã đơn vị ASCII nên không thay đổi. SQL thủ công nhập Unicode phải dùng tham số Unicode hoặc N'...'. NVARCHAR tăng dung lượng chuỗi; nâng cấp cần maintenance window cho database lớn vì ALTER COLUMN/index có khóa schema.
+
+Kiểm tra dependency của 56 cột trên baseline Docker: không cột nào có DEFAULT, PK/FK hoặc index trực tiếp. Test bổ sung một UNIQUE filtered nonclustered index có INCLUDE/FILLFACTOR và CHECK/DEFAULT trên IngredientName để xác minh nhánh dựng lại dependency (không thêm các object thử vào schema thật).
+
+Bằng chứng nghiệm thu cục bộ:
+- `dotnet build Backend.sln -c Release`: đạt, 0 warning/0 error ở lần build solution. Docker build các service có cảnh báo nullable sẵn có trong Shared.Persistence.
+- `dotnet test Backend.sln -c Release --no-build --no-restore -m:1`: 1.388 đạt, 0 lỗi, 103 skipped do điều kiện môi trường của các bài tích hợp khác; skipped không tính là đạt. Có cấp connection SQL riêng cho 56 bài parameter Unicode.
+- `pwsh -File scripts/Test-UnicodeDockerBootstrap.ps1 -VerifyEf`: đạt kiểm tra SQL mới/cũ, dependency, chạy lặp và 112 test Unicode (0 skipped).
+- `pwsh -File scripts/Test-BillingDockerBootstrap.ps1`: ALL DOCKER BOOTSTRAP CHECKS PASSED.
+- Gateway Docker build từ source mới, database thử tách biệt: POST/GET categories; POST/GET items (tên/mô tả); PUT/GET users/me; POST/GET ingredients đều giữ nguyên chuỗi tiếng Việt. Không gọi Cloudinary thật trong các ca này.
+- Lần test tổng đầu chạy song song build Docker có 3 lỗi timing/regex tại AI. Chạy AI riêng đạt 163/163; chạy lại toàn solution tuần tự đạt các số liệu ở trên. Không sửa code AI.
+- Chưa chạy GitHub Actions trên remote, chưa nâng cấp database dev của nhóm, chưa kiểm thử giao diện FE; không tuyên bố mọi luồng nghiệp vụ đã được kiểm thử end-to-end.
+
+
+## 2026-11-25 — Quyền xem và kỳ báo cáo nhà hàng
+
+**Không có thay đổi schema.** Chỉ bổ sung contract gRPC, DTO, lớp kiểm tra ngữ cảnh/kỳ và API Gateway; không thêm/sửa/xóa bảng/cột/PK/FK/UNIQUE/CHECK/index, không đổi quan hệ/cardinality hoặc dây ERD. DTO mới không phải entity. Không sửa repo SQL riêng. Fixture Docker tách biệt dùng schema/seed hiện có để kiểm thử; không áp SQL hoặc đổi dữ liệu database dev của nhóm. Chi tiết file, test, giới hạn và review tại `docs/restaurant-performance-reports.md`, mục R1. Thay đổi đang để chưa commit/push trên `feature/restaurant-performance-reports`.
+
+
+## 2026-11-25 — Hoàn thiện định dạng thời gian sau review
+
+**Không có thay đổi schema.** Chỉ chuẩn hóa hậu tố UTC z thường trong validation kỳ báo cáo, bổ sung hướng dẫn encode URL trong Swagger và test. Không đổi bảng/cột/khóa/ràng buộc/index/quan hệ, không sửa SQL Docker hoặc repo SQL riêng, không áp thay đổi database nhóm. Kiểm chứng Docker dùng project và dữ liệu demo riêng. Bản sửa dựa trên commit 1a64b53, giữ nguyên lịch sử và chưa commit/push. Chi tiết trong `docs/restaurant-performance-reports.md`, mục hoàn thiện sau review R1.
+
+
+## 2026-11-25 — Báo cáo doanh thu và tiền thu theo kỳ
+
+**Không có thay đổi schema.** Không thêm/sửa/xóa bảng/cột/default/PK/FK/UNIQUE/CHECK/index hoặc quan hệ/cardinality/dây ERD. Chỉ thêm repository đọc, DTO, tổng hợp, RPC/API và test. Không sửa SQL Docker hoặc repo Database-SQLServer riêng; không áp thay đổi trên database dev của nhóm. Fixture SQL tổng hợp chỉ dùng trong project Docker thử tách biệt, không được tính là nguồn hoàn/thu PayOS thật. Chi tiết và giới hạn dữ liệu tại `docs/restaurant-performance-reports.md`, mục R2. Giữ HEAD 8e8d872, thay đổi chưa commit/push.
+
+
+## 2026-11-25 — Báo cáo theo phương thức và ca thu ngân (R3 đang làm)
+
+**Không có thay đổi schema.** Bổ sung filter/partition trên dữ liệu đã có, không đổi bảng/cột/NULL/default/khóa/ràng buộc/index/quan hệ/cardinality hoặc ERD; không sửa SQL Docker/upgrade/repo SQL riêng. Chưa bổ sung nguồn kênh từ Ordering hoặc cột Channel; phần này đang chờ người dùng chốt bill nhiều kênh, xem mục R3 trong `docs/restaurant-performance-reports.md`. Không thay dữ liệu database nhóm, không commit/push.
+
+
+## 2026-11-25 — Hoàn thiện nguồn kênh báo cáo R3
+
+**Không có thay đổi schema.** Chỉ bổ sung RPC/DTO/client và truy vấn chỉ đọc Order.Channel có kiểm tra RestaurantRef, không thêm Channel vào Bill hoặc thay bảng/cột/khóa/index/ràng buộc/default/NULL/cardinality/dây ERD. Không sửa SQL Docker/upgrade hoặc repo SQL riêng, không áp thay đổi database nhóm. Fixture nguồn kênh/thanh toán trong project Docker riêng được ghi rõ ở tài liệu báo cáo; không phải migration hay dữ liệu vận hành. Giữ nguyên luồng lập/thu/hoàn và quyền API quản trị cũ, chưa commit/push.
+
+
+## 2026-11-25 — Sửa trạng thái đầy đủ của phân tổ kênh báo cáo
+
+**Không có thay đổi schema.** Chỉ sửa completeness của chiều kênh và bổ sung regression/test pipeline thật trong TestServer. Không đổi bảng/cột/default/NULL/khóa/index/ràng buộc/cardinality/ERD, SQL Docker/upgrade hay repo SQL riêng. Fixture SQLite/SQL thử không phải model/schema production. Không đổi DB của nhóm hoặc luồng thu/hoàn; giữ nguyên HEAD8e8d872, chưa commit/push. Xem mục review kênh R3 trong tài liệu báo cáo.
+
+
+## 2026-11-25 — R4 bảng món bán và snapshot giá vốn
+
+**Không có thay đổi schema.** BillLine.CogsSnapshot đã có sẵn, giữ decimal(18,2) NULL, không DEFAULT; người dùng chốt đây là giá vốn tổng dòng. Chỉ bổ sung reader/DTO/RPC/bảng món, không thêm/sửa/xóa bảng/cột/khóa/ràng buộc/index/quan hệ/cardinality hoặc ERD, không sửa model production/SQL Docker/upgrade/repo SQL riêng. Không tự điền COGS, không chia cost khi lượng thay đổi; nguồn writer kho vẫn thiếu. restaurant_id cấp gốc mới là field proto, không phải cột SQL. Fixture SQLite/SQL tách biệt phục vụ test không phải migration hoặc dữ liệu vận hành. Không đổi database nhóm, chưa commit/push; chi tiết và bằng chứng R4 tại docs/restaurant-performance-reports.md.
+
+## 2026-11-25 — Hoàn thiện review R4
+
+**Không có thay đổi schema.** Chỉ tách completeness theo ItemId, bổ sung currency vào DTO/proto và cảnh báo lọc kênh; không thêm/sửa/xóa bảng/cột/NULL/default/khóa/index/quan hệ/cardinality/ERD. Không sửa SQL tạo mới/upgrade/model hoặc database nhóm. Dữ liệu tổng hợp Docker riêng chỉ phục vụ kiểm thử, không phải migration. Chi tiết kết quả tại docs/restaurant-performance-reports.md. Chưa commit/push.
+
+
+## 2026-11-25 — R5 giảm giá và tỷ suất đóng góp từng món
+
+**Không có thay đổi schema.** Chỉ thêm field DTO/proto cho discounts và contributionMarginPercent, tổng hợp chỉ đọc và kiểm thử. Không thêm/sửa/xóa bảng/cột/NULL/default/PK/FK/UNIQUE/CHECK/index/quan hệ/cardinality/dây ERD; không sửa model, DbContext, SQL tạo mới/upgrade/Docker hoặc repo SQL riêng. BillAdjustment, DiscountAllocated, CogsSnapshot đều là bảng/cột đã có; đọc hay tạo fixture không có nghĩa tạo bảng/cột mới. Dữ liệu fixture chỉ được ghi vào SQLite và SQL Server của project Docker thử riêng, không thay database nhóm. Chưa commit/push. Chi tiết và giới hạn nguồn xem R5 trong docs/restaurant-performance-reports.md.
+
+
+## 2026-11-25 — Hoàn thiện review R5
+
+**Không có thay đổi schema.** Chỉ sửa phạm vi cảnh báo theo kết quả lọc món, bổ sung test backend/Gateway cho bảng trống và tỷ suất âm/gộp cùng món. Không thêm/sửa/xóa bảng/cột/kiểu/NULL/default/khóa/index/quan hệ/cardinality/ERD, SQL tạo mới/upgrade/model/DbContext hoặc repo SQL riêng. SQL fixture chỉ dùng trong project Docker thử riêng đã dọn, không thay database nhóm. Chưa commit/push; chi tiết tại mục review R5 của tài liệu báo cáo.
+
+
+## 2026-11-26 — Sửa lỗi nạp bộ dữ liệu mẫu một tháng trên Docker
+
+**Không có thay đổi schema.** Không thêm/sửa/xóa bảng/cột/kiểu/NULL/default/PK/FK/UNIQUE/CHECK/index, không đổi quan hệ/cardinality/dây ERD, không scaffold model/DbContext và không sửa repository SQL riêng. Đây là chỉnh dữ liệu và thứ tự INSERT trong seed phát triển, không phải migration cho database đã sử dụng.
+
+| File | Thay đổi thực tế |
+| --- | --- |
+| docker/sql/seed/RestaurantDb.sql | Bảng Qr có sẵn: đổi4 QrId bị lặp của các bàn có TableId kết thúc017/018/019/020 sang QrId có hậu tố007/008/009/00a. Giữ6 QrId đầu, toàn bộ TableId, TokenHash, CreatedAt, RevokedAt và ImageUrl. Kết quả10 bản ghi/10 PK riêng, không đổi kiểu uniqueidentifier hoặc FK. |
+| docker/sql/seed/InventoryDb.sql | Chuyển nguyên khối Stocktake và StocktakeItem lên trước StockMovement để đáp ứng FK_StockMovement_StocktakeItem. Không sửa bất kỳ giá trị hàng nào; so sánh toàn bộ khối dữ liệu trước/sau cho kết quả giống nhau. |
+| docker/sql/seed/BillingDb.sql | PaymentMethod chỉ INSERT mã chưa tồn tại, dùng NOT EXISTS với UPDLOCK/HOLDLOCK trong transaction của runner; giữ các mã Cash/BankTransfer đã được upgrade tạo và không bật lại bản ghi đã tắt. Giữ4 mã đã có trong bộ seed, không tự thêm phương thức mới. Chuyển nguyên khối CashMovement/CashHandover xuống sau Payment, đáp ứng FK nội bộ; giữ toàn bộ dữ liệu các bảng còn lại. |
+| scratch/generate_seeds.js | Sinh QrId theo chỉ số duy nhất trong TABLES thay vì phần số của TableCode có thể lặp giữa các khu vực; đồng bộ thứ tự bảng Inventory/Billing và quy tắc PaymentMethod để chạy generator lại không tái tạo lỗi. Không chạy generator ghi đè7 file trong repository; kiểm tra bằng bản sao ở thư mục tạm. |
+| scripts/Test-UnicodeDockerBootstrap.ps1 | Cập nhật điểm kiểm UTF-8 theo IngredientCode=RICE và tên bắt đầu bằng Gạo, phù hợp dataset mới có tên Gạo ST25. Giữ kiểm tra fresh Unicode và legacy ANSI loss; không đổi dữ liệu nguyên liệu để qua test. |
+
+Bằng chứng trước sửa từ SQL Server cô lập:
+
+- Seed Restaurant: init exit1, PK_Qr trùng; Identity8 role/15 user đã seed nhưng Restaurant0 nhà hàng/0 phân công/0 QR do rollback.
+- Sau sửa QR mới đến bước Inventory: FK_StockMovement_StocktakeItem vì chèn con trước cha.
+- Sau sửa thứ tự Inventory mới đến Billing: PK_PaymentMethod trùng Cash do upgrade đã tạo trước seed; rà FK nội bộ còn thấy CashMovement/CashHandover chèn trước Payment.
+
+Kiểm chứng sau sửa:
+
+- node --check scratch/generate_seeds.js đạt. Chạy generator thực tế trong thư mục tạm,10 QR riêng và mapping ID/bàn/token khớp seed đã sửa; đầu ra Inventory/Billing giữ thứ tự cha trước con và PaymentMethod bỏ qua mã đã có.
+- Build image db-init từ working tree, chạy đúng init.sh có auto seed trên SQL Server/volume mới riêng: exit0, đủ marker seed ở7 database; Identity8 role/15 user; Restaurant2 nhà hàng/9 phân công/10 QR.
+- Chạy lại initializer trên cùng database thử: exit0, số dòng của mọi bảng ở cả7 database giữ nguyên.
+- Trong database thử, tắt Cash rồi chạy lại khối seed PaymentMethod: vẫn tắt, không phát sinh mã trùng; tổng4 phương thức.
+- Build/start Identity, Restaurant và Gateway từ source trên project thử: Admin admin@sen-viet.test đăng nhập được; GET /api/roles HTTP200 trả cashier/inventory/kitchen/manager/waiter. Đã logout phiên thử. Chưa kiểm thử giao diện hoặc luồng nghiệp vụ/thanh toán của toàn bộ dữ liệu mẫu một tháng.
+- Chạy đúng bài bootstrap CI: ./scripts/Test-UnicodeDockerBootstrap.ps1 -VerifyEf đạt fresh/repeat, tái hiện VARCHAR loss, nâng cấp legacy giữ nguyên dữ liệu/số dòng/index, từ chối an toàn custom statistic và khôi phục sau xử lý tường minh; 112 test EF/SQL Server đạt,0 lỗi,0 bỏ qua. Bài có build Foundation.Tests và các DAL; còn cảnh báo CS0108/CS0114 có sẵn ở Promotion/Voucher, không sửa ngoài phạm vi.
+- Không cập nhật database/volume nhóm; container, volume, tag image và credential của project thử được dọn. File seed không tự sửa lại database đã có DockerSeedVersion; không xóa marker hoặc volume để ép nạp lại dữ liệu.
+
+Các chỉnh sửa CI về DI hai model chuyển bàn và test ngân sách AI đang có sẵn trước lượt này được giữ nguyên, không gộp thành thay đổi dữ liệu mẫu. Chưa stage/commit/push.
+
+Tên commit đề xuất: **Sửa khóa trùng và thứ tự nạp dữ liệu mẫu Docker**.
+Mô tả: **Tạo mã QR riêng, tránh chèn trùng phương thức thanh toán đã có, sắp thứ tự seed theo FK và đồng bộ generator; cập nhật kiểm tra Unicode theo bộ mẫu mới. Không thay đổi schema hoặc dữ liệu nhóm.**
+
+
+## 2026-11-26 — Rà lại Unicode trong backend và dữ liệu Docker
+
+Không có thay đổi schema. Không thêm/sửa bảng, cột, kiểu dữ liệu, NULL/DEFAULT, PK/FK/index hoặc quan hệ ERD trong đợt này. Các cột `BillingDb.CashMovement.Reason` và `BillingDb.ShiftReport.DifferenceReason` đã là `nvarchar(1000) NULL` trong SQL tạo mới và manifest nâng cấp `docker/sql/upgrades/UnicodeText.sql`; không tạo migration mới.
+
+Thay đổi code:
+- `CashMovementService.ValidateReason` và `ShiftReportService.NormalizeReason`: bỏ kiểm tra khả năng biểu diễn CP1252 còn sót từ schema cũ. Giữ nguyên trim, giới hạn 1000 ký tự, từ chối ký tự điều khiển và các kiểm tra quyền/tiền/transaction.
+- Bổ sung test tiếng Việt/Unicode ở service, test đọc lại từ context SQL Server mới, và kiểm tra JSON qua Gateway test host (gRPC giả lập). Không coi Gateway giả lập là Docker toàn luồng.
+- `scripts/Test-UnicodeDockerBootstrap.ps1`: đọc SQL/script tường minh UTF-8, dùng tiền tố Unicode không phụ thuộc encoding file, đặt/khôi phục OutputEncoding; khai báo PowerShell 7 theo môi trường CI hiện có. Windows PowerShell 5.1 bị từ chối trước khi tạo tài nguyên, vì lần chạy thực tế trên 5.1 gặp lỗi xử lý native stderr/cleanup; không tuyên bố hỗ trợ 5.1.
+- README: sửa hướng dẫn cũ còn nói chỉ cho phép CP1252 thành NVARCHAR và yêu cầu nâng cấp database cũ trước khi chạy service.
+
+Khảo sát chỉ đọc trên SQL Server Docker nhóm `backend-sqlserver-1`:
+- Quét 7 database; tìm 20 ô văn bản chứa `?` trên 9 cột. Đây là danh sách ứng viên, không mặc định mọi dấu hỏi đều là dữ liệu hỏng.
+- IdentityDb: Role.RoleName (6), User.FullName (6).
+- RestaurantDb: Restaurant.Address (1), Area.AreaName (1).
+- InventoryDb: Ingredient.IngredientName (1).
+- CatalogDb: Category.CategoryName (1), Item.ItemName (1), OptionGroup.OptionGroupName (1).
+- OrderingDb: KitchenStation.KitchenStationName (2).
+- CustomerDb/BillingDb: không có dấu hỏi tại các cột tên/mô tả/lý do/địa chỉ/ghi chú đã quét; không khẳng định toàn bộ dữ liệu hai database không có vấn đề.
+- Xác minh Role.RoleName và User.FullName trên container hiện tại vẫn là varchar; hex lưu của vai trò kitchen có byte 3F (`B?p`), chứng minh đã mất ký tự trước khi trả API. Các file schema/nâng cấp mới không tự sửa dữ liệu từng bị mất dấu. Chưa nâng cấp hoặc ghi đè database nhóm trong lượt này; không xóa volume, không tự suy đoán tên/người/địa chỉ để phục hồi.
+
+Quét source và cấu hình: 1.395 file văn bản tracked/untracked không bị ignore đều đọc được UTF-8, không phát hiện U+FFFD hoặc mẫu mojibake đã kiểm tra. Quét bổ sung toàn thư mục, kể cả ignored, 1.353 file văn bản dưới 3 MB ngoài .git/bin/obj/node_modules/TestResults/.vs/packages, không phát hiện mẫu tương tự. Hai tập có chồng lặp, không cộng thành tổng file duy nhất. Không in giá trị secret. Không có literal Unicode SQL thiếu tiền tố N trong các file SQL đã quét. Kết quả này không chứng minh mọi chuỗi từng bị biến thành dấu hỏi đều có thể nhận diện tự động.
+
+Kiểm chứng:
+- Trước sửa: 4 ca mới UnicodeReasonIsPreserved/UnicodeDifferenceReasonIsPreserved đều lỗi đúng tại kiểm tra CP1252.
+- Sau sửa bước đầu: 460 test Billing đạt, 0 lỗi, 42 test SQL bỏ qua vì chưa cấp connection; không tính skipped là đạt.
+- `pwsh -NoProfile -File scripts/Test-UnicodeDockerBootstrap.ps1 -VerifyEf`: đạt fresh/repeat, fixture mất dấu VARCHAR, nâng cấp bảo toàn dữ liệu/index/ràng buộc, từ chối dependency không hỗ trợ; 112/112 test EF/SQL Server đạt, 0 skipped. Tài nguyên thử riêng được dọn, không dùng volume nhóm.
+
+- Lượt cuối cấp BILLING_SQL_TEST_CONNECTION tới container SQL Server riêng: 503/503 test Billing đạt, 0 lỗi, 0 skipped; có VietnameseLedgerAndClosingReasonsRoundTripSqlServer đọc lại bằng DbContext mới và Gateway test host với gRPC giả lập. Kết quả: TestResults/Encoding/encoding.trx (artifact không commit).
+- `dotnet build Backend.sln -c Release --no-restore -m:1`: đạt, 0 warning/0 error trong lượt cuối; `git diff --check`: đạt. Chưa build/chạy image Billing mới qua Gateway Docker của nhóm; kiểm chứng HTTP dùng Gateway test host, không gọi là toàn luồng Docker.
+- Toàn bộ container/network/image SQL thử đã dọn. Nhánh data/seed-data-docker, giữ nguyên HEAD 4253d53; thay đổi để review, chưa commit/push.
+
+
+## 2026-11-26 — Sửa xung đột fixture báo cáo với seed Docker mới
+
+Không có thay đổi schema: không đổi bảng/cột, kiểu, NULL/DEFAULT, PK/FK/UNIQUE/CHECK/index hoặc dây ERD. Giữ nguyên UX_CashRegister_Restaurant; không sửa database nhóm hay seed demo một tháng.
+
+- Tái hiện thực tế: bootstrap hiện tại nạp seed demo, sau đó fixture BillingDb.sql chèn quầy gây Msg 2601 tại dòng 5, trùng quầy nhà hàng 20000000-0000-0000-0000-000000000001. Bài test cũ trên snapshot origin/dev trước seed một tháng vẫn đạt 64 HTTP checks.
+- scripts/Test-RestaurantReports.ps1: dùng thư mục fixture seed read-only riêng cho initializer của project Docker thử; bỏ INSERT fixture lần hai, giữ lượt seed tường minh chạy lặp theo marker. Lỗi SQL thêm mã Msg/exit code, chi tiết giữ trong log riêng.
+- Tests/Fixtures/RestaurantReports/IdentityDb.sql (mới): tài khoản/role tổng hợp phục vụ test, độc lập seed demo. RestaurantDb.sql: thêm nhà hàng A và sáu phân công cần cho kiểm thử quyền. Chỉ INSERT dữ liệu thử vào database cô lập, không phải migration/production seed.
+- Không thay fixture BillingDb.sql/OrderingDb.sql/expected.json, không thay backend endpoint/công thức/quyền.
+- Lệnh CI tương đương đã chạy local: pwsh -NoProfile -File scripts/Test-RestaurantReports.ps1 -OutputDirectory TestResults/RestaurantReports. Kết quả 19/19 ca, 64 HTTP checks đạt; 11 Covered/8 Partial; cleanupSucceeded=true. Build lại đủ image từ working tree rồi gọi API qua Gateway Docker thật; không gọi PayOS/Gemini thật. Kết quả TestResults/RestaurantReports/results.json là artifact không commit. Chưa chạy lại GitHub Actions Ubuntu sau sửa.
+- Đã fast-forward nhánh local data/seed-data-docker từ 4253d53 đến commit remote đã có 5876c43 để sửa đúng phiên bản CI; giữ nguyên toàn bộ thay đổi Unicode chưa commit. Không tạo commit mới, không push, không sửa lịch sử.
+
+## 2026-11-26 — Sửa ánh xạ null của khuyến mãi qua Protobuf
+
+Không có thay đổi schema hoặc SQL/ERD: không sửa bảng/cột, kiểu dữ liệu, NULL/DEFAULT, PK/FK/index hay quan hệ. Không đổi contract Protobuf, seed demo, dữ liệu nhóm, quyền trạm bếp hoặc nghiệp vụ đăng nhập.
+
+- `Services/billing_service/Billing.API/GrpcServices/PromotionGrpcService.cs`, Map: chỉ gán ItemRef/CategoryRef khi Guid? có giá trị; nếu null giữ trường optional vắng mặt. Dùng chung cho phản hồi list/detail/create/update/status.
+- `Services/api_gateway/ApiGateway/Controllers/Billing/PromotionController.cs`, Create: áp dụng cùng quy tắc cho request target; tránh ArgumentNullException trước RPC khi tạo theo món/danh mục. Không dùng chuỗi rỗng hoặc Guid.Empty thay thế ID thiếu.
+- `Tests/Billing.Tests/PromotionNullMappingTests.cs`: 8 ca kiểm tra bốn tổ hợp nullable, presence flag Protobuf, JSON null và giá trị ID qua HTTP Gateway cùng gRPC thật trong TestServer; business service giả lập, không coi là test SQL/quyền thực tế. Trước sửa 6 lỗi/2 đạt; sau sửa 8/8 đạt. Luồng kiểm thử HTTP gồm create/list/detail/update/status.
+- `dotnet test Tests/Billing.Tests/Billing.Tests.csproj -c Release --no-restore` với BILLING_SQL_TEST_CONNECTION đến SQL Server Docker riêng: 511/511 đạt, 0 lỗi/0 skipped. TRX tại TestResults/Encoding/encoding.trx (artifact bỏ qua Git). Không dùng database nhóm.
+- `dotnet build Backend.sln -c Release --no-restore -m:1`: đạt, 0 lỗi; 6 cảnh báo CS8618 có sẵn tại Identity.Common/DTOs/UserDTO.cs, không sửa ngoài phạm vi. git diff --check đạt.
+- Kiểm thử Docker cô lập từ working tree và seed demo một tháng: trước sửa GET /api/promotions trả 502 và log ArgumentNullException tại Map; sau sửa Admin/Manager trả 200. POST ba loại Order/Item/Category trả 201, GET detail trả 200 và giữ đúng null/ID. Đăng nhập tài khoản seed hợp lệ trả 200; email seed cũ không tồn tại và mật khẩu sai trả 401. Đây là dữ liệu dev tổng hợp, không chứng minh chính xác credentials mà người dùng đã nhập trên máy khác.
+- Lượt công cụ Docker đầu gửi request trước khi Gateway sẵn sàng nên lỗi ResponseEnded; đã thêm chờ đăng nhập thành công vào công cụ tạm rồi chạy lại đạt. Không sửa production để né lỗi công cụ kiểm thử.
+- Đã dọn container/volume/image của project thử; không cập nhật image/container backend-* đang dùng của nhóm. Không kiểm thử frontend, không commit/push. Vấn đề Admin nhà hàng bị 403 ở GET /api/kitchen-stations được giữ ngoài đợt sửa này.
+
+
+## 2026-11-26 — Bổ sung cấu hình đặt bàn cho Docker
+
+Không có thay đổi schema hoặc SQL/ERD: không thêm/sửa bảng, cột, kiểu dữ liệu, NULL/DEFAULT, khóa/index hoặc quan hệ. Không sửa ReservationAccess, quy trình duyệt/hết hạn, quyền quản trị, Identity hoặc seed. Giữ nguyên các thay đổi Khuyến mãi chưa commit.
+
+- Nguyên nhân đã xác minh: .dockerignore loại appsettings.json, chỉ giữ appsettings.Docker.json. Reservations trước đây chỉ nằm trong file local nên image Docker thiếu toàn bộ section, StaffRoleIds rỗng/các thời lượng bằng 0/ExpirationEnabled=false. Tái hiện bằng image build lại từ source cũ trên project Docker riêng: waiter1 và cashier1 đăng nhập thành công nhưng GET /api/reservations?status=Pending&page=1&pageSize=100 đều trả 403.
+- Services/restaurant_service/Restaurant.API/appsettings.Docker.json: bổ sung đúng giá trị Reservations có sẵn trong appsettings.json: StaffRoleIds=[waiter,cashier], DefaultDurationMinutes=120, DurationMinutesByRestaurant={}, MinimumAdvanceMinutes=30, MaximumAdvanceDays=30, HoldBeforeMinutes=30, HoldAfterMinutes=30, ExpirationEnabled=true, ExpirationIntervalSeconds=30, ExpirationBatchSize=100. Không đưa cấu hình local/secret vào image hoặc thay .dockerignore.
+- Tests/Restaurant.Tests/ReservationDockerConfigurationTests.cs (mới): chỉ nạp file Docker, không kế thừa appsettings.json, kiểm tra quyền và toàn bộ thời lượng/hết hạn. Trước sửa 2/2 lỗi. Sau sửa nằm trong bộ Restaurant.Tests: 207 đạt, 0 lỗi, 52 skipped do thiếu điều kiện môi trường của các bài tích hợp khác (không tính skipped là đạt). Không cố chạy bộ ReservationSqlServerTests dùng IntegratedSecurity bằng connection SA Docker.
+- Kiểm thử qua Gateway Docker thật với image build từ working tree, SQL Server và seed dev riêng: waiter1/cashier1 đều 200; khi không có Pending thì items=[]/totalCount=0. Thêm một Pending của nhà hàng A và một Pending của nhà hàng B vào database thử, xác minh từng tài khoản chỉ nhận đúng bản ghi A (totalCount=1), lọc restaurantId B=403, thời gian không có dữ liệu=200/rỗng. Thu hồi phân công waiter trong fixture trả 403; phục hồi trước bước tiếp theo. Nhà hàng B và khu vực thử chỉ phục vụ kiểm chứng, không sửa seed thật hoặc database nhóm.
+- Đọc lại cấu hình trong container đã build xác nhận toàn bộ tham số. Worker thật xử lý fixture quá hạn duyệt thành Expired, quá hạn đến thành NoShow, giữ Pending tương lai. Đây là SQL/Docker thật, không phải worker giả lập.
+- dotnet test Tests/Restaurant.Tests/Restaurant.Tests.csproj -c Release --no-restore: 207 passed/0 failed/52 skipped. dotnet build Backend.sln -c Release --no-restore -m:1: đạt, 0 warning/0 error ở lượt cuối; git diff --check đạt.
+- Tài nguyên thử đã dọn. Không thay thế container backend-restaurant-1 đang dùng/image thử nghiệm của nhóm; khi áp dụng phải build/recreate service restaurant bằng source mới với bộ env/Compose đang sử dụng. Không xóa volume, không thay mật khẩu/quyền dữ liệu người dùng và chưa commit/push. Chưa chạy mobile hoặc GitHub Actions sau sửa.
+
+
+## 2026-11-26 — Khách đặt bàn không cần chọn khu vực
+
+Nhánh backend: fix/reservation-waiter-table-selection, tạo từ origin/dev (6f343df). Không commit/push. Chỉ Restaurant và hợp đồng/Gateway/test cần thiết; không sửa frontend, Identity, Ordering, Billing hoặc nghiệp vụ thanh toán.
+
+| Database/bảng | Thay đổi thực tế | NULL/DEFAULT | Khóa/index/ERD | File và trạng thái |
+| --- | --- | --- | --- | --- |
+| RestaurantDb.dbo.Reservation (bảng có sẵn) | RequestedAreaId: uniqueidentifier NOT NULL -> uniqueidentifier NULL | Không thêm DEFAULT; không sửa giá trị cũ | Giữ FK_Reservation_RequestedArea tới Area.AreaId, IX_Reservation_RequestedAreaId và PK/khóa khác. Mỗi Reservation có 0..1 Area; mỗi Area có 0..n Reservation. Không thêm dây/FK xuyên DB. | docker/sql/schema/RestaurantDb.sql; docker/sql/upgrades/RestaurantReservationOptionalArea.sql; docker/sql/init.sh. Đã kiểm tra LocalDB/Docker riêng, chưa áp dụng DB nhóm. |
+
+Repo SQL riêng D:/LEARN/Doan-new/Database-SQLServer: cập nhật đúng cột RequestedAreaId ở RestaurantDb.sql và thêm upgrades/RestaurantReservationOptionalArea.sql đồng nội dung. Repo này đã có nhiều thay đổi chưa commit từ trước; giữ nguyên chúng, không gom/untrack/commit hoặc đổi nhánh main của repo SQL.
+
+Database First: sửa creation/upgrade trước; dựng schema cũ trên LocalDB cô lập, áp dụng upgrade hai lần; xác minh dữ liệu RequestedAreaId cũ còn nguyên, FK trusted và index còn nguyên, chèn được Pending mới với null. Scaffold bằng EF Core 8.0.24 vào thư mục tạm, chỉ nhập Guid? của Reservation và relationship optional vào DbContext, giữ các tùy chỉnh mô hình hiện có. Fresh Docker và initializer chạy lặp cũng đạt. Không thêm bảng/cột khác hoặc sửa seed demo.
+
+DTO Create/response RequestedAreaId nhận null; Protobuf đổi hai trường cùng số hiệu 2 (create) và 16 (response) sang optional, không đổi route/field number. Đầu vào cũ được giữ để tương thích nhưng không dùng khi tạo; Pending mới luôn chưa có khu vực/bàn. Tại confirm/update, sau khi khóa và kiểm tra bàn hợp lệ, lấy RequestedAreaId từ AreaId của bàn nhân viên chọn trong cùng transaction. Giữ các bàn trong cùng khu vực, cùng nhà hàng, kiểm tra sức chứa/lịch và quyền cũ. Không cho guest tự xếp bàn hoặc sửa status/endAt.
+
+Kiểm chứng đã chạy:
+- Bộ Restaurant.Tests: 209 passed/0 failed/52 skipped; gồm hai test mới Gateway -> gRPC -> Restaurant BLL -> SQLite, Identity giả lập, kiểm tra không có khu vực vẫn tạo được và waiter chọn bàn/check-in, bàn khác nhà hàng hoặc nhóm bàn khác khu vực bị chặn, không lưu dở dang và chống duyệt lặp.
+- Đã thử riêng 6 test SQL cũ bằng LocalDB: bị chặn ở bước fixture tạo layout, vì fixture cấu hình admin là quản trị toàn hệ thống trong khi LayoutManagementAccess hiện chỉ cho admin/manager nhà hàng. Chưa tới thao tác reservation; không coi các ca này đã đạt hoặc coi đó là lỗi mới của chức năng. Không nới quyền production để làm test xanh.
+- Docker Linux containers riêng, image từ working tree + SQL Server thật + seed dev: POST ẩn danh không requestedAreaId trả 201 Pending/null ở cả A và B (B không có khu vực; giờ mở cửa của B được bổ sung chỉ trong fixture). Waiter thấy đúng Pending của A, không thấy B; cashier đọc được Pending; duyệt B hoặc Admin nhà hàng duyệt đều 403. Hai request duyệt A cùng lúc trả 200 và 409; DB chỉ có một lần xếp bàn, khu vực suy ra đúng từ bàn. Initializer chạy lần hai đạt.
+- Có hai lần công cụ tạm bị chặn: Docker Engine dừng (đã khởi động Docker Desktop lại, không reset volume) và lỗi cú pháp TimeZoneInfo trong harness (đã sửa harness, không sửa production để né lỗi). Lượt Docker cuối đạt và đã dọn container/volume/image riêng.
+- Chưa áp dụng upgrade/recreate bộ container backend-* đang dùng; chưa kiểm thử frontend/mobile hoặc GitHub Actions sau sửa. Hướng dẫn request, deploy và review ở docs/restaurant-management.md.
+
+
+Kết quả cuối toàn solution: `dotnet build Backend.sln -c Release --no-restore -m:1` đạt 0 warning/0 error; `dotnet test Backend.sln -c Release --no-build --no-restore --logger trx --results-directory TestResults/ReservationAreaSelection` đạt 1.524 test/0 lỗi, 107 skipped trên 9 project (không tính skipped là đạt). TRX là artifact bị ignore. Không ghi đè các kết quả thử riêng 6 ca SQL cũ bị lỗi fixture đã nêu ở trên.
+
+Danh sách file backend của đợt này:
+- Contracts/Protos/restaurant.proto: optional presence và giữ số hiệu field.
+- Services/api_gateway/ApiGateway/Controllers/RestaurantManagement/ReservationController.cs: không gửi khu vực khi tạo; đọc response null an toàn.
+- Services/api_gateway/ApiGateway/DTOs/Restaurant/CreateReservationDto.cs; ReservationDto.cs: nullable DTO, giữ input cũ chỉ để tương thích.
+- Services/restaurant_service/Restaurant.API/GrpcServices/ReservationGrpcService.cs: bỏ yêu cầu area trên create và ánh xạ optional response.
+- Services/restaurant_service/Restaurant.BLL/Implements/ReservationService.cs: tiếp nhận Pending chưa có khu vực, xếp khu vực từ bàn waiter chọn khi confirm/update.
+- Services/restaurant_service/Restaurant.Common/DTOs/CreateReservationDto.cs; ReservationDto.cs: đồng bộ nullable.
+- Services/restaurant_service/Restaurant.DAL/Models/Reservation.cs; RestaurantDbContext.cs: phần model/quan hệ optional từ scaffold.
+- Tests/Restaurant.Tests/ReservationFlowTests.cs: cập nhật kỳ vọng không để input khu vực cũ gán Pending.
+- Tests/Restaurant.Tests/ReservationAreaSelectionFlowTests.cs: hai ca Gateway mới cho luồng không khu vực và waiter xếp bàn/check-in.
+- docker/sql/schema/RestaurantDb.sql; docker/sql/upgrades/RestaurantReservationOptionalArea.sql; docker/sql/init.sh: creation/upgrade bảo toàn dữ liệu và Docker tự nâng cấp.
+- docs/database-change-log.md; docs/restaurant-management.md: SQL/ERD, request frontend, triển khai và hướng dẫn review Gemini.
+
+Tên commit đề xuất: **Cho phép khách đặt bàn không cần chọn khu vực**. Mô tả: **Lưu Pending chưa xếp bàn, để waiter chọn bàn/khu vực khi duyệt; đồng bộ DTO/Protobuf, SQL nâng cấp và kiểm thử Gateway/Docker.** Chưa thực hiện commit.
+
+
+## 2026-11-26 — Chỉ nhận đặt bàn trong ngày hiện tại
+
+Đây là quyết định mới thay giới hạn đặt trước 30 ngày đã ghi ở các mục lịch sử. Riêng lần điều chỉnh này không có thay đổi schema/SQL/ERD; giữ các thay đổi nullable RequestedAreaId của đợt trước, không thay dữ liệu cũ hoặc repo SQL riêng thêm lần nữa.
+
+- ReservationRules.Window: nhận TimeZone từ nhà hàng do backend truy vấn, so sánh ngày địa phương của StartAt đã chuẩn hóa UTC với ngày hiện tại của chính nhà hàng; không dùng ngày máy chủ/client và không dùng cửa sổ 24 giờ. Giữ tối thiểu 30 phút và kiểm tra giờ mở cửa/thời lượng. GetTimeZone được dùng chung cho kiểm tra ngày và giờ mở cửa; cấu hình timezone sai vẫn lỗi 503 có kiểm soát.
+- ReservationService.Create/Update/GetAvailability lấy timezone từ nhà hàng và dùng quy tắc chung. Đổi lịch được kiểm lại sau khi khóa bàn như trước; lỗi không sửa lịch đã lưu. Không tự hủy/xóa/đổi lịch các bản ghi tương lai cũ; đọc/duyệt các yêu cầu cũ không bị thêm quy tắc mới ngoài phạm vi tạo/đổi lịch/preview.
+- Bỏ MaximumAdvanceDays ở ReservationSettings và cả appsettings.json/appsettings.Docker.json, không sửa .dockerignore hoặc đưa secret vào cấu hình Docker.
+- ReservationSameDayFlowTests: 6 ca HTTP Gateway/gRPC/TestServer, Identity giả lập/SQLite/clock cố định; kiểm tra ngày Việt Nam, Los Angeles, Honolulu, ngày UTC khác nhưng ngày nhà hàng giống, ngày UTC giống nhưng ngày nhà hàng khác và offset client khác. Trước sửa 3 lỗi/3 đạt; sau sửa toàn bộ đạt. Cập nhật test biên đặt trước 30 ngày thành từ chối, giữ ca 29 phút từ chối/30 phút chấp nhận; thêm kiểm tra PUT ngày mai thất bại và lịch cũ còn nguyên trong ReservationAreaSelectionFlowTests. ReservationDockerConfigurationTests cập nhật theo cấu hình không còn MaximumAdvanceDays.
+- Bộ Restaurant.Tests: 215 passed/0 failed/52 skipped (skipped không phải đã kiểm chứng). Build solution đạt 0 warning/0 error ở lượt cuối. Lệnh và kết quả toàn solution bổ sung bên dưới sau khi hoàn tất.
+- Docker riêng build từ working tree + SQL Server thật: tạo hôm nay 201 Pending/null, ngày hôm qua/ngày mai/sau 30 ngày đều 400; GET availability ngày mai 400; PUT đổi lịch ngày mai 400, GET lại giữ đúng StartAt đã lưu; waiter/cashier và đồng thời 200+409 vẫn đạt. Fixture dùng múi giờ UTC và giờ mở cửa hợp lệ để có khung giờ thử theo đồng hồ thật, thêm bàn thử không có lịch seed; không sửa dữ liệu nhóm. Kiểm chứng timezone/qua nửa đêm dùng clock cố định trong TestServer nêu trên. Tài nguyên thử đã dọn.
+- Chưa recreate bộ container chính hoặc kiểm thử frontend/mobile/GitHub Actions. Không commit/push; giữ nguyên nhánh fix/reservation-waiter-table-selection và các thay đổi chưa commit của yêu cầu không chọn khu vực.
+
+
+Kết quả cuối: dotnet test Backend.sln -c Release --no-build --no-restore --logger trx --results-directory TestResults/ReservationSameDay đạt 1.530 passed/0 failed/107 skipped trên 9 project; không tính skipped là đạt. git diff --check đạt. Các file bổ sung của phần giới hạn ngày: ReservationRules.cs, ReservationSettings.cs, hai appsettings của Restaurant, ReservationSameDayFlowTests.cs, cập nhật ReservationDockerConfigurationTests/ReservationFlowTests/ReservationAreaSelectionFlowTests và hai tài liệu hiện có. Không sửa thêm service khác hoặc SQL.
+
+## Hồ sơ đăng ký nhà hàng
+
+- `RestaurantDb.RestaurantRegistration` lưu mã hồ sơ, email người nộp, loại tài khoản, thông tin tạo nhà hàng dưới dạng JSON, hai mã tài nguyên Cloudinary, trạng thái, thời điểm nộp và thông tin duyệt.
+- `RegistrationId` là khóa chính. `RestaurantId` là khóa ngoại nội bộ đến `Restaurant` và có chỉ mục duy nhất lọc trên giá trị khác NULL. Một hồ sơ tạo tối đa một nhà hàng. `ApplicantUserRef` có chỉ mục duy nhất. `ApplicantUserRef` và `ReviewedByRef` tham chiếu logic đến `IdentityDb.User`. Hai mã tài nguyên là tham chiếu đến Cloudinary.
+- Chỉ mục `IX_RestaurantRegistration_Review` phục vụ danh sách theo trạng thái và thời điểm nộp. Ràng buộc CHECK xác thực JSON và các cột liên quan đến trạng thái `Pending`, `Provisioning`, `Approved`.
+- Schema tạo mới ở `docker/sql/schema/RestaurantDb.sql`. Script `docker/sql/upgrades/RestaurantRegistration.sql` được chạy trong Docker bootstrap và có thể chạy lại. Các bảng và bản ghi hiện có được giữ nguyên.
+
+## Nâng cấp schema khi chạy lại Docker trên volume cũ
+
+- OrderingDb. Bổ sung vào `CancellationRequest` các cột `Source varchar(20) NOT NULL DEFAULT ('Customer')`, `DecidedAt datetime NULL`, `DecisionReason nvarchar(1000) NULL` và chỉ mục duy nhất `UX_CancellationRequest_PendingItem` cho yêu cầu Pending. Chuyển `Reason` cũ từ varchar sang nvarchar. Dữ liệu dài hơn 1.000 ký tự được giữ kiểu nvarchar(max) để tránh cắt nội dung. Script dừng nếu đã tồn tại nhiều yêu cầu Pending trên cùng một món.
+- OrderingDb tạo `TableTransfer` và RestaurantDb tạo `TableTransferSession` cùng hai chỉ mục tra cứu phiên nguồn và đích theo trạng thái, đúng schema tạo mới. RestaurantDb cũng tạo `StaffTransferReceipt` với khóa chính `StaffTransferReceiptId` và chạy lại script `NotificationOutbox.sql` có sẵn để tạo outbox cùng các chỉ mục. Các nâng cấp này dùng lại cấu trúc và quan hệ của schema hiện hành.
+- Docker chạy các script trước khi kiểm tra schema. Scripts thêm phần còn thiếu và có thể chạy lại trên database đã nâng cấp.

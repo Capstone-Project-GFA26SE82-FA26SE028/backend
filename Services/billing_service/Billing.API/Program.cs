@@ -24,13 +24,16 @@ builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationGrpc.
 builder.Services.AddHostedService<RestaurantIsolation.NotificationOutboxWorker<Billing.DAL.Models.BillingDbContext>>();
 
 var app = builder.Build();
+app.MapGrpcService<Billing.API.GrpcServices.TableTransferBillingGrpcService>();
 
 app.MapGrpcService<CashRegisterGrpcService>();
 app.MapGrpcService<CashShiftGrpcService>();
 app.MapGrpcService<BillGrpcService>();
 app.MapGrpcService<ShiftReportGrpcService>();
 app.MapGrpcService<PaymentGrpcService>();
+app.MapGrpcService<PaymentCollectionGrpcService>();
 app.MapGrpcService<PaymentSettlementGrpcService>();
+app.MapGrpcService<GuestReceiptGrpcService>();
 app.MapGrpcService<CashHandoverGrpcService>();
 app.MapGrpcService<PayOsPaymentGrpcService>();
 app.MapGrpcService<OnlinePaymentGrpcService>();
@@ -38,8 +41,11 @@ app.MapGrpcService<PaymentProviderConfigGrpcService>();
 app.MapGrpcService<PaymentWebhookGrpcService>();
 app.MapGrpcService<CashMovementGrpcService>();
 app.MapGrpcService<BillCheckoutGrpcService>();
+app.MapGrpcService<PromotionGrpcService>();
+app.MapGrpcService<VoucherGrpcService>();
 app.MapGrpcService<PaymentSubmissionGrpcService>();
 app.MapGrpcService<TaxFeePolicyGrpcService>();
+app.MapGrpcService<RestaurantReportGrpcService>();
 
 app.MapGet("/health/live", () =>
 {

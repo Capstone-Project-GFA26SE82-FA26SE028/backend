@@ -3,6 +3,7 @@ syntax = "proto3";
 message GuestJoinRequest {
   string table_session_id = 1;
   string phone_or_code = 2;
+  optional string customer_id = 3;
 }
 
 message GuestAccessRequest {
@@ -15,20 +16,57 @@ message GuestAccessReply {
   string expires_at = 2;
   string token = 3;
   string guest_access_id = 4;
+  optional string customer_id = 5;
+  optional string customer_name = 6;
+  optional int32 available_points = 7;
+  optional string loyalty_tier_name = 8;
+}
+
+message GuestReceiptAccessReply {
+  string table_session_id = 1;
+  string restaurant_id = 2;
+  string session_status = 3;
+  optional string closed_at = 4;
+  optional string customer_id = 5;
 }
 
 service GuestAccessGrpc {
   rpc Join(GuestJoinRequest) returns (GuestAccessReply);
   rpc GetMe(GuestAccessRequest) returns (GuestAccessReply);
+  rpc VerifyReceiptAccess(GuestAccessRequest) returns (GuestReceiptAccessReply);
 }
 
 service BillingSessionGrpc {
   rpc GetById(BillingSessionRequest) returns (BillingSessionReply);
+  rpc GetDisplays(BillingSessionDisplayRequest) returns (BillingSessionDisplayReply);
 }
 message BillingSessionRequest { string table_session_id = 1; }
-message BillingSessionReply { string table_session_id = 1; string restaurant_id = 2; }
+message BillingSessionReply {
+  string table_session_id = 1;
+  string restaurant_id = 2;
+  optional string customer_ref = 3;
+}
+message BillingSessionDisplayRequest {
+  string restaurant_id = 1;
+  repeated string table_session_ids = 2;
+}
+message BillingTableDisplayInfo {
+  string table_id = 1;
+  string table_code = 2;
+  string area_id = 3;
+  string area_name = 4;
+}
+message BillingSessionDisplayInfo {
+  string table_session_id = 1;
+  string restaurant_id = 2;
+  int32 party_size = 3;
+  string opened_at = 4;
+  repeated BillingTableDisplayInfo tables = 5;
+}
+message BillingSessionDisplayReply { repeated BillingSessionDisplayInfo items = 1; }
 
 service RestaurantAccessGrpc {
+  rpc GetReportContext(CurrentRestaurantScopeRequest) returns (RestaurantReportContextReply);
   rpc GetCurrentScope(CurrentRestaurantScopeRequest) returns (CurrentRestaurantScopeReply);
   rpc ResolveDataScope(RestaurantDataScopeRequest) returns (RestaurantDataScopeReply);
 }
@@ -97,12 +135,22 @@ message RestaurantInfo {
 }
 message RestaurantPage { repeated RestaurantInfo items = 1; int32 total_count = 2; int32 page = 3; int32 page_size = 4; }
 service RestaurantGrpc {
+  rpc UploadLogo(RestaurantLogoUploadRequest) returns (RestaurantLogoUploadReply);
   rpc GetNames(RestaurantNamesRequest) returns (RestaurantNamesReply);
   rpc Browse(ListRequest) returns (RestaurantPage);
   rpc GetAll(ListRequest) returns (RestaurantPage);
   rpc GetById(IdRequest) returns (RestaurantInfo);
   rpc Create(RestaurantInfo) returns (RestaurantInfo);
   rpc Update(RestaurantInfo) returns (RestaurantInfo);
+}
+
+message RestaurantLogoUploadRequest {
+  string restaurant_id = 1;
+  bytes image = 2;
+}
+
+message RestaurantLogoUploadReply {
+  string logo_url = 1;
 }
 
 message AreaInfo {
@@ -146,7 +194,19 @@ message ServiceTableInfo {
   repeated string open_session_ids = 7;
 }
 message ServiceTablePage { repeated ServiceTableInfo items = 1; int32 total_count = 2; int32 page = 3; int32 page_size = 4; }
+message TableCodeListRequest {
+  optional string restaurant_id = 1;
+  repeated string table_ids = 2;
+}
+message TableCodeInfo {
+  string table_id = 1;
+  string table_code = 2;
+}
+message TableCodeListReply {
+  repeated TableCodeInfo items = 1;
+}
 service TableGrpc {
+  rpc GetDisplayCodes(TableCodeListRequest) returns (TableCodeListReply);
   rpc GetServiceTables(ListRequest) returns (ServiceTablePage);
   rpc GetAll(ListRequest) returns (TablePage);
   rpc GetById(IdRequest) returns (TableInfo);
@@ -190,12 +250,16 @@ message TableSessionScanReply {
   string status = 6;
   string opened_at = 7;
   bool is_new_session = 8;
+  string restaurant_name = 9;
+  string area_name = 10;
+  optional string logo_url = 11;
 }
 service TableSessionGrpc {
   rpc OpenForWaiter(IdRequest) returns (TableSessionScanReply);
   rpc Scan(QrTokenRequest) returns (TableSessionScanReply);
   rpc GetForOrdering(OrderSessionRequest) returns (OrderSessionReply);
   rpc GetForServing(IdRequest) returns (OrderSessionReply);
+  rpc CloseEmptySession(IdRequest) returns (google.protobuf.Empty);
 }
 
 message OrderSessionRequest {
@@ -227,7 +291,8 @@ service ReservationGrpc {
 
 message CreateReservationRequest {
   string restaurant_id = 1;
-  string requested_area_id = 2;
+  // Legacy input kept for wire compatibility; ignored on create. Staff select the area on confirmation.
+  optional string requested_area_id = 2;
   string contact_name = 3;
   string phone = 4;
   int32 party_size = 5;
@@ -267,7 +332,8 @@ message ReservationInfo {
   optional string table_session_id = 13;
   repeated string assigned_table_ids = 14;
   string restaurant_id = 15;
-  string requested_area_id = 16;
+  // Absent for new Pending requests; populated from the tables selected by staff.
+  optional string requested_area_id = 16;
   optional string confirmed_at = 17;
   optional string cancelled_at = 18;
   optional string cancelled_by_ref = 19;
@@ -432,7 +498,10 @@ message PaymentServiceRequestPage {
 }
 
 message RestaurantNamesRequest { repeated string restaurant_ids = 1; }
-message RestaurantNamesReply { map<string, string> names = 1; }
+message RestaurantNamesReply {
+  map<string, string> names = 1;
+  map<string, string> logo_urls = 2;
+}
 
 service StaffTransferReceiptGrpc {
   rpc Apply(StaffAssignmentTransferRequest) returns (StaffAssignmentTransferReply);
@@ -444,3 +513,54 @@ message StaffAssignmentTransferRequest {
   string target_restaurant_id = 4;
 }
 message StaffAssignmentTransferReply { string status = 1; string message = 2; }
+
+service TableTransferSessionGrpc {
+  rpc Prepare(TableTransferSessionRequest) returns (TableTransferSessionReply);
+  rpc Finish(TableTransferFinishRequest) returns (TableTransferSessionReply);
+  rpc Get(TableTransferFinishRequest) returns (TableTransferSessionReply);
+}
+message TableTransferSessionRequest { string payload = 1; }
+message TableTransferFinishRequest { string operation_id = 1; bool abort = 2; }
+message TableTransferSessionReply { string payload = 1; }
+
+message RestaurantReportContextReply {
+  string restaurant_id = 1;
+  string time_zone = 2;
+}
+
+service RestaurantRegistrationGrpc {
+  rpc Create(RestaurantRegistrationCreateRequest) returns (RestaurantRegistrationReceipt);
+  rpc GetAll(RestaurantRegistrationListRequest) returns (RestaurantRegistrationPage);
+  rpc GetById(IdRequest) returns (RestaurantRegistrationInfo);
+  rpc GetDocument(RestaurantRegistrationDocumentRequest) returns (RestaurantRegistrationDocument);
+  rpc Approve(IdRequest) returns (RestaurantRegistrationReceipt);
+}
+message RestaurantRegistrationCreateRequest {
+  string registration_id = 1;
+  RestaurantInfo restaurant = 2;
+  string email = 3;
+  string password = 4;
+  string full_name = 5;
+  string phone_number = 6;
+  bytes business_certificate_image = 7;
+  bytes food_safety_certificate_image = 8;
+  bytes logo_image = 9;
+}
+message RestaurantRegistrationReceipt {
+  string registration_id = 1;
+  string status = 2;
+  optional string restaurant_id = 3;
+}
+message RestaurantRegistrationListRequest { int32 page = 1; int32 page_size = 2; optional string status = 3; }
+message RestaurantRegistrationInfo {
+  RestaurantRegistrationReceipt receipt = 1;
+  RestaurantInfo restaurant = 2;
+  string email = 3;
+  string submitted_at = 4;
+  optional string reviewed_at = 5;
+  optional string reviewed_by = 6;
+  string applicant_user_id = 7;
+}
+message RestaurantRegistrationPage { repeated RestaurantRegistrationInfo items = 1; int32 total_count = 2; }
+message RestaurantRegistrationDocumentRequest { string registration_id = 1; string kind = 2; }
+message RestaurantRegistrationDocument { bytes bytes = 1; string content_type = 2; }

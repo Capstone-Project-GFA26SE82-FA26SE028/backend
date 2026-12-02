@@ -8,7 +8,7 @@ using Identity.Common.DTOs;
 
 namespace Identity.API.GrpcServices;
 
-public sealed class UserGrpcService(IUserService users, IRoleService roles, IConfiguration? configuration = null) : UserGrpc.UserGrpcBase
+public sealed partial class UserGrpcService(IUserService users, IRoleService roles, IConfiguration? configuration = null) : UserGrpc.UserGrpcBase
 {
     public override async Task<UserListReply> GetStaffProfiles(StaffProfilesRequest request, ServerCallContext context)
     {
@@ -163,6 +163,11 @@ public sealed class UserGrpcService(IUserService users, IRoleService roles, ICon
         if (user.RestaurantName is not null)
         {
             info.RestaurantName = user.RestaurantName;
+        }
+
+        if (user.RestaurantLogoUrl is not null)
+        {
+            info.RestaurantLogoUrl = user.RestaurantLogoUrl;
         }
 
         if (user.FullName is not null)

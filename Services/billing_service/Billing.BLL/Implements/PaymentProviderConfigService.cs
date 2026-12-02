@@ -13,7 +13,7 @@ namespace Billing.BLL.Implements;
 
 public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepository repository,
     IUnitOfWork work, IBillingAccess access, RestaurantDataScope scope, IPaymentProviderSecrets secrets,
-    IOptions<PaymentProviderConfigurationSettings> settings) : IPaymentProviderConfigService
+    IOptions<PaymentProviderConfigurationSettings> settings, IPayOsTestClient testClient) : IPaymentProviderConfigService
 {
     public async Task<PayOsConfigurationDTO> GetById(Guid restaurantId, CancellationToken ct)
     {
@@ -24,23 +24,30 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
     public async Task<PayOsConfigurationDTO> Update(Guid restaurantId, SavePayOsConfigurationDTO request, CancellationToken ct)
     {
         await Authorize(restaurantId, ct);
-        if (!Token(request.ClientId, 255) || !Token(request.ApiKey, 512) || !Token(request.ChecksumKey, 512)
-            || !Https(request.ReturnUrl) || !Https(request.CancelUrl))
+        var returnUrl = string.IsNullOrWhiteSpace(request.ReturnUrl)
+            ? "http://localhost:5173/payment/success"
+            : request.ReturnUrl;
+        var cancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl)
+            ? "http://localhost:5173/payment/cancel"
+            : request.CancelUrl;
+
+        if (!Token(request.ClientId, 255) || !Https(returnUrl) || !Https(cancelUrl))
         {
-            throw new BillingException(400, "Vui lòng nhập Client ID, API Key, Checksum Key và đường dẫn HTTPS return, cancel hợp lệ.");
+            throw new BillingException(400, "Vui lòng nhập Client ID và đường dẫn return, cancel hợp lệ.");
         }
 
         var webhook = Webhook(restaurantId);
         return await work.ExecuteInTransactionAsync(async () =>
         {
             var configuration = await repository.GetByRestaurantAsync(restaurantId, ct);
-            if (configuration is not null && configuration.ClientId != request.ClientId)
-            {
-                throw new BillingException(409, "Không thể đổi Client ID của kênh đã cấu hình vì các giao dịch cũ vẫn thuộc kênh đó. Có thể cập nhật khóa của cùng kênh.");
-            }
 
             if (configuration is null)
             {
+                if (!Token(request.ApiKey, 512) || !Token(request.ChecksumKey, 512))
+                {
+                    throw new BillingException(400, "Vui lòng nhập đầy đủ API Key và Checksum Key khi cấu hình lần đầu.");
+                }
+
                 configuration = new PaymentProviderConfig
                 {
                     PaymentProviderConfigId = Guid.NewGuid(),
@@ -51,18 +58,60 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
             }
 
             configuration.ClientId = request.ClientId;
-            configuration.SecretReference = secrets.Protect(restaurantId, new PayOsCredentials
+
+            if (!string.IsNullOrWhiteSpace(request.ApiKey) && !string.IsNullOrWhiteSpace(request.ChecksumKey))
             {
-                ApiKey = request.ApiKey,
-                ChecksumKey = request.ChecksumKey
-            });
-            configuration.ReturnUrl = request.ReturnUrl;
-            configuration.CancelUrl = request.CancelUrl;
+                if (!Token(request.ApiKey, 512) || !Token(request.ChecksumKey, 512))
+                {
+                    throw new BillingException(400, "API Key hoặc Checksum Key không hợp lệ.");
+                }
+
+                configuration.SecretReference = secrets.Protect(restaurantId, new PayOsCredentials
+                {
+                    ApiKey = request.ApiKey,
+                    ChecksumKey = request.ChecksumKey
+                });
+            }
+            configuration.ReturnUrl = returnUrl;
+            configuration.CancelUrl = cancelUrl;
             configuration.WebhookUrl = webhook;
             configuration.Enabled = request.Enabled;
             configuration.IsVerified = false;
             return Map(restaurantId, configuration);
         }, IsolationLevel.Serializable, ct);
+    }
+
+    public async Task<PayOsProviderResult> TestQr(Guid restaurantId, TestPayOsConfigurationDTO request, CancellationToken ct)
+    {
+        await Authorize(restaurantId, ct);
+
+        var clientId = request.ClientId.Trim();
+        var apiKey = request.ApiKey.Trim();
+        var checksumKey = request.ChecksumKey.Trim();
+        var hasNewCredentials = clientId.Length > 0 || apiKey.Length > 0 || checksumKey.Length > 0;
+        if (request.UseSavedConfiguration && hasNewCredentials)
+        {
+            throw new BillingException(400, "Chọn cấu hình đã lưu hoặc nhập bộ khóa mới để kiểm tra.");
+        }
+
+        if (!hasNewCredentials)
+        {
+            var saved = await repository.GetByRestaurantAsync(restaurantId, ct)
+                ?? throw new BillingException(409, "Nhà hàng chưa cấu hình PayOS. Vui lòng nhập đủ Client ID, API Key và Checksum Key.");
+            var credentials = secrets.Unprotect(restaurantId, saved.SecretReference);
+            return await testClient.CreateTestAsync(saved.ClientId, credentials, saved.ReturnUrl, saved.CancelUrl, ct);
+        }
+
+        if (!Token(clientId, 255) || !Token(apiKey, 512) || !Token(checksumKey, 512))
+        {
+            throw new BillingException(400, "Vui lòng cung cấp đầy đủ Client ID, API Key và Checksum Key hợp lệ.");
+        }
+
+        return await testClient.CreateTestAsync(clientId, new PayOsCredentials
+        {
+            ApiKey = apiKey,
+            ChecksumKey = checksumKey
+        }, "http://localhost:5173/payment/success", "http://localhost:5173/payment/cancel", ct);
     }
 
     private async Task Authorize(Guid restaurantId, CancellationToken ct)
@@ -83,7 +132,10 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
 
     private string Webhook(Guid restaurantId)
     {
-        var baseUrl = settings.Value.WebhookBaseUrl.TrimEnd('/');
+        var rawBase = string.IsNullOrWhiteSpace(settings.Value.WebhookBaseUrl)
+            ? "http://localhost:5000"
+            : settings.Value.WebhookBaseUrl;
+        var baseUrl = rawBase.TrimEnd('/');
         if (!Https(baseUrl) || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
             || uri.Query.Length > 0 || uri.Fragment.Length > 0)
         {
@@ -115,6 +167,7 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
     private static bool Https(string value)
     {
         return value.Length <= 1900 && Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0;
+            && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+            && uri.UserInfo.Length == 0;
     }
 }

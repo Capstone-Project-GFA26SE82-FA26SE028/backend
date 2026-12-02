@@ -1,16 +1,45 @@
 using Microsoft.EntityFrameworkCore;
 using Ordering.DAL.Interfaces;
 using Ordering.DAL.Models;
+using Ordering.Common.DTOs;
 
 namespace Ordering.DAL.Implements;
 
 public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
 {
+    public Task<List<Order>> GetForTransferAsync(Guid sessionId, CancellationToken ct)
+    {
+        return Details(db.Orders.Where(order => order.TableSessionRef == sessionId))
+            .OrderBy(order => order.OrderId).ToListAsync(ct);
+    }
+    public async Task<List<OrderReportSnapshotDTO>> GetReportItemsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
+    {
+        // One SQL statement keeps order/item/cancellation snapshots consistent without a network-held transaction.
+        var values = await db.Orders.AsNoTracking()
+            .Where(value => value.RestaurantRef == restaurantId && orderIds.Contains(value.OrderId))
+            .Include(value => value.OrderItems).ThenInclude(value => value.OrderItemOptions)
+            .Include(value => value.OrderItems).ThenInclude(item => item.KitchenTasks)
+            .AsSingleQuery().ToListAsync(ct);
+        return values.Select(order => new OrderReportSnapshotDTO(order.OrderId, order.Channel, order.Status,
+            order.OrderItems.Select(item => new OrderReportItemDTO(item.OrderItemId, item.ItemRef,
+                item.NameSnapshot, item.UnitPriceSnapshot, item.Quantity, item.CancelledQuantity, item.Status,
+                item.OrderItemOptions.Select(option => new OrderReportOptionDTO(option.OptionRef,
+                    option.NameSnapshot, option.Quantity, option.ExtraPriceSnapshot)).ToArray(), item.GetCookingCost())).ToArray())).ToList();
+    }
+
+    public Task<List<OrderReportChannelDTO>> GetReportChannelsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
+    {
+        return db.Orders.AsNoTracking()
+            .Where(value => value.RestaurantRef == restaurantId && orderIds.Contains(value.OrderId))
+            .Select(value => new OrderReportChannelDTO(value.OrderId, value.Channel)).ToListAsync(ct);
+    }
+
     public Task<List<Order>> GetForBillingAsync(Guid sessionId, CancellationToken ct)
     {
         return db.Orders.AsNoTracking().Where(order => order.TableSessionRef == sessionId)
             .Include(order => order.OrderItems).ThenInclude(item => item.OrderItemOptions)
             .Include(order => order.OrderItems).ThenInclude(item => item.CancellationRequests)
+            .Include(order => order.OrderItems).ThenInclude(item => item.KitchenTasks)
             .OrderBy(order => order.OrderId).ToListAsync(ct);
     }
 
@@ -59,6 +88,25 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
 
         return Details(query).OrderByDescending(order => order.CreatedAt).ThenBy(order => order.OrderId)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+    }
+
+    public async Task<(List<Order> Items, int TotalCount)> GetCustomerTakeawayAsync(Guid customerId, string? status,
+        int page, int pageSize, CancellationToken ct)
+    {
+        var query = db.Orders.IgnoreQueryFilters().AsNoTracking()
+            .Where(order => order.CustomerUserRef == customerId && order.Channel == "Takeaway"
+                && order.TableSessionRef == null);
+        if (status is not null)
+        {
+            query = query.Where(order => order.Status == status);
+        }
+
+        var totalCount = await query.CountAsync(ct);
+        var items = await query.OrderByDescending(order => order.CreatedAt).ThenBy(order => order.OrderId)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Include(order => order.OrderItems).ThenInclude(item => item.OrderItemOptions)
+            .AsSingleQuery().ToListAsync(ct);
+        return (items, totalCount);
     }
 
     private static IQueryable<Order> Details(IQueryable<Order> query)

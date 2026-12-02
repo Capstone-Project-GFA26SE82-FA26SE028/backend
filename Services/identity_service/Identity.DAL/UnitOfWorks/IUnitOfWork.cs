@@ -11,6 +11,8 @@ namespace Identity.DAL.UnitOfWorks
     {
         void RecordAudit(Guid? actorId, string action, string entityName, string? entityId,
             object? oldValue = null, object? newValue = null);
+        Task<T> ExecuteLoginWriteAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken);
+
         IUserRepository UserRepo
         {
             get;

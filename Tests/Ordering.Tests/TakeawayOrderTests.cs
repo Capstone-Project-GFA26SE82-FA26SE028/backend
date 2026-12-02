@@ -27,7 +27,7 @@ public sealed class TakeawayOrderTests
         await app.Orders.SaveRefundAccount(app.Restaurant, order.OrderId, RefundAccount(), default);
         app.Staff = true;
         app.StaffRole = "cashier";
-        await app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, "bank", "https://evidence.test/file", default);
+        await app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, ReceiptPng(), null, default);
         var values = await rows.AsNoTracking().ToListAsync();
         Assert.Equal(6, values.Count);
         Assert.Equal(6, values.Select(value => value.EventKey).Distinct().Count());
@@ -91,6 +91,7 @@ public sealed class TakeawayOrderTests
         await Error(404, () => app.Orders.GetRefundAccount(app.Restaurant, order.OrderId, default));
         await Error(404, () => app.Orders.SaveRefundAccount(app.Restaurant, order.OrderId, RefundAccount(), default));
         app.Staff = true;
+        app.StaffRole = "waiter";
         await Error(403, () => app.Orders.GetRefundAccount(app.Restaurant, order.OrderId, default));
         app.StaffRole = "cashier";
         Assert.Equal(saved.AccountNumber, (await app.Orders.GetRefundAccount(app.Restaurant, order.OrderId, default)).AccountNumber);
@@ -190,17 +191,65 @@ public sealed class TakeawayOrderTests
         Assert.Null(cancelled.RefundedAt);
         Assert.Empty(await app.Db.KitchenTasks.ToListAsync());
         app.Staff = true;
-        await Error(409, () => app.Orders.AcceptTakeaway(app.Restaurant, order.OrderId, cancelled.Version, default));
-        await Error(403, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, "bank", "https://evidence.example/1", default));
         app.StaffRole = "cashier";
-        await Error(409, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, "bank", "https://evidence.example/1", default));
+        await Error(409, () => app.Orders.AcceptTakeaway(app.Restaurant, order.OrderId, cancelled.Version, default));
+        app.StaffRole = "waiter";
+        await Error(403, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, ReceiptPng(), null, default));
+        app.StaffRole = "cashier";
+        await Error(409, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, ReceiptPng(), null, default));
         app.Staff = false;
         await app.Orders.SaveRefundAccount(app.Restaurant, order.OrderId, RefundAccount(), default);
         app.Staff = true;
-        var refunded = await app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, "bank", "https://evidence.example/1", default);
+        var refunded = await app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, ReceiptPng(), null, default);
         Assert.Equal("Cancelled", refunded.Status);
         Assert.Equal("Refunded", refunded.PaymentStatus);
         Assert.NotNull(refunded.RefundedAt);
+        Assert.Null(refunded.RefundReference);
+        Assert.StartsWith("https://res.cloudinary.com/demo/image/upload/takeaway/refunds/", refunded.RefundEvidence);
+        Assert.Equal(1, app.ImageUploads);
+    }
+
+    [Fact]
+    public async Task VerifyTakeawayRefundValidatesReceiptImageScopeAndKeepsPendingOnUploadFailure()
+    {
+        using var app = new OrderingFlowTests.Fixture();
+        app.PaymentState = "Paid";
+        var order = (await app.Orders.CreateTakeaway(app.Restaurant, "receipt-upload", await Cart(app), default)).Order;
+        await app.Orders.CancelTakeaway(app.Restaurant, order.OrderId, order.Version, default);
+        await app.Orders.SaveRefundAccount(app.Restaurant, order.OrderId, RefundAccount(), default);
+
+        app.Staff = true;
+        app.StaffRole = "cashier";
+
+        await Error(403, () => app.Orders.VerifyTakeawayRefund(Guid.NewGuid(), order.OrderId, ReceiptPng(), null, default));
+        await Error(400, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, Array.Empty<byte>(), null, default));
+        await Error(400, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, "not-an-image"u8.ToArray(), null, default));
+        var oversized = new byte[Shared.Common.Images.CloudinaryImageStorage.MaxImageBytes + 1];
+        ReceiptPng().CopyTo(oversized, 0);
+        await Error(400, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, oversized, null, default));
+        Assert.Equal(0, app.ImageUploads);
+
+        app.ImageUploadErrorStatus = 503;
+        await Error(503, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, ReceiptPng(), null, default));
+        Assert.Equal("RefundPending", (await app.Db.Orders.SingleAsync(value => value.OrderId == order.OrderId)).PaymentStatus);
+        Assert.Equal(0, app.ImageUploads);
+
+        app.ImageUploadErrorStatus = null;
+        var refunded = await app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, ReceiptPng(), null, default);
+        Assert.Equal("Refunded", refunded.PaymentStatus);
+        Assert.NotNull(refunded.RefundedAt);
+        Assert.Null(refunded.RefundReference);
+        Assert.Equal(app.StoredRefundEvidence, refunded.RefundEvidence);
+        Assert.Contains($"takeaway/refunds/{app.Restaurant:N}/{order.OrderId:N}/", app.LastUploadedPublicId);
+        Assert.Equal(1, app.ImageUploads);
+
+        await Error(409, () => app.Orders.VerifyTakeawayRefund(app.Restaurant, order.OrderId, ReceiptPng(), null, default));
+        Assert.Equal(1, app.ImageUploads);
+    }
+
+    private static byte[] ReceiptPng()
+    {
+        return new byte[] { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13 };
     }
 
     [Fact]
@@ -298,10 +347,10 @@ public sealed class TakeawayOrderTests
             return Task.FromResult(user);
         }
 
-        public Task DeductCookingIngredientsAsync(Guid id, IReadOnlyList<KitchenTask> tasks, CancellationToken ct)
+        public Task<IReadOnlyDictionary<Guid, decimal>> DeductCookingIngredientsAsync(Guid id, IReadOnlyList<KitchenTask> tasks, CancellationToken ct)
         {
             Deductions++;
-            return Task.CompletedTask;
+            return Task.FromResult<IReadOnlyDictionary<Guid, decimal>>(new Dictionary<Guid, decimal>());
         }
     }
 }

@@ -65,6 +65,15 @@ public static class OrderingServiceExtensions
         services.AddScoped<ICancellationRequestStaffAccess, CancellationRequestStaffAccess>();
         services.AddScoped<ITakeawayAccess, TakeawayAccess>();
         services.AddScoped<ITakeawayPaymentClient, TakeawayPaymentClient>();
+        services.AddSingleton(configuration.GetSection("Cloudinary")
+            .Get<Shared.Common.Images.CloudinarySettings>() ?? new Shared.Common.Images.CloudinarySettings());
+        services.AddHttpClient<Shared.Common.Images.IImageStorage, Shared.Common.Images.CloudinaryImageStorage>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false
+        });
         services.AddHostedService<Ordering.API.Workers.TakeawayReconciliationWorker>();
         services.AddGrpcClient<Backend.Contracts.Billing.OnlinePaymentGrpc.OnlinePaymentGrpcClient>(options =>
         {
@@ -76,6 +85,7 @@ public static class OrderingServiceExtensions
         });
         services.AddScoped<IBillingSessionClient, BillingSessionClient>();
         services.AddScoped<IBillingOrderService, BillingOrderService>();
+        services.AddScoped<IOrderReportAccess, OrderReportAccess>();
         services.AddGrpcClient<RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
         {
             options.Address = Address(configuration, "Restaurant");

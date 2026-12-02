@@ -46,7 +46,7 @@ public sealed class RecipeFlowTests
                 new
                 {
                     mediaType = "image",
-                    url = "https://example.com/step1.png",
+                    url = "https://res.cloudinary.com/test/image/upload/catalog/recipes/images/11111111111111111111111111111111.png",
                     displayOrder = 1
                 }
             }
@@ -77,7 +77,7 @@ public sealed class RecipeFlowTests
 
         var media = result.GetProperty("media");
         Assert.Equal(1, media.GetArrayLength());
-        Assert.Equal("https://example.com/step1.png", media[0].GetProperty("url").GetString());
+        Assert.Equal("https://res.cloudinary.com/test/image/upload/catalog/recipes/images/11111111111111111111111111111111.png", media[0].GetProperty("url").GetString());
 
         Assert.Equal($"/api/recipes/{recipeVersionId}", response.Headers.Location?.OriginalString);
     }
@@ -137,6 +137,26 @@ public sealed class RecipeFlowTests
         var v1Check = await app.Client.GetFromJsonAsync<JsonElement>($"/api/recipes/{v1Id}");
         var v1Detail = v1Check.GetProperty("result");
         Assert.Equal(JsonValueKind.String, v1Detail.GetProperty("effectiveTo").ValueKind);
+    }
+
+    [Fact]
+    public async Task EstimatedCostUsesBaseRecipeQuantityAndPreservesMissingInventoryPrice()
+    {
+        using var app = await ItemTestApplication.Create();
+        var itemId = await OptionTestData.Item(app, "Phở bò");
+        await app.AddRecipe(itemId, from: DateTime.UtcNow.AddDays(-1));
+        var path = $"/api/items/{itemId}/recipes/active/estimated-cost";
+        var result = (await app.Client.GetFromJsonAsync<JsonElement>(path)).GetProperty("result");
+        Assert.True(result.GetProperty("isComplete").GetBoolean());
+        Assert.Equal(12.55m, result.GetProperty("estimatedCostPerPortion").GetDecimal());
+
+        app.Client.DefaultRequestHeaders.Add("x-restaurant-id", "no-price");
+        result = (await app.Client.GetFromJsonAsync<JsonElement>(path)).GetProperty("result");
+        Assert.False(result.GetProperty("isComplete").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("estimatedCostPerPortion").ValueKind);
+
+        app.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "kitchen");
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.Client.GetAsync(path)).StatusCode);
     }
 
     [Fact]
@@ -260,6 +280,16 @@ public sealed class RecipeFlowTests
         Assert.Equal(2, items.GetArrayLength());
         Assert.Equal(2, items[0].GetProperty("version").GetInt32());
         Assert.Equal(1, items[1].GetProperty("version").GetInt32());
+        foreach (var recipe in items.EnumerateArray())
+        {
+            var ingredient = recipe.GetProperty("ingredients")[0];
+            Assert.Equal(ing, ingredient.GetProperty("ingredientRef").GetGuid());
+            Assert.Equal(unit, ingredient.GetProperty("unitRef").GetGuid());
+            Assert.Equal("TEST-ING", ingredient.GetProperty("ingredientCode").GetString());
+            Assert.Equal("Nguyên liệu thử", ingredient.GetProperty("ingredientName").GetString());
+            Assert.Equal("g", ingredient.GetProperty("unitCode").GetString());
+            Assert.Equal("Gram", ingredient.GetProperty("unitName").GetString());
+        }
     }
 
     [Fact]
@@ -290,7 +320,7 @@ public sealed class RecipeFlowTests
                 new
                 {
                     mediaType = "image",
-                    url = "https://example.com/cheese-foam.png",
+                    url = "https://res.cloudinary.com/test/image/upload/catalog/recipes/images/22222222222222222222222222222222.png",
                     displayOrder = 1
                 }
             }
@@ -317,7 +347,7 @@ public sealed class RecipeFlowTests
 
         var media = result.GetProperty("media");
         Assert.Equal(1, media.GetArrayLength());
-        Assert.Equal("https://example.com/cheese-foam.png", media[0].GetProperty("url").GetString());
+        Assert.Equal("https://res.cloudinary.com/test/image/upload/catalog/recipes/images/22222222222222222222222222222222.png", media[0].GetProperty("url").GetString());
 
         Assert.Equal($"/api/recipes/{recipeVersionId}", response.Headers.Location?.OriginalString);
     }

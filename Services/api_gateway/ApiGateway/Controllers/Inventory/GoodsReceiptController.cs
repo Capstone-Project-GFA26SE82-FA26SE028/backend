@@ -13,6 +13,7 @@ namespace ApiGateway.Controllers.Inventory;
 public sealed class GoodsReceiptController(GoodsReceiptGrpc.GoodsReceiptGrpcClient client) : InventoryControllerBase
 {
     [HttpPost]
+    [EndpointDescription("Mỗi dòng gửi purchaseAmount (tổng tiền) hoặc purchaseUnitPrice (đơn giá theo đơn vị nhập).")]
     public Task<IActionResult> Create(ReceiptWriteDTO body, CancellationToken ct)
     {
         if (body.Items is null || body.Items.Any(x => x is null || x.ExpiryDate is null))
@@ -24,13 +25,27 @@ public sealed class GoodsReceiptController(GoodsReceiptGrpc.GoodsReceiptGrpcClie
             Id = body.GoodsReceiptId.ToString(),
             Note = body.Note ?? ""
         };
-        request.Items.AddRange(body.Items.Select(line => new ReceiptLine
+        foreach (var line in body.Items)
         {
-            UnitId = line.UnitId?.ToString() ?? "",
-            IngredientId = line.IngredientId.ToString(),
-            ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
-            ExpiryDate = line.ExpiryDate!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-        }));
+            var item = new ReceiptLine
+            {
+                UnitId = line.UnitId?.ToString() ?? "",
+                IngredientId = line.IngredientId.ToString(),
+                ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
+                ExpiryDate = line.ExpiryDate!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            };
+            if (line.PurchaseUnitPrice.HasValue)
+            {
+                item.PurchaseUnitPrice = line.PurchaseUnitPrice.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (line.PurchaseAmount.HasValue)
+            {
+                item.PurchaseAmount = line.PurchaseAmount.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            request.Items.Add(item);
+        }
         return Execute(async () => InventoryMapping.Map(await client.CreateAsync(request, Options(ct))), ct);
     }
 

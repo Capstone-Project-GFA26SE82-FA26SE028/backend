@@ -7,7 +7,9 @@ using Entity = Restaurant.DAL.Models.Restaurant;
 
 namespace Restaurant.BLL.Implements;
 
-public sealed class RestaurantService(IRestaurantRepository repository, IManagementTransaction transaction, IManagementAccess access) : IRestaurantService
+public sealed partial class RestaurantService(IRestaurantRepository repository, IManagementTransaction transaction,
+    IManagementAccess access, Shared.Common.Images.IImageStorage? images = null,
+    IStaffIdentity? staffIdentity = null, IRestaurantStaffRepository? restaurantStaff = null) : IRestaurantService
 {
     public Task<Dictionary<Guid, string>> GetNames(Guid[] ids, CancellationToken ct)
     {
@@ -17,6 +19,16 @@ public sealed class RestaurantService(IRestaurantRepository repository, IManagem
         }
 
         return repository.GetNamesAsync(ids.Distinct().ToArray(), ct);
+    }
+
+    public Task<Dictionary<Guid, (string Name, string? LogoUrl)>> GetSummaries(Guid[] ids, CancellationToken ct)
+    {
+        if (ids.Length > 100 || ids.Any(id => id == Guid.Empty))
+        {
+            throw new ManagementException(400, "Chỉ tra cứu tối đa 100 mã nhà hàng hợp lệ.");
+        }
+
+        return repository.GetSummariesAsync(ids.Distinct().ToArray(), ct);
     }
 
     public async Task<PageResult<RestaurantDto>> Browse(ListQuery query, CancellationToken ct)
@@ -66,15 +78,65 @@ public sealed class RestaurantService(IRestaurantRepository repository, IManagem
     private async Task<RestaurantDto> Save(Guid? id, RestaurantWriteDto body, CancellationToken ct)
     {
         await access.RequireAdmin(ct);
+        var validated = ValidateWrite(body, id.HasValue);
+        var entity = await transaction.ExecuteAsync(async () =>
+        {
+            var item = id.HasValue
+                ? await repository.GetByIdAsync(id.Value, ct) ?? throw new ManagementException(404, "Không tìm thấy nhà hàng.")
+                : new Entity
+                {
+                    RestaurantId = Guid.NewGuid()
+                };
+            if (id.HasValue && validated.LogoUrl is not null && !string.Equals(validated.LogoUrl, item.LogoUrl, StringComparison.Ordinal))
+            {
+                throw LogoUploadRequired();
+            }
+
+            if (!id.HasValue)
+            {
+                repository.Add(item);
+            }
+
+            Apply(item, validated, !id.HasValue || body.LogoUrl is not null);
+            return item;
+        }, ct);
+        return Map(entity);
+    }
+
+    internal void CreateFromRegistration(Guid id, RestaurantWriteDto body)
+    {
+        var validated = ValidateWrite(body, false, allowRegistrationLogoUrl: true);
+        var item = new Entity
+        {
+            RestaurantId = id
+        };
+        repository.Add(item);
+        Apply(item, validated, true);
+    }
+
+    internal static void ValidateRegistration(RestaurantWriteDto body)
+    {
+        ValidateWrite(body, false);
+    }
+
+    private static (string Name, string Address, string Hotline, string? TaxCode, string? LogoUrl,
+        string TimeZone, List<OpeningHour> Hours) ValidateWrite(RestaurantWriteDto body, bool forUpdate,
+        bool allowRegistrationLogoUrl = false)
+    {
         var name = ManagementValidation.Required(body.RestaurantName, 255, "Tên nhà hàng");
         var address = ManagementValidation.Required(body.Address, 500, "Địa chỉ");
         var hotline = ManagementValidation.Required(body.Hotline, 20, "Hotline");
         var taxCode = ManagementValidation.Optional(body.TaxCode, 50, "Mã số thuế");
         var logo = ManagementValidation.Optional(body.LogoUrl, 2048, "Đường dẫn Logo");
-        if (logo is not null && (!Uri.TryCreate(logo, UriKind.Absolute, out var uri)
-            || (uri.Scheme != "https" && uri.Scheme != "http")))
+        if (!forUpdate && !allowRegistrationLogoUrl && logo is not null)
         {
-            throw new ManagementException(400, "Logo phải là đường dẫn URL HTTP/HTTPS hợp lệ.");
+            throw LogoUploadRequired();
+        }
+
+        if (allowRegistrationLogoUrl && logo is not null
+            && (!Uri.TryCreate(logo, UriKind.Absolute, out var logoUri) || logoUri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ManagementException(400, "Đường dẫn ảnh đại diện nhà hàng không hợp lệ.");
         }
 
         var zone = ManagementValidation.Required(body.TimeZone, 100, "Múi giờ");
@@ -106,34 +168,28 @@ public sealed class RestaurantService(IRestaurantRepository repository, IManagem
             throw new ManagementException(400, "Giờ mở cửa phải trước giờ đóng cửa trong cùng một ngày.");
         }
 
-        var entity = await transaction.ExecuteAsync(async () =>
+        return (name, address, hotline, taxCode, logo, zone, hours);
+    }
+
+    private void Apply(Entity item, (string Name, string Address, string Hotline, string? TaxCode, string? LogoUrl,
+        string TimeZone, List<OpeningHour> Hours) fields, bool setLogo)
+    {
+        item.RestaurantName = fields.Name;
+        item.Address = fields.Address;
+        item.Hotline = fields.Hotline;
+        item.TaxCode = fields.TaxCode!;
+        if (setLogo)
         {
-            var item = id.HasValue
-                ? await repository.GetByIdAsync(id.Value, ct) ?? throw new ManagementException(404, "Không tìm thấy nhà hàng.")
-                : new Entity
-                {
-                    RestaurantId = Guid.NewGuid()
-                };
-            if (!id.HasValue)
-            {
-                repository.Add(item);
-            }
+            item.LogoUrl = fields.LogoUrl!;
+        }
 
-            item.RestaurantName = name;
-            item.Address = address;
-            item.Hotline = hotline;
-            item.TaxCode = taxCode!;
-            item.LogoUrl = logo!;
-            item.TimeZone = zone;
-            foreach (var hour in hours)
-            {
-                hour.RestaurantId = item.RestaurantId;
-            }
+        item.TimeZone = fields.TimeZone;
+        foreach (var hour in fields.Hours)
+        {
+            hour.RestaurantId = item.RestaurantId;
+        }
 
-            repository.ReplaceOpeningHours(item, hours);
-            return item;
-        }, ct);
-        return Map(entity);
+        repository.ReplaceOpeningHours(item, fields.Hours);
     }
 
     internal static RestaurantDto Map(Entity item)

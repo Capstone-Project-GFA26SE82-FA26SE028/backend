@@ -24,7 +24,7 @@ public sealed class CancellationSqlFactAttribute : FactAttribute
     }
 }
 
-public sealed class CancellationRequestSqlServerTests : IAsyncLifetime
+public sealed partial class CancellationRequestSqlServerTests : IAsyncLifetime
 {
     private readonly Guid restaurant = Guid.NewGuid();
     private readonly Guid session = Guid.NewGuid();
@@ -32,7 +32,7 @@ public sealed class CancellationRequestSqlServerTests : IAsyncLifetime
     private readonly Guid guest = Guid.NewGuid();
     private readonly Guid waiter = Guid.NewGuid();
     private string? connectionString;
-    private const string Prefix = "CodexCancellation_";
+    private const string Prefix = "TestCancellation_";
 
     public async Task InitializeAsync()
     {
@@ -383,6 +383,11 @@ public sealed class CancellationRequestSqlServerTests : IAsyncLifetime
         }
 
         public Task RequireAsync(CancellationToken ct)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task RequireActivityReadAsync(CancellationToken ct)
         {
             return Task.CompletedTask;
         }

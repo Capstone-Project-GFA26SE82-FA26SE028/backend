@@ -74,6 +74,7 @@ public sealed class QuotedItemDTO
     public Guid? KitchenStationId { get; set; }
     public Guid ItemId { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? ImageUrl { get; set; }
     public Guid RecipeVersionId { get; set; }
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
@@ -100,6 +101,7 @@ public sealed class OrderDTO
     public DateTimeOffset? ReadyForPickupAt { get; set; }
     public DateTimeOffset? RefundedAt { get; set; }
     public string? RefundReference { get; set; }
+    public string? RefundEvidence { get; set; }
     public bool CancellationRequested { get; set; }
     public Guid? RestaurantId { get; set; }
     public Guid OrderId { get; set; }

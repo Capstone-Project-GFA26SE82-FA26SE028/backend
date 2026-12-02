@@ -8,6 +8,16 @@ namespace Restaurant.DAL.Implements;
 public sealed class TableSessionRepository(RestaurantDbContext db)
     : GenericRepository<TableSession, RestaurantDbContext>(db), ITableSessionRepository
 {
+    public Task<List<TableSession>> GetBillingDisplaysAsync(Guid restaurantId, IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        return _context.TableSessions.AsNoTracking()
+            .Where(session => ids.Contains(session.TableSessionId)
+                && session.SessionTables.Any(link => link.Table.Area.RestaurantId == restaurantId)
+                && !session.SessionTables.Any(link => link.Table.Area.RestaurantId != restaurantId))
+            .Include(session => session.SessionTables).ThenInclude(link => link.Table).ThenInclude(table => table.Area)
+            .AsSplitQuery().ToListAsync(ct);
+    }
+
     public Task<TableSession?> GetForBillingAsync(Guid id, CancellationToken ct)
     {
         return _context.TableSessions.AsNoTracking()
@@ -20,6 +30,17 @@ public sealed class TableSessionRepository(RestaurantDbContext db)
     {
         return WithActiveTables(_context.TableSessions.AsNoTracking())
             .SingleOrDefaultAsync(session => session.TableSessionId == id, ct);
+    }
+
+    public async Task<TableSession?> LockForTransferAsync(Guid id, CancellationToken ct)
+    {
+        var session = await LockAsync(id, ct);
+        if (session is not null)
+        {
+            // Refresh the instance that may have been read before waiting on the SQL lock.
+            await _context.Entry(session).ReloadAsync(ct);
+        }
+        return session;
     }
 
     public Task<TableSession?> LockAsync(Guid id, CancellationToken ct)

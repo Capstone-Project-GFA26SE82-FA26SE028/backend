@@ -100,6 +100,9 @@ public sealed partial class UserManagementTests : IDisposable
     [Fact]
     public async Task ProfileUpdateChangesOnlyAllowedFields()
     {
+        var existing = await db.Users.SingleAsync(user => user.UserId == memberId);
+        existing.AvatarUrl = "https://example.test/avatar.png";
+        await db.SaveChangesAsync();
         var response = await service.UpdateMe(memberId, new UpdateProfileDTO
         {
             FullName = " Updated name ",
@@ -304,6 +307,81 @@ public sealed partial class UserManagementTests : IDisposable
         Assert.Equal(now.AddMinutes(1), Assert.Single(page.Items).CreatedAt);
         var empty = await auditLogs.GetAll(adminId, 1, 20, adminId, default);
         Assert.Empty(Assert.IsType<PagedResult<AuditLogDTO>>(empty.Result).Items);
+    }
+
+    [Fact]
+    public async Task ActivityAuditTargetsResolveNamesOnlyWithinTheRequestedRestaurant()
+    {
+        var restaurantId = Guid.NewGuid();
+        var member = await db.Users.SingleAsync(user => user.UserId == memberId);
+        member.RestaurantId = restaurantId;
+        member.FullName = "Tên tài khoản";
+        var sessionId = await db.UserSessions.Select(session => session.UserSessionId).SingleAsync();
+        var announcement = new Announcement
+        {
+            AnnouncementId = Guid.NewGuid(),
+            RestaurantId = restaurantId,
+            CreatedBy = memberId,
+            Title = "Ca làm việc mới"
+        };
+        db.Announcements.Add(announcement);
+        foreach (var target in new[]
+        {
+            (Action: "LOCAL_USER", Entity: "User", Id: memberId),
+            (Action: "SESSION", Entity: "UserSession", Id: sessionId),
+            (Action: "ANNOUNCEMENT", Entity: "Announcement", Id: announcement.AnnouncementId),
+            (Action: "OTHER_USER", Entity: "User", Id: adminId)
+        })
+        {
+            db.AuditLogs.Add(new AuditLog
+            {
+                AuditLogId = Guid.NewGuid(),
+                UserId = memberId,
+                Action = target.Action,
+                EntityName = target.Entity,
+                EntityId = target.Id.ToString(),
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
+        await db.SaveChangesAsync();
+        var response = await auditLogs.GetAll(adminId, 1, 20, null, default, new AuditLogFilter
+        {
+            RestaurantId = restaurantId,
+            IncludeTargetName = true
+        });
+        var targets = Assert.IsType<PagedResult<AuditLogDTO>>(response.Result).Items
+            .ToDictionary(log => log.Action!, log => log.TargetName);
+        Assert.Equal("Tên tài khoản", targets["LOCAL_USER"]);
+        Assert.Equal("Tên tài khoản", targets["SESSION"]);
+        Assert.Equal("Ca làm việc mới", targets["ANNOUNCEMENT"]);
+        Assert.Null(targets["OTHER_USER"]);
+    }
+
+    [Fact]
+    public async Task ActivityStaffNameLookupAllowsOnlyStaffInTheAuthorizedRestaurant()
+    {
+        var restaurantId = Guid.NewGuid();
+        var manager = NewUser(Guid.NewGuid(), "manager", "manager@example.test");
+        manager.RestaurantId = restaurantId;
+        var member = await db.Users.SingleAsync(user => user.UserId == memberId);
+        member.RestaurantId = restaurantId;
+        member.FullName = " ";
+        db.Roles.Add(new Role
+        {
+            RoleId = "manager",
+            RoleName = "Manager"
+        });
+        db.Users.Add(manager);
+        await db.SaveChangesAsync();
+
+        var service = new AuditLogService(new AuditLogRepository(db), new UserRepository(db), Options.Create(
+            new UserManagementSettings { AdminRoleIds = ["admin"], ManagerRoleIds = ["manager"] }));
+        var names = await service.GetActivityStaffNames(manager.UserId, restaurantId, [memberId, adminId], default);
+        Assert.NotNull(names);
+        Assert.Equal("member", Assert.Single(names).Value);
+        Assert.Null(await service.GetActivityStaffNames(manager.UserId, Guid.NewGuid(), [memberId], default));
+        Assert.Null(await service.GetActivityStaffNames(memberId, restaurantId, [manager.UserId], default));
     }
 
     [Theory]

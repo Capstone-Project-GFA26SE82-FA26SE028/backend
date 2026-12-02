@@ -52,20 +52,24 @@ public sealed class OnlinePaymentTests
         var verify = request with
         {
             Action = "VerifyRefund",
-            Reference = "BANK-REFUND-1",
-            Evidence = "https://bank.example/evidence/1"
+            Reference = "",
+            Evidence = "https://res.cloudinary.com/demo/image/upload/takeaway/refunds/1.png"
         };
         actor.Scope.RoleId = "waiter";
         Assert.Equal(403, (await Assert.ThrowsAsync<BillingException>(() => service.Execute(verify, default))).StatusCode);
         actor.Scope.RoleId = "cashier";
         Assert.Equal(400, (await Assert.ThrowsAsync<BillingException>(() => service.Execute(verify with { Evidence = "" }, default))).StatusCode);
+        Assert.Equal(400, (await Assert.ThrowsAsync<BillingException>(() => service.Execute(verify with { Evidence = "http://insecure.example/1.png" }, default))).StatusCode);
         var result = await service.Execute(verify, default);
         Assert.Equal("Refunded", result.Status);
         Assert.NotNull(result.RefundedAt);
+        Assert.Null(result.RefundReference);
+        Assert.Equal(verify.Evidence, result.RefundEvidence);
         var repeated = await service.Execute(verify, default);
         Assert.Equal(result.RefundedAt, repeated.RefundedAt);
         var row = await db.OnlinePayments.SingleAsync();
         Assert.Equal(actor.Scope.UserId, row.RefundVerifiedBy);
+        Assert.Null(row.RefundReference);
         Assert.Equal(verify.Evidence, row.RefundEvidence);
     }
 

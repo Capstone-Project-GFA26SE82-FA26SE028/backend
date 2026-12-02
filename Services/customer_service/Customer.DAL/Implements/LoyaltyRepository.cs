@@ -19,6 +19,37 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
         return db.LoyaltyTiers.FirstOrDefaultAsync(t => t.LoyaltyTierId == tierId, ct);
     }
 
+    public Task<LoyaltyTier?> GetTierByCodeAsync(string code, CancellationToken ct)
+    {
+        var trimmed = code.Trim();
+        return db.LoyaltyTiers.FirstOrDefaultAsync(t => t.LoyaltyTierCode == trimmed, ct);
+    }
+
+    public Task<bool> HasAssignedCustomersAsync(Guid tierId, CancellationToken ct)
+    {
+        return db.Customers.AnyAsync(c => c.LoyaltyTierId == tierId, ct);
+    }
+
+    public Task<int> CountTiersAsync(CancellationToken ct)
+    {
+        return db.LoyaltyTiers.CountAsync(ct);
+    }
+
+    public void CreateTier(LoyaltyTier tier)
+    {
+        db.LoyaltyTiers.Add(tier);
+    }
+
+    public void DeleteTier(LoyaltyTier tier)
+    {
+        db.LoyaltyTiers.Remove(tier);
+    }
+
+    public void CreatePolicy(LoyaltyPolicy policy)
+    {
+        db.LoyaltyPolicies.Add(policy);
+    }
+
     public Task<LoyaltyTier?> GetDefaultTierAsync(CancellationToken ct)
     {
         return db.LoyaltyTiers
@@ -40,6 +71,7 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
         return db.LoyaltyPolicies
             .Where(p => p.EffectiveFrom <= now)
             .OrderByDescending(p => p.EffectiveFrom)
+            .ThenByDescending(p => p.Version)
             .FirstOrDefaultAsync(ct);
     }
 
@@ -77,6 +109,20 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
     {
         return db.PointReservations
             .FirstOrDefaultAsync(r => r.PointReservationId == reservationId, ct);
+    }
+
+    public Task<LoyaltyEntry?> GetEarnEntryByBillAsync(Guid billId, CancellationToken ct)
+    {
+        var sourceEventId = $"BILL-{billId:N}";
+        return db.LoyaltyEntries
+            .FirstOrDefaultAsync(e => (e.BillRef == billId && e.Type == "Earn") || e.SourceEventId == sourceEventId, ct);
+    }
+
+    public Task<LoyaltyEntry?> GetRedeemEntryByBillAsync(Guid billId, CancellationToken ct)
+    {
+        var sourceEventId = $"REDEEM-{billId:N}";
+        return db.LoyaltyEntries
+            .FirstOrDefaultAsync(e => (e.BillRef == billId && e.Type == "Redeem") || e.SourceEventId == sourceEventId, ct);
     }
 
     public void CreateEntry(LoyaltyEntry entry)

@@ -46,6 +46,7 @@ public sealed class KitchenTaskTests
         var cookingTask = await fixture.Service.SetStatus(task.KitchenTaskId, "Cooking", null, default);
         Assert.Equal("Cooking", cookingTask.Status);
         Assert.NotNull(cookingTask.CookingAt);
+        Assert.Equal(12500m, (await fixture.Db.KitchenTasks.FindAsync(task.KitchenTaskId))!.CookingCostSnapshot);
         Assert.Equal("Cooking", (await fixture.Db.OrderItems.FirstAsync(i => i.OrderItemId == task.OrderItemId)).Status);
 
         var events = await fixture.Db.Events.Where(e => e.KitchenTaskId == task.KitchenTaskId).ToListAsync();
@@ -371,7 +372,7 @@ public sealed class KitchenTaskTests
         public bool ShouldThrowInsufficientStock { get; set; }
         public string ErrorMessage { get; set; } = "Insufficient stock.";
 
-        public Task DeductCookingIngredientsAsync(
+        public Task<IReadOnlyDictionary<Guid, decimal>> DeductCookingIngredientsAsync(
             Guid cookingEventId,
             IReadOnlyList<KitchenTask> tasks,
             CancellationToken ct)
@@ -382,7 +383,7 @@ public sealed class KitchenTaskTests
             }
 
             Calls.Add((cookingEventId, tasks));
-            return Task.CompletedTask;
+            return Task.FromResult<IReadOnlyDictionary<Guid, decimal>>(tasks.ToDictionary(task => task.KitchenTaskId, _ => 12500m));
         }
     }
 

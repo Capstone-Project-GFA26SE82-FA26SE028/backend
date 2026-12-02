@@ -8,11 +8,19 @@ using Inventory.Common.DTOs;
 using Inventory.DAL;
 using Inventory.DAL.Models;
 using Inventory.DAL.Repositories;
+using Shared.Persistence.RestaurantIsolation;
 
 namespace Inventory.BLL.Services;
 
-public sealed class StockIssueService(StockIssueRepository repository, StockLotRepository lots,
-    IngredientRepository ingredients, InventoryTransaction transaction, IInventoryAccess access, TimeProvider clock)
+public sealed class StockIssueService(
+    StockIssueRepository repository,
+    StockLotRepository lots,
+    IngredientRepository ingredients,
+    InventoryTransaction transaction,
+    IInventoryAccess access,
+    TimeProvider clock,
+    IInventoryStaffProfileClient? staffProfiles = null,
+    RestaurantDataScope? scope = null)
 {
     public async Task<StockIssue> Create(StockIssueWriteDTO request, CancellationToken ct)
     {
@@ -22,16 +30,19 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
         if (reason.Length is < 1 or > 1000 || reason.Any(char.IsControl)
             || request.Items is null || request.Items.Count is < 1 or > 100
             || request.Items.Any(x => x is null || x.IngredientId == Guid.Empty || x.Quantity <= 0 || !InventoryValidation.Quantity(x.Quantity))
-            || request.Items.Select(x => x.IngredientId).Distinct().Count() != request.Items.Count)
+            || request.Items.Any(x => x.GoodsReceiptItemId.HasValue && x.GoodsReceiptItemId.Value == Guid.Empty)
+            || request.Items.Select(x => (x.IngredientId, x.GoodsReceiptItemId)).Distinct().Count() != request.Items.Count)
         {
-            throw new InventoryException(400, "Cung cấp lý do xuất kho và 1-100 nguyên liệu không trùng lặp với số lượng đơn vị cơ sở dương (tối đa 6 chữ số thập phân).");
+            throw new InventoryException(400, "Cung cấp lý do xuất kho và 1-100 nguyên liệu/lô không trùng lặp với số lượng đơn vị cơ sở dương (tối đa 6 chữ số thập phân).");
         }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
             Reason = reason,
-            Items = request.Items.OrderBy(x => x.IngredientId).Select(x => new
+            Items = request.Items.OrderBy(x => x.IngredientId).ThenBy(x => x.GoodsReceiptItemId).Select(x => new
             {
                 x.IngredientId,
+                GoodsReceiptItemId = x.GoodsReceiptItemId?.ToString(),
+                IsDisposal = x.IsDisposal,
                 Quantity = x.Quantity.ToString("0.######", CultureInfo.InvariantCulture)
             }).ToList()
         }))));
@@ -55,46 +66,83 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
                 RequestHash = hash
             };
             var today = StockLotService.BusinessDate(clock);
-            foreach (var line in request.Items.OrderBy(x => x.IngredientId))
+            foreach (var line in request.Items.OrderBy(x => x.IngredientId).ThenBy(x => x.GoodsReceiptItemId))
             {
                 var ingredient = await ingredients.GetByIdAsync(line.IngredientId, ct)
                     ?? throw new InventoryException(404, "Không tìm thấy nguyên liệu.");
-                if (!ingredient.IsActive || ingredient.StockQuantity < line.Quantity)
+                if ((!line.IsDisposal && !ingredient.IsActive) || ingredient.StockQuantity < line.Quantity)
                 {
-                    throw new InventoryException(409, "Nguyên liệu đang ngừng hoạt động hoặc không đủ tồn kho.");
+                    throw new InventoryException(409, !ingredient.IsActive ? "Nguyên liệu đang ngừng hoạt động." : "Không đủ tồn kho.");
                 }
                 var available = await lots.GetAllAsync(line.IngredientId, ct);
                 if (available.Any(x => x.RemainingQuantity < 0))
                 {
                     throw new InventoryException(409, "Số dư lô hàng không nhất quán. Vui lòng đối soát kiểm kê trước khi xuất kho.");
                 }
-                var remaining = line.Quantity;
-                foreach (var lot in available.Where(x => x.ExpiryDate >= today && x.RemainingQuantity > 0))
+
+                if (line.GoodsReceiptItemId.HasValue && line.GoodsReceiptItemId.Value != Guid.Empty)
                 {
-                    var quantity = Math.Min(remaining, lot.RemainingQuantity);
+                    var targetLot = available.FirstOrDefault(x => x.GoodsReceiptItemId == line.GoodsReceiptItemId.Value)
+                        ?? throw new InventoryException(404, "Không tìm thấy lô hàng tương ứng của nguyên liệu.");
+
+                    if (targetLot.RemainingQuantity < line.Quantity)
+                    {
+                        throw new InventoryException(409, $"Số lượng xuất ({line.Quantity:0.######}) vượt quá số dư khả dụng trong lô hàng ({targetLot.RemainingQuantity:0.######}).");
+                    }
+
+                    if (!line.IsDisposal && targetLot.ExpiryDate.HasValue && targetLot.ExpiryDate < today)
+                    {
+                        throw new InventoryException(409, "Không thể xuất dùng lô hàng đã hết hạn sử dụng. Vui lòng chọn hình thức xuất hủy để xử lý.");
+                    }
+
+                    var movementType = line.IsDisposal ? "Disposal" : "Issue";
                     issue.Movements.Add(new StockMovement
                     {
                         StockMovementId = Guid.NewGuid(),
                         StockIssueId = issue.StockIssueId,
                         IngredientId = line.IngredientId,
-                        GoodsReceiptItemId = lot.GoodsReceiptItemId,
-                        MovementType = "Issue",
-                        QuantityChange = -quantity,
+                        GoodsReceiptItemId = targetLot.GoodsReceiptItemId,
+                        MovementType = movementType,
+                        QuantityChange = -line.Quantity,
                         PerformedByRef = actor,
                         Reason = reason,
                         CreatedAt = issue.CreatedAt
                     });
-                    remaining -= quantity;
-                    if (remaining == 0)
-                    {
-                        break;
-                    }
+
+                    targetLot.RemainingQuantity -= line.Quantity;
+                    ingredient.StockQuantity -= line.Quantity;
                 }
-                if (remaining > 0)
+                else
                 {
-                    throw new InventoryException(409, "Không đủ tồn kho trong các lô hàng còn hạn. Chưa thực hiện xuất kho.");
+                    var remaining = line.Quantity;
+                    foreach (var lot in available.Where(x => x.ExpiryDate >= today && x.RemainingQuantity > 0))
+                    {
+                        var quantity = Math.Min(remaining, lot.RemainingQuantity);
+                        issue.Movements.Add(new StockMovement
+                        {
+                            StockMovementId = Guid.NewGuid(),
+                            StockIssueId = issue.StockIssueId,
+                            IngredientId = line.IngredientId,
+                            GoodsReceiptItemId = lot.GoodsReceiptItemId,
+                            MovementType = "Issue",
+                            QuantityChange = -quantity,
+                            PerformedByRef = actor,
+                            Reason = reason,
+                            CreatedAt = issue.CreatedAt
+                        });
+                        lot.RemainingQuantity -= quantity;
+                        remaining -= quantity;
+                        if (remaining == 0)
+                        {
+                            break;
+                        }
+                    }
+                    if (remaining > 0)
+                    {
+                        throw new InventoryException(409, "Không đủ tồn kho trong các lô hàng còn hạn. Chưa thực hiện xuất kho.");
+                    }
+                    ingredient.StockQuantity -= line.Quantity;
                 }
-                ingredient.StockQuantity -= line.Quantity;
             }
             await repository.CreateAsync(issue, ct);
             return issue;
@@ -127,6 +175,11 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
             };
         }
 
+        if (request.Items.Select(item => item.TaskId).Distinct().Count() != request.Items.Count)
+        {
+            throw new InventoryException(400, "Không được trùng mã nhiệm vụ bếp trong cùng yêu cầu.");
+        }
+
         foreach (var item in request.Items)
         {
             InventoryValidation.Id(item.TaskId);
@@ -157,12 +210,41 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
                 {
                     StockIssueId = existing.StockIssueId,
                     Movements = existing.Movements.Select(MapMovement).ToList(),
+                    TaskCosts = TaskCosts(existing.Movements),
                     LowStockAlerts = []
                 };
             }
 
+            var previouslyDeducted = await repository.GetCookingMovementsAsync(request.Items.Select(item => item.TaskId).ToArray(), ct);
+            var requestedByTask = request.Items.ToDictionary(item => item.TaskId);
+            foreach (var recorded in previouslyDeducted.GroupBy(move => move.KitchenTaskRef!.Value))
+            {
+                var requested = requestedByTask[recorded.Key];
+                var quantities = requested.Ingredients.GroupBy(line => line.IngredientId)
+                    .ToDictionary(group => group.Key, group => group.Sum(line => line.Quantity));
+                var allocations = recorded.GroupBy(move => move.IngredientId).ToArray();
+                if (recorded.Any(move => move.OrderItemRef != requested.OrderItemId)
+                    || allocations.Length != quantities.Count
+                    || allocations.Any(group => quantities.GetValueOrDefault(group.Key) != -group.Sum(move => move.QuantityChange)))
+                {
+                    throw new InventoryException(409, "Nhiệm vụ bếp đã xuất kho với dữ liệu khác. Vui lòng đối soát trước khi chế biến lại.");
+                }
+            }
+
+            var processedTasks = previouslyDeducted.Select(move => move.KitchenTaskRef).ToHashSet();
+            var pending = request.Items.Where(item => !processedTasks.Contains(item.TaskId) && item.Ingredients is { Count: > 0 }).ToList();
+            if (pending.Count == 0)
+            {
+                return new CookingDeductionResultDTO
+                {
+                    StockIssueId = previouslyDeducted[0].StockIssueId ?? request.CookingEventId,
+                    Movements = previouslyDeducted.Select(MapMovement).ToList(),
+                    TaskCosts = TaskCosts(previouslyDeducted)
+                };
+            }
+
             var totalNeededPerIngredient = new Dictionary<Guid, decimal>();
-            foreach (var item in request.Items)
+            foreach (var item in pending)
             {
                 if (item.Ingredients is null)
                 {
@@ -226,6 +308,7 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
                         ExpiryDate = x.ExpiryDate,
                         ReceivedAt = x.ReceivedAt,
                         ReceivedQuantity = x.ReceivedQuantity,
+                        PurchaseAmount = x.PurchaseAmount,
                         RemainingQuantity = x.RemainingQuantity
                     }).ToList();
             }
@@ -243,7 +326,7 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
                 RequestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.CookingEventId.ToString())))
             };
 
-            foreach (var item in request.Items)
+            foreach (var item in pending)
             {
                 if (item.Ingredients is null)
                 {
@@ -271,6 +354,8 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
                             MovementType = "Cooking",
                             QuantityChange = -quantity,
                             CookingEventRef = request.CookingEventId,
+                            KitchenTaskRef = item.TaskId,
+                            CookingCostSnapshot = AllocationCost(lot, quantity),
                             OrderItemRef = item.OrderItemId,
                             PerformedByRef = actor,
                             Reason = itemReason,
@@ -310,10 +395,47 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
             return new CookingDeductionResultDTO
             {
                 StockIssueId = issue.StockIssueId,
-                Movements = issue.Movements.Select(MapMovement).ToList(),
+                Movements = previouslyDeducted.Concat(issue.Movements).Select(MapMovement).ToList(),
+                TaskCosts = TaskCosts(previouslyDeducted.Concat(issue.Movements)),
                 LowStockAlerts = lowStockAlerts
             };
         }, ct);
+    }
+
+    private const decimal MaximumCost = 9999999999999999.99m;
+
+    private static decimal? AllocationCost(StockLotDTO lot, decimal quantity)
+    {
+        if (lot.PurchaseAmount is not decimal purchaseAmount || purchaseAmount < 0 || lot.ReceivedQuantity <= 0)
+        {
+            return null;
+        }
+
+        var ratio = quantity / lot.ReceivedQuantity;
+        if (ratio > 1 && purchaseAmount > MaximumCost / ratio)
+        {
+            return null;
+        }
+
+        return decimal.Round(purchaseAmount * ratio, 8, MidpointRounding.AwayFromZero);
+    }
+
+    private static Dictionary<Guid, decimal> TaskCosts(IEnumerable<StockMovement> movements)
+    {
+        var result = new Dictionary<Guid, decimal>();
+        foreach (var group in movements.Where(move => move.KitchenTaskRef.HasValue).GroupBy(move => move.KitchenTaskRef!.Value))
+        {
+            if (group.All(move => move.CookingCostSnapshot.HasValue))
+            {
+                var cost = decimal.Round(group.Sum(move => move.CookingCostSnapshot!.Value), 2, MidpointRounding.AwayFromZero);
+                if (cost <= MaximumCost)
+                {
+                    result.Add(group.Key, cost);
+                }
+            }
+        }
+
+        return result;
     }
 
     private static CookingMovementDTO MapMovement(StockMovement m)
@@ -339,5 +461,22 @@ public sealed class StockIssueService(StockIssueRepository repository, StockLotR
         await access.RequireAsync("Read", ct);
         InventoryValidation.Id(id);
         return await repository.GetByIdAsync(id, ct) ?? throw new InventoryException(404, "Không tìm thấy phiếu xuất kho.");
+    }
+
+    public async Task<string?> GetCreatorNameAsync(StockIssue issue, CancellationToken ct)
+    {
+        if (staffProfiles is null || issue.CreatedByRef == Guid.Empty)
+        {
+            return null;
+        }
+
+        var restaurantId = repository.GetRestaurantId(issue) ?? scope?.RestaurantId ?? Guid.Empty;
+        if (restaurantId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var name = await staffProfiles.GetFullNameAsync(restaurantId, issue.CreatedByRef, ct);
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
     }
 }

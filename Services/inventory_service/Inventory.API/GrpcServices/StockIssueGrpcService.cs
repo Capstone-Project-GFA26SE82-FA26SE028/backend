@@ -10,21 +10,29 @@ public sealed class StockIssueGrpcService(StockIssueService service) : StockIssu
 {
     public override async Task<StockIssueInfo> Create(StockIssueWriteRequest request, ServerCallContext context)
     {
-        return Map(await service.Create(new StockIssueWriteDTO
+        var issue = await service.Create(new StockIssueWriteDTO
         {
             StockIssueId = InventoryMapping.Id(request.Id),
             Reason = request.Reason,
             Items = request.Items.Select(line => new StockIssueLineDTO
             {
                 IngredientId = InventoryMapping.Id(line.IngredientId),
-                Quantity = InventoryMapping.Decimal(line.Quantity)
+                Quantity = InventoryMapping.Decimal(line.Quantity),
+                GoodsReceiptItemId = line.HasReceiptItemId && !string.IsNullOrWhiteSpace(line.ReceiptItemId)
+                    ? InventoryMapping.Id(line.ReceiptItemId)
+                    : null,
+                IsDisposal = line.HasIsDisposal && line.IsDisposal
             }).ToList()
-        }, context.CancellationToken));
+        }, context.CancellationToken);
+        var createdByName = await service.GetCreatorNameAsync(issue, context.CancellationToken);
+        return Map(issue, createdByName);
     }
 
     public override async Task<StockIssueInfo> GetById(InventoryIdRequest request, ServerCallContext context)
     {
-        return Map(await service.GetById(InventoryMapping.Id(request.Id), context.CancellationToken));
+        var issue = await service.GetById(InventoryMapping.Id(request.Id), context.CancellationToken);
+        var createdByName = await service.GetCreatorNameAsync(issue, context.CancellationToken);
+        return Map(issue, createdByName);
     }
 
     public override async Task<CookingDeductionReply> DeductForCooking(CookingDeductionRequest request, ServerCallContext context)
@@ -56,6 +64,11 @@ public sealed class StockIssueGrpcService(StockIssueService service) : StockIssu
             StockIssueId = result.StockIssueId.ToString()
         };
 
+        reply.TaskCosts.AddRange(result.TaskCosts.Select(pair => new CookingTaskCost
+        {
+            TaskId = pair.Key.ToString(),
+            Cost = pair.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        }));
         reply.Movements.AddRange(result.Movements.Select(InventoryMapping.Map));
         reply.LowStockAlerts.AddRange(result.LowStockAlerts.Select(alert => new LowStockAlert
         {
@@ -68,7 +81,7 @@ public sealed class StockIssueGrpcService(StockIssueService service) : StockIssu
         return reply;
     }
 
-    private static StockIssueInfo Map(StockIssue issue)
+    private static StockIssueInfo Map(StockIssue issue, string? createdByName)
     {
         var reply = new StockIssueInfo
         {
@@ -77,6 +90,11 @@ public sealed class StockIssueGrpcService(StockIssueService service) : StockIssu
             CreatedAt = DateTime.SpecifyKind(issue.CreatedAt, DateTimeKind.Utc).ToString("O"),
             Reason = issue.Reason
         };
+        if (!string.IsNullOrWhiteSpace(createdByName))
+        {
+            reply.CreatedByName = createdByName;
+        }
+
         reply.Allocations.AddRange(issue.Movements.OrderBy(x => x.IngredientId).ThenBy(x => x.GoodsReceiptItemId).Select(InventoryMapping.Map));
         return reply;
     }

@@ -32,6 +32,7 @@ public partial class InventoryDbContext
         {
             entity.Property(x => x.InputQuantity).HasPrecision(18, 6);
             entity.Property(x => x.ConversionFactorSnapshot).HasPrecision(18, 6);
+            entity.Property(x => x.PurchaseAmount).HasPrecision(18, 2);
             entity.HasOne<Unit>().WithMany().HasForeignKey(x => x.InputUnitId).OnDelete(DeleteBehavior.Restrict);
         });
     }

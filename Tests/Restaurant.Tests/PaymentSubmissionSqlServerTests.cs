@@ -25,6 +25,7 @@ using BillingServiceRequest = billingapi::Backend.Contracts.Restaurant.ServiceRe
 using BillingOrderClient = billingapi::Backend.Contracts.Ordering.BillingOrderGrpc.BillingOrderGrpcClient;
 using BillingCheckoutLockClient = billingapi::Backend.Contracts.Ordering.CheckoutLockGrpc.CheckoutLockGrpcClient;
 using BillingClosureClient = billingapi::Backend.Contracts.Restaurant.PaidSessionClosureGrpc.PaidSessionClosureGrpcClient;
+using BillingDisplayClient = billingapi::Backend.Contracts.Restaurant.BillingSessionGrpc.BillingSessionGrpcClient;
 using PayOsClient = billingapi::Billing.API.Clients.PayOsClient;
 using OrderingDb = Ordering.DAL.Models.OrderingDbContext;
 using OrderingModels = Ordering.DAL.Models;
@@ -55,6 +56,18 @@ public sealed partial class ReservationSqlServerTests
     }
 
     [SqlServerFact]
+    public Task PaymentSubmissionCreatesPayOsQrBeforePresentationAndRecordsDeliveryAfterEarlyPayment()
+    {
+        return VerifyPaymentSubmission(PayOsScenario.BeforePresentation);
+    }
+
+    [SqlServerFact]
+    public Task PaymentSubmissionAtCounterPreparesWithoutWaiterAndAutomaticallyClosesQr()
+    {
+        return VerifyPaymentSubmission(PayOsScenario.DirectCash);
+    }
+
+    [SqlServerFact]
     public Task PaymentSubmissionKeepsPayOsWebhookUnderReviewWithoutRequeryingProvider()
     {
         return VerifyPaymentSubmission(PayOsScenario.Review);
@@ -80,8 +93,8 @@ public sealed partial class ReservationSqlServerTests
 
     private async Task VerifyPaymentSubmission(PayOsScenario? payOsScenario = null, bool recoverClosure = false)
     {
-        var location = await Location();
-        var otherRestaurant = await Location(assignStaff: false);
+        var location = await BillingLocation();
+        var otherRestaurant = await BillingLocation(assignStaff: false);
         await AddSecondPaymentWaiter(otherRestaurant.RestaurantId);
         await AddPaymentStaff("nextCashier", "cashier", location.RestaurantId);
         await AddPaymentStaff("sameRestaurantWaiter", "waiter", location.RestaurantId);
@@ -102,8 +115,8 @@ public sealed partial class ReservationSqlServerTests
         var orderItemId = Guid.NewGuid();
         var kitchenTaskId = Guid.NewGuid();
         var server = Environment.GetEnvironmentVariable("RESTAURANT_SQL_TEST_SERVER")!;
-        var billingConnection = Connection(server, "CodexB2Billing_" + Guid.NewGuid().ToString("N"));
-        var orderingConnection = Connection(server, "CodexB2Ordering_" + Guid.NewGuid().ToString("N"));
+        var billingConnection = Connection(server, "TestB2Billing_" + Guid.NewGuid().ToString("N"));
+        var orderingConnection = Connection(server, "TestB2Ordering_" + Guid.NewGuid().ToString("N"));
         try
         {
             await CreatePaymentSubmissionSchema(billingConnection, "Billing");
@@ -126,13 +139,10 @@ public sealed partial class ReservationSqlServerTests
                         .ConfigurePrimaryHttpMessageHandler(() => billingTarget!.Server.CreateHandler());
                 });
             });
-            var payOs = payOsScenario.HasValue ? new PayOsHttpFixture() : null;
+            var payOs = new PayOsHttpFixture();
             await using var billing = CreatePaymentSubmissionBillingHost(billingConnection, reviewingRestaurant, ordering, payOs, recoverClosure);
             billingTarget = billing;
-            if (payOs is not null)
-            {
-                await SeedPayOsConfiguration(billing.Services, location.RestaurantId, otherRestaurant.RestaurantId);
-            }
+            await SeedPayOsConfiguration(billing.Services, location.RestaurantId, otherRestaurant.RestaurantId);
 
             await using var gateway = _gateway.WithWebHostBuilder(builder =>
             {
@@ -208,12 +218,25 @@ public sealed partial class ReservationSqlServerTests
                 pending.Status = "Cancelled";
                 await orders.SaveChangesAsync();
             }
+            if (payOsScenario == PayOsScenario.DirectCash)
+            {
+                await SeedTaxPolicy(billing.Services, location.RestaurantId);
+                await VerifyDirectCash(payOs, session, opened, cashier, waiter);
+                return;
+            }
+
             var sent = await Read<SubmissionResult>(await waiter.PostAsync(submit, null));
             Assert.Equal(id, sent.CheckoutId);
             Assert.Equal(session, sent.TableSessionId);
             Assert.Equal(opened.CashRegisterId, sent.CashRegisterId);
             Assert.Equal("Submitted", sent.Status);
             Assert.Equal(sent, Assert.Single((await Read<SubmissionPage>(await cashier.GetAsync(inbox))).Items));
+            var firstCard = Assert.Single((await Read<CashierBoardPage>(await cashier.GetAsync(inbox))).Items);
+            Assert.Equal(location.TableId, firstCard.TableId);
+            Assert.Equal(location.AreaId, firstCard.AreaId);
+            Assert.Null(firstCard.BillCode);
+            Assert.Null(firstCard.TotalAmount);
+            Assert.Equal(2, firstCard.PartySize);
             Assert.Equal(HttpStatusCode.Forbidden, (await nextCashier.GetAsync(inbox)).StatusCode);
             Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("/api/cash-registers",
                 new { restaurantId = location.RestaurantId, code = "ANOTHER" })).StatusCode);
@@ -251,6 +274,7 @@ public sealed partial class ReservationSqlServerTests
             Assert.Equal("Unpaid", inherited.Status);
             Assert.Null(inherited.CheckoutId);
             Assert.DoesNotContain(pendingItems, value => value.BillId == paidBill);
+            await VerifyCashierBoardFilters(nextCashier, waiter, location, handoverSession, unpaidBill, reopened.CashShiftId);
             var previousReport = await Read<ShiftReportDTO>(await cashier.GetAsync($"/api/cash-shifts/{opened.CashShiftId}/report"));
             Assert.Equivalent(closedReport, previousReport, strict: true);
             var legacy = $"/api/table-sessions/{session}/checkout/{id}";
@@ -260,8 +284,14 @@ public sealed partial class ReservationSqlServerTests
             Assert.Equal(HttpStatusCode.Forbidden, (await cashier.GetAsync(
                 $"/api/restaurants/{otherRestaurant.RestaurantId}/payment-requests/incoming")).StatusCode);
 
+            using var earlyWebhookClient = gateway.CreateClient();
             var presented = await VerifyBillPreparation(billing, ordering, location, pendingId, path + $"/{id}",
-                cashier, nextCashier, waiter, otherWaiter, guest, reopened, id, payOs);
+                cashier, nextCashier, waiter, otherWaiter, guest, reopened, id,
+                payOsScenario == PayOsScenario.BeforePresentation ? payOs : null, earlyWebhookClient);
+            if (payOsScenario == PayOsScenario.BeforePresentation)
+            {
+                return;
+            }
 
             using var scope = billing.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<BillingDb>();
@@ -281,8 +311,9 @@ public sealed partial class ReservationSqlServerTests
                 $"/api/table-sessions/{session}/guest-access/join", new { phoneOrCode = "123" }));
             await VerifyClosureRequiresPaidSession(reviewingRestaurant, billing, location, session, otherRestaurant.RestaurantId, guest);
 
-            if (payOs is null)
+            if (payOsScenario is null)
             {
+                await Read<PayOsPaymentDTO>(await CreatePayOs(nextCashier, presented, reopened, Guid.NewGuid()), HttpStatusCode.Created);
                 await VerifyCashHandover(db, presented, reopened, nextCashier, cashier, waiter, sameRestaurantWaiter, otherWaiter, guest);
             }
             else
@@ -353,15 +384,32 @@ public sealed partial class ReservationSqlServerTests
         }
         finally
         {
-            await DeleteTestDatabase(billingConnection, "CodexB2Billing_");
-            await DeleteTestDatabase(orderingConnection, "CodexB2Ordering_");
+            await DeleteTestDatabase(billingConnection, "TestB2Billing_");
+            await DeleteTestDatabase(orderingConnection, "TestB2Ordering_");
         }
+    }
+
+    private static async Task SeedTaxPolicy(IServiceProvider services, Guid restaurantId)
+    {
+        using var scope = services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<Shared.Persistence.RestaurantIsolation.RestaurantDataScope>().Select(restaurantId);
+        var db = scope.ServiceProvider.GetRequiredService<BillingDb>();
+        db.TaxFeePolicies.Add(new Billing.DAL.Models.TaxFeePolicy
+        {
+            TaxFeePolicyId = Guid.NewGuid(),
+            Version = 1,
+            VatRate = 0.1m,
+            ServiceRate = 0.05m,
+            ServiceEnabled = true,
+            EffectiveFrom = DateTime.UtcNow.AddDays(-1)
+        });
+        await db.SaveChangesAsync();
     }
 
     private async Task<PreparedResult> VerifyBillPreparation(WebApplicationFactory<BillingGrpc> billing,
         WebApplicationFactory<OrderingGrpc> ordering, LocationIds location, Guid pendingOrderId, string requestPath,
         HttpClient oldCashier, HttpClient cashier, HttpClient waiter, HttpClient otherWaiter, HttpClient guest,
-        CashShiftDTO shift, Guid checkoutId, PayOsHttpFixture? payOs)
+        CashShiftDTO shift, Guid checkoutId, PayOsHttpFixture? payOs, HttpClient webhookClient)
     {
         var prepare = requestPath + "/prepare";
         var billPath = requestPath + "/bill";
@@ -377,22 +425,7 @@ public sealed partial class ReservationSqlServerTests
         await SetOrderStatus(ordering, location.RestaurantId, pendingOrderId, "Cancelled");
         Assert.Equal(HttpStatusCode.Conflict, (await cashier.PostAsync(prepare, null)).StatusCode);
 
-        using (var scope = billing.Services.CreateScope())
-        {
-            scope.ServiceProvider.GetRequiredService<Shared.Persistence.RestaurantIsolation.RestaurantDataScope>()
-                .Select(location.RestaurantId);
-            var db = scope.ServiceProvider.GetRequiredService<BillingDb>();
-            db.TaxFeePolicies.Add(new Billing.DAL.Models.TaxFeePolicy
-            {
-                TaxFeePolicyId = Guid.NewGuid(),
-                Version = 1,
-                VatRate = 0.1m,
-                ServiceRate = 0.05m,
-                ServiceEnabled = true,
-                EffectiveFrom = DateTime.UtcNow.AddDays(-1)
-            });
-            await db.SaveChangesAsync();
-        }
+        await SeedTaxPolicy(billing.Services, location.RestaurantId);
 
         var responses = await Task.WhenAll(cashier.PostAsync(prepare, null), cashier.PostAsync(prepare, null));
         var prepared = await Read<PreparedResult>(responses[0]);
@@ -415,9 +448,8 @@ public sealed partial class ReservationSqlServerTests
         Assert.Equal(HttpStatusCode.Conflict, tooEarly.StatusCode);
         if (payOs is not null)
         {
-            using var earlyPayOs = await CreatePayOs(cashier, prepared, shift, Guid.NewGuid());
-            Assert.Equal(HttpStatusCode.Conflict, earlyPayOs.StatusCode);
-            Assert.Empty(payOs.OrderCodes);
+            return await VerifyPayOsBeforePresentation(payOs, prepared, shift, cashier, oldCashier,
+                waiter, otherWaiter, webhookClient, billPath, present);
         }
 
         var presented = await Read<PreparedResult>(await waiter.PostAsync(present, null));
@@ -468,8 +500,19 @@ public sealed partial class ReservationSqlServerTests
 
     private async Task<Guid> PaymentSessionAtAnotherTable(LocationIds location, string code)
     {
-        var table = await Read<ApiGateway.DTOs.Restaurant.TableDto>(await Send(HttpMethod.Post, "/api/tables", "admin",
-            new { areaId = location.AreaId, tableCode = code, capacity = 4 }), HttpStatusCode.Created);
+        using var scope = _restaurant.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Restaurant.DAL.Models.RestaurantDbContext>();
+        var table = new Restaurant.DAL.Models.Table
+        {
+            TableId = Guid.NewGuid(),
+            AreaId = location.AreaId,
+            TableCode = code,
+            Capacity = 4,
+            IsActive = true,
+            CleaningStatus = "Clean"
+        };
+        db.Tables.Add(table);
+        await db.SaveChangesAsync();
         return await SeedOpenPaymentSession(location with { TableId = table.TableId });
     }
 
@@ -535,6 +578,8 @@ public sealed partial class ReservationSqlServerTests
                     .ConfigurePrimaryHttpMessageHandler(() => restaurant.Server.CreateHandler());
                 services.AddGrpcClient<BillingServiceRequest>()
                     .ConfigurePrimaryHttpMessageHandler(() => restaurant.Server.CreateHandler());
+                services.AddGrpcClient<BillingDisplayClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => restaurant.Server.CreateHandler());
                 services.AddGrpcClient<BillingClosureClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => recoverClosure
                         ? new UnavailableClosureHandler() : restaurant.Server.CreateHandler());
@@ -562,7 +607,7 @@ public sealed partial class ReservationSqlServerTests
     {
         var parsed = new SqlConnectionStringBuilder(connection);
         var name = parsed.InitialCatalog;
-        var prefix = $"CodexB2{service}_";
+        var prefix = $"TestB2{service}_";
         if (!name.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(name[prefix.Length..], "N", out _))
         {
             throw new InvalidOperationException("Only an isolated B2 database can be initialized.");
@@ -690,6 +735,8 @@ public sealed partial class ReservationSqlServerTests
     private enum PayOsScenario
     {
         Settlement,
+        BeforePresentation,
+        DirectCash,
         Review,
         ConflictingWebhook,
         TimeoutRecovery

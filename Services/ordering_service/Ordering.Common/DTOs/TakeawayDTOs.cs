@@ -9,4 +9,4 @@ public sealed class SubmitTakeawayDTO
 }
 
 public sealed record TakeawayPaymentResult(string Status, string? CheckoutUrl, DateTimeOffset? PaidAt,
-    DateTimeOffset? RefundedAt, string? RefundReference);
+    DateTimeOffset? RefundedAt, string? RefundReference, string? RefundEvidence = null);

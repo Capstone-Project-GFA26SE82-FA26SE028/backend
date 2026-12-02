@@ -2,6 +2,7 @@ using Backend.Contracts.Identity;
 using Grpc.Core;
 using ApiGateway.Settings;
 using ApiGateway.Extensions;
+using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
@@ -133,6 +134,14 @@ builder.Services.AddGrpcClient<Backend.Contracts.Catalog.RecipeGrpc.RecipeGrpcCl
 {
     options.Address = catalogUri;
 });
+builder.Services.AddOptions<Shared.Common.Images.RecipeMediaSettings>()
+    .Bind(builder.Configuration.GetSection("RecipeMedia"))
+    .Validate(value => value.IsValid(), "Giới hạn hoặc timeout media công thức không hợp lệ.")
+    .ValidateOnStart();
+builder.Services.AddGrpcClient<Backend.Contracts.Catalog.RecipeMediaGrpc.RecipeMediaGrpcClient>(options =>
+{
+    options.Address = catalogUri;
+});
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowReactApp",
@@ -184,6 +193,14 @@ builder.Services.AddGrpcClient<RoleGrpc.RoleGrpcClient>(
 
 var restaurantAddress = builder.Configuration["GrpcServices:Restaurant"]
     ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Restaurant.");
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantRegistrationGrpc.RestaurantRegistrationGrpcClient>(options =>
+{
+    options.Address = new Uri(restaurantAddress);
+});
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
+{
+    options.Address = new Uri(restaurantAddress);
+});
 builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantGrpc.RestaurantGrpcClient>(options =>
 {
     options.Address = new Uri(restaurantAddress);
@@ -253,8 +270,20 @@ builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationSetti
     options.Address = new Uri(builder.Configuration["GrpcServices:Identity"]!);
 });
 
+
+builder.Services.AddGrpcClient<Backend.Contracts.Ordering.TableTransferGrpc.TableTransferGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Ordering"]!);
+});
 var app = builder.Build();
 
+var forwardedHeadersOptions = new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+};
+forwardedHeadersOptions.KnownNetworks.Clear();
+forwardedHeadersOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedHeadersOptions);
 
 if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
 {

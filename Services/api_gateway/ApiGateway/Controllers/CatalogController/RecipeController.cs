@@ -3,6 +3,8 @@ using ApiGateway.DTOs.Catalog;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
+using Backend.Contracts.Inventory;
+using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Shared.Common.DTOs;
@@ -13,6 +15,8 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class RecipeController(
     RecipeGrpc.RecipeGrpcClient client,
+    IngredientGrpc.IngredientGrpcClient inventory,
+    StockLotGrpc.StockLotGrpcClient stockLots,
     IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
 {
     [HttpPost("api/items/{itemId:guid}/recipes")]
@@ -60,6 +64,11 @@ public sealed class RecipeController(
 
             if (body.Media is not null)
             {
+                if (body.Media.Any(media => media is null))
+                {
+                    return BadRequest(new ResponseDTO("Danh sách media công thức không hợp lệ.", 400));
+                }
+
                 foreach (var media in body.Media)
                 {
                     request.Media.Add(new CreateRecipeMediaRequest
@@ -116,9 +125,87 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Result is null ? null : Map(reply.Result)
+                Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
+    }
+
+    [HttpGet("api/items/{itemId:guid}/recipes/active/estimated-cost")]
+    public Task<IActionResult> GetEstimatedCost(Guid itemId, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.GetActiveItemRecipeAsync(new ActiveItemRecipeRequest
+            {
+                ItemId = itemId.ToString()
+            }, Options(ct));
+            return await EstimateCost(reply, ct);
+        }, ct);
+    }
+
+    [HttpGet("api/options/{optionId:guid}/recipes/active/estimated-cost")]
+    public Task<IActionResult> GetEstimatedOptionCost(Guid optionId, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.GetActiveOptionRecipeAsync(new ActiveOptionRecipeRequest
+            {
+                OptionId = optionId.ToString()
+            }, Options(ct));
+            return await EstimateCost(reply, ct);
+        }, ct);
+    }
+
+    private async Task<IActionResult> EstimateCost(RecipeReply reply, CancellationToken ct)
+    {
+        var response = new ResponseDTO(reply.Message, reply.StatusCode);
+        response.IsSuccess = reply.IsSuccess;
+        if (!reply.IsSuccess || reply.Result is null)
+        {
+            return StatusCode(reply.StatusCode, response);
+        }
+
+        var recipe = Map(reply.Result);
+        var basis = new Dictionary<Guid, StockCostBasisInfo>();
+        var options = Options(ct);
+        foreach (var ids in recipe.Ingredients.Select(line => line.IngredientRef).Where(id => id != Guid.Empty).Distinct().Chunk(100))
+        {
+            var request = new StockCostBasisRequest();
+            request.IngredientIds.AddRange(ids.Select(id => id.ToString()));
+            var stock = await stockLots.GetCostBasisAsync(request, options);
+            foreach (var item in stock.Items)
+            {
+                basis.Add(Guid.Parse(item.IngredientId), item);
+            }
+        }
+
+        var lines = recipe.Ingredients.Select(line =>
+        {
+            var stock = basis.GetValueOrDefault(line.IngredientRef);
+            decimal? unitCost = stock?.HasWeightedUnitCost == true
+                ? decimal.Parse(stock.WeightedUnitCost, CultureInfo.InvariantCulture)
+                : null;
+            return new
+            {
+                line.IngredientRef,
+                BaseQuantity = line.BaseQuantitySnapshot,
+                AvailableBaseQuantity = stock is null ? 0m : decimal.Parse(stock.RemainingQuantity, CultureInfo.InvariantCulture),
+                WeightedUnitCost = unitCost,
+                EstimatedCost = line.BaseQuantitySnapshot > 0 && unitCost >= 0
+                    && (line.BaseQuantitySnapshot <= 1 || unitCost <= decimal.MaxValue / line.BaseQuantitySnapshot)
+                    ? unitCost * line.BaseQuantitySnapshot : null
+            };
+        }).ToList();
+        var isComplete = lines.Count > 0 && lines.All(line => line.EstimatedCost.HasValue);
+        response.Result = new
+        {
+            recipe.RecipeVersionId,
+            Currency = "VND",
+            IsComplete = isComplete,
+            EstimatedCostPerPortion = isComplete ? decimal.Round(lines.Sum(line => line.EstimatedCost!.Value), 2, MidpointRounding.AwayFromZero) : (decimal?)null,
+            Ingredients = lines
+        };
+        return StatusCode(reply.StatusCode, response);
     }
 
     [HttpGet("api/items/{itemId:guid}/recipes")]
@@ -140,7 +227,7 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Items.Select(Map).ToList()
+                Result = await ReadRecipes(reply.Items, cancellationToken)
             });
         }, cancellationToken);
     }
@@ -190,6 +277,11 @@ public sealed class RecipeController(
 
             if (body.Media is not null)
             {
+                if (body.Media.Any(media => media is null))
+                {
+                    return BadRequest(new ResponseDTO("Danh sách media công thức không hợp lệ.", 400));
+                }
+
                 foreach (var media in body.Media)
                 {
                     request.Media.Add(new CreateRecipeMediaRequest
@@ -246,7 +338,7 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Result is null ? null : Map(reply.Result)
+                Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
     }
@@ -270,7 +362,7 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Items.Select(Map).ToList()
+                Result = await ReadRecipes(reply.Items, cancellationToken)
             });
         }, cancellationToken);
     }
@@ -294,9 +386,79 @@ public sealed class RecipeController(
                 StatusCode = reply.StatusCode,
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess,
-                Result = reply.Result is null ? null : Map(reply.Result)
+                Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
+    }
+
+    private async Task<RecipeVersionDTO?> ReadRecipe(RecipeInfo? result, CancellationToken ct)
+    {
+        if (result is null)
+        {
+            return null;
+        }
+
+        return (await ReadRecipes([result], ct))[0];
+    }
+
+    private async Task<List<RecipeVersionDTO>> ReadRecipes(IEnumerable<RecipeInfo> results, CancellationToken ct)
+    {
+        var recipes = results.Select(Map).ToList();
+        var lines = recipes.SelectMany(recipe => recipe.Ingredients).ToList();
+        var ingredientBatches = lines.Select(line => line.IngredientRef).Where(id => id != Guid.Empty)
+            .Distinct().Chunk(100).ToArray();
+        var unitBatches = lines.Select(line => line.UnitRef).Where(id => id != Guid.Empty)
+            .Distinct().Chunk(100).ToArray();
+        var ingredients = new Dictionary<Guid, IngredientReferenceInfo>();
+        var units = new Dictionary<Guid, UnitInfo>();
+        var options = Options(ct);
+
+        try
+        {
+            for (var index = 0; index < Math.Max(ingredientBatches.Length, unitBatches.Length); index++)
+            {
+                var request = new RecipeReferenceRequest();
+                request.IngredientIds.AddRange((ingredientBatches.ElementAtOrDefault(index) ?? []).Select(id => id.ToString()));
+                request.UnitIds.AddRange((unitBatches.ElementAtOrDefault(index) ?? []).Select(id => id.ToString()));
+                var reply = await inventory.GetRecipeReferencesAsync(request, options);
+                foreach (var ingredient in reply.Ingredients)
+                {
+                    if (Guid.TryParse(ingredient.Id, out var id))
+                    {
+                        ingredients[id] = ingredient;
+                    }
+                }
+
+                foreach (var unit in reply.Units)
+                {
+                    if (Guid.TryParse(unit.Id, out var id))
+                    {
+                        units[id] = unit;
+                    }
+                }
+            }
+        }
+        catch (RpcException) when (!ct.IsCancellationRequested)
+        {
+            // Recipe quantities remain available even if reference labels cannot be read.
+        }
+
+        foreach (var line in lines)
+        {
+            if (ingredients.TryGetValue(line.IngredientRef, out var ingredient))
+            {
+                line.IngredientCode = ingredient.Code;
+                line.IngredientName = ingredient.Name;
+            }
+
+            if (units.TryGetValue(line.UnitRef, out var unit))
+            {
+                line.UnitCode = unit.Code;
+                line.UnitName = unit.Name;
+            }
+        }
+
+        return recipes;
     }
 
     private static RecipeVersionDTO Map(RecipeInfo info)

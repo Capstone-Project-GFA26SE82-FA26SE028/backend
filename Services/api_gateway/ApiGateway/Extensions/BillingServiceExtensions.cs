@@ -34,6 +34,18 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<PromotionGrpc.PromotionGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<VoucherGrpc.VoucherGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<RestaurantReportGrpc.RestaurantReportGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         services.AddGrpcClient<TaxFeePolicyGrpc.TaxFeePolicyGrpcClient>(options =>
         {
             options.Address = uri;
@@ -54,6 +66,10 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<PaymentCollectionGrpc.PaymentCollectionGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         services.AddGrpcClient<PaymentGrpc.PaymentGrpcClient>(options =>
         {
             options.Address = uri;
@@ -71,6 +87,10 @@ public static class BillingServiceExtensions
             options.Address = uri;
         });
         services.AddGrpcClient<PaymentWebhookGrpc.PaymentWebhookGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<GuestReceiptGrpc.GuestReceiptGrpcClient>(options =>
         {
             options.Address = uri;
         });

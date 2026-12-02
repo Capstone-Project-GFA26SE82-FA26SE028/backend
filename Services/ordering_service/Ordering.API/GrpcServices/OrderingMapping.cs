@@ -55,6 +55,11 @@ internal static class OrderingMapping
             UnitPrice = value.UnitPrice.ToString(CultureInfo.InvariantCulture)
         };
         result.Options.AddRange(value.Options.Select(Map));
+        if (value.ImageUrl is not null)
+        {
+            result.ImageUrl = value.ImageUrl;
+        }
+
         if (value.KitchenStationId.HasValue)
         {
             result.KitchenStationId = value.KitchenStationId.Value.ToString();
@@ -153,6 +158,7 @@ internal static class OrderingMapping
             CheckoutUrl = value.CheckoutUrl ?? string.Empty,
             CancellationReason = value.CancellationReason ?? string.Empty,
             RefundReference = value.RefundReference ?? string.Empty,
+            RefundEvidence = value.RefundEvidence ?? string.Empty,
             ReadyForPickupAt = value.ReadyForPickupAt?.ToString("O") ?? string.Empty,
             RefundedAt = value.RefundedAt?.ToString("O") ?? string.Empty,
             CancellationRequested = value.CancellationRequested,

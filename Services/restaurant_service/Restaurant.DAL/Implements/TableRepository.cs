@@ -9,6 +9,13 @@ namespace Restaurant.DAL.Implements;
 
 public sealed class TableRepository(RestaurantDbContext db) : GenericRepository<global::Restaurant.DAL.Models.Table, RestaurantDbContext>(db), ITableRepository
 {
+    public Task<Dictionary<Guid, string>> GetDisplayCodesAsync(Guid restaurantId, Guid[] ids, CancellationToken ct)
+    {
+        return _context.Tables.AsNoTracking()
+            .Where(table => table.Area.RestaurantId == restaurantId && ids.Contains(table.TableId))
+            .ToDictionaryAsync(table => table.TableId, table => table.TableCode, ct);
+    }
+
     public Task<TableEntity?> LockForReservationAsync(Guid id, CancellationToken ct)
     {
         if (_context.Database.CurrentTransaction is null)
@@ -45,7 +52,7 @@ public sealed class TableRepository(RestaurantDbContext db) : GenericRepository<
         var tables = await source.Include(table => table.Area)
             .Include(table => table.SessionTables.Where(link => link.ReleasedAt == null
                 && link.TableSession.Status == "Open" && link.TableSession.ClosedAt == null))
-            .OrderBy(table => table.TableCode).ThenBy(table => table.TableId)
+            .OrderByDescending(table => table.CreatedAt).ThenByDescending(table => table.TableId)
             .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).AsSplitQuery().ToListAsync(ct);
         return new PageResult<TableEntity>
         {
@@ -79,6 +86,7 @@ public sealed class TableRepository(RestaurantDbContext db) : GenericRepository<
         if (table is not null)
         {
             await _context.Entry(table).Reference(value => value.Area).LoadAsync(ct);
+            await _context.Entry(table.Area).Reference(area => area.Restaurant).LoadAsync(ct);
         }
         return table;
     }
@@ -107,7 +115,7 @@ public sealed class TableRepository(RestaurantDbContext db) : GenericRepository<
         }
 
         var count = await source.CountAsync(ct);
-        var items = await source.OrderBy(x => x.TableCode).ThenBy(x => x.TableId)
+        var items = await source.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.TableId)
             .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(ct);
         return new PageResult<global::Restaurant.DAL.Models.Table>
         {
@@ -142,7 +150,7 @@ public sealed class TableRepository(RestaurantDbContext db) : GenericRepository<
     public async Task<IReadOnlyList<TableEntity>> GetForReservationAreaAsync(Guid areaId, CancellationToken ct)
     {
         return await GetAll().AsNoTracking().Where(table => table.AreaId == areaId)
-            .OrderBy(table => table.TableCode).ThenBy(table => table.TableId).ToListAsync(ct);
+            .OrderByDescending(table => table.CreatedAt).ThenByDescending(table => table.TableId).ToListAsync(ct);
     }
 
     public Task<bool> HasHistoryAsync(Guid id, CancellationToken ct)

@@ -3,6 +3,85 @@ syntax = "proto3";
 option csharp_namespace = "Backend.Contracts.Billing";
 package billing;
 
+service PaymentCollectionGrpc {
+  rpc Preview(CollectionDraftRequest) returns (CollectionPreviewInfo);
+  rpc Create(CollectionDraftRequest) returns (CollectionInfo);
+  rpc GetById(CollectionIdRequest) returns (CollectionInfo);
+  rpc Cancel(CollectionIdRequest) returns (CollectionInfo);
+  rpc PayCash(CollectionPaymentCommand) returns (CollectionInfo);
+  rpc CreatePayOs(CollectionPaymentCommand) returns (CollectionInfo);
+  rpc Reconcile(CollectionIdRequest) returns (CollectionInfo);
+  rpc CancelQr(CollectionIdRequest) returns (CollectionInfo);
+}
+message CollectionDraftRequest {
+  string restaurant_id = 1;
+  string cash_shift_id = 2;
+  optional string payer_bill_id = 3;
+  repeated string bill_ids = 4;
+  repeated CollectionItemSelection items = 5;
+  string idempotency_key = 6;
+}
+message CollectionItemSelection {
+  string bill_id = 1;
+  string bill_line_id = 2;
+  string quantity = 3;
+}
+message CollectionIdRequest {
+  string restaurant_id = 1;
+  string collection_id = 2;
+}
+message CollectionPaymentCommand {
+  string restaurant_id = 1;
+  string collection_id = 2;
+  string cash_shift_id = 3;
+  string idempotency_key = 4;
+  optional string cash_received = 5;
+}
+message CollectionMoney {
+  string sub_total = 1;
+  string discount_amount = 2;
+  string vat_amount = 3;
+  string service_amount = 4;
+  string total_amount = 5;
+}
+message CollectionBillInfo {
+  string bill_id = 1;
+  string bill_number = 2;
+  CollectionMoney amount = 3;
+  string remaining_before = 4;
+  string remaining_after = 5;
+  string status = 6;
+}
+message CollectionPreviewInfo {
+  string restaurant_id = 1;
+  string cash_shift_id = 2;
+  optional string payer_bill_id = 3;
+  CollectionMoney amount = 4;
+  repeated CollectionBillInfo bills = 5;
+}
+message CollectionAttemptInfo {
+  string attempt_id = 1;
+  string method_code = 2;
+  string status = 3;
+  string amount = 4;
+  optional string cash_received = 5;
+  optional string change_amount = 6;
+  optional string checkout_url = 7;
+  optional string qr_code = 8;
+  optional string reconciliation_reason = 9;
+}
+message CollectionInfo {
+  string payment_collection_id = 1;
+  string code = 2;
+  string status = 3;
+  string created_at = 4;
+  optional string paid_at = 5;
+  CollectionPreviewInfo preview = 6;
+  repeated CollectionAttemptInfo attempts = 7;
+}
+
+
+
 service PaymentSettlementGrpc {
   rpc GetVerifiedCheckout(VerifiedCheckoutRequest) returns (VerifiedCheckoutReply);
 }
@@ -50,6 +129,7 @@ message PaymentInfo {
 service PaymentSubmissionGrpc {
   rpc Submit(SubmitPaymentRequest) returns (PaymentSubmissionInfo);
   rpc GetIncoming(PaymentSubmissionListRequest) returns (PaymentSubmissionPage);
+  rpc GetPaid(PaymentSubmissionListRequest) returns (PaymentSubmissionPage);
 }
 
 message SubmitPaymentRequest {
@@ -61,6 +141,9 @@ message PaymentSubmissionListRequest {
   string restaurant_id = 1;
   int32 page = 2;
   int32 page_size = 3;
+  optional string search = 4;
+  optional string area_id = 5;
+  optional string cash_shift_id = 6;
 }
 
 message PaymentSubmissionInfo {
@@ -70,6 +153,23 @@ message PaymentSubmissionInfo {
   optional string submitted_at = 4;
   string status = 5;
   optional string bill_id = 6;
+  optional string bill_code = 7;
+  optional string total_amount = 8;
+  repeated CashierTableInfo tables = 9;
+  optional string table_id = 10;
+  optional string table_code = 11;
+  optional string area_id = 12;
+  optional string area_name = 13;
+  int32 party_size = 14;
+  optional string opened_at = 15;
+  optional string paid_at = 16;
+}
+
+message CashierTableInfo {
+  string table_id = 1;
+  string table_code = 2;
+  string area_id = 3;
+  string area_name = 4;
 }
 
 message PaymentSubmissionPage {
@@ -77,6 +177,10 @@ message PaymentSubmissionPage {
   int32 total_count = 2;
   int32 page = 3;
   int32 page_size = 4;
+  optional string total_amount = 5;
+  string known_total_amount = 6;
+  int32 unbilled_count = 7;
+  string cash_shift_id = 8;
 }
 
 service BillCheckoutGrpc {
@@ -84,6 +188,9 @@ service BillCheckoutGrpc {
   rpc GetCurrent(BillCheckoutRequest) returns (BillCheckoutInfo);
   rpc Synchronize(BillCheckoutRequest) returns (BillCheckoutInfo);
   rpc Prepare(BillCheckoutRequest) returns (PreparedBillInfo);
+  rpc PrepareAtCounter(BillCheckoutRequest) returns (PreparedBillInfo);
+  rpc PresentAtCounter(BillCheckoutRequest) returns (PreparedBillInfo);
+  rpc Recall(BillCheckoutRequest) returns (PreparedBillInfo);
   rpc GetPrepared(BillCheckoutRequest) returns (PreparedBillInfo);
   rpc Present(BillCheckoutRequest) returns (PreparedBillInfo);
   rpc Cancel(BillCheckoutRequest) returns (BillCheckoutInfo);
@@ -214,9 +321,18 @@ service BillGrpc {
   rpc Refresh(BillIdRequest) returns (BillInfo);
   rpc GetAll(BillListRequest) returns (BillPage);
   rpc GetById(BillIdRequest) returns (BillInfo);
+  rpc ApplyVoucher(ApplyVoucherRequest) returns (BillInfo);
+  rpc RemoveVoucher(RemoveVoucherRequest) returns (BillInfo);
+  rpc GetAvailablePromotions(BillIdRequest) returns (ApplicablePromotionListReply);
+  rpc AssignCustomer(AssignCustomerRequest) returns (BillInfo);
 }
 message CreateBillRequest { string table_session_id = 1; }
 message BillIdRequest { string bill_id = 1; }
+message AssignCustomerRequest {
+  string bill_id = 1;
+  string customer_id = 2;
+  optional string phone_number = 3;
+}
 message BillListRequest {
   optional string restaurant_id = 1;
   optional string search = 2;
@@ -242,6 +358,10 @@ message BillInfo {
   string source_status = 16;
   repeated string warnings = 17;
   repeated BillLineInfo items = 18;
+  repeated BillAdjustmentInfo adjustments = 19;
+  optional string customer_ref = 20;
+  optional string amount_paid = 21;
+  optional string remaining_amount = 22;
 }
 message BillLineInfo {
   string bill_line_id = 1;
@@ -423,11 +543,32 @@ message OnlinePaymentRequest {
 message OnlinePaymentReply {
   string status = 1; string checkout_url = 2; string amount = 3;
   string paid_at = 4; string refunded_at = 5; string refund_reference = 6;
+  string refund_evidence = 7;
 }
 
 service PaymentProviderConfigGrpc {
   rpc GetById(PayOsConfigurationRequest) returns (PayOsConfigurationInfo);
   rpc Update(SavePayOsConfigurationRequest) returns (PayOsConfigurationInfo);
+  rpc TestQr(TestPayOsConfigurationRequest) returns (PayOsTestQrInfo);
+}
+message TestPayOsConfigurationRequest {
+  string restaurant_id = 1;
+  string client_id = 2;
+  string api_key = 3;
+  string checksum_key = 4;
+  bool use_saved_configuration = 5;
+}
+message PayOsTestQrInfo {
+  int64 order_code = 1;
+  int64 amount = 2;
+  string description = 3;
+  string qr_code = 4;
+  string checkout_url = 5;
+  string payment_link_id = 6;
+  string status = 7;
+  string account_name = 8;
+  string account_number = 9;
+  string bin = 10;
 }
 message PayOsConfigurationRequest { string restaurant_id = 1; }
 message SavePayOsConfigurationRequest {
@@ -524,4 +665,375 @@ message WaiterPayOsPage {
   int32 total_count = 2;
   int32 page = 3;
   int32 page_size = 4;
+}
+
+service TableTransferBillingGrpc {
+  rpc Check(TableTransferBillingRequest) returns (TableTransferBillingReply);
+}
+message TableTransferBillingRequest { string source_session_id = 1; string target_session_id = 2; }
+message TableTransferBillingReply { bool allowed = 1; }
+
+message ApplyVoucherRequest {
+  string bill_id = 1;
+  string voucher_code = 2;
+}
+
+message RemoveVoucherRequest {
+  string bill_id = 1;
+  string voucher_id = 2;
+}
+
+message BillAdjustmentInfo {
+  string bill_adjustment_id = 1;
+  string bill_id = 2;
+  optional string voucher_id = 3;
+  optional string promotion_id = 4;
+  string type = 5;
+  string amount = 6;
+  string rule_snapshot = 7;
+  optional string actor_user_ref = 8;
+  optional string reason = 9;
+}
+
+message ApplicablePromotionInfo {
+  string promotion_id = 1;
+  string promotion_name = 2;
+  string discount_type = 3;
+  string type = 4;
+  string discount_value = 5;
+  string estimated_discount = 6;
+  string description = 7;
+}
+
+message ApplicablePromotionListReply {
+  repeated ApplicablePromotionInfo items = 1;
+}
+
+service PromotionGrpc {
+  rpc Create(CreatePromotionRequest) returns (PromotionInfo);
+  rpc Update(UpdatePromotionRequest) returns (PromotionInfo);
+  rpc GetAll(PromotionListRequest) returns (PromotionPage);
+  rpc GetById(PromotionIdRequest) returns (PromotionInfo);
+  rpc SetStatus(SetPromotionStatusRequest) returns (PromotionInfo);
+}
+
+message PromotionTargetInfo {
+  string promotion_target_id = 1;
+  string promotion_id = 2;
+  optional string item_ref = 3;
+  optional string category_ref = 4;
+  string role = 5;
+  string required_quantity = 6;
+}
+
+message PromotionInfo {
+  string promotion_id = 1;
+  string promotion_name = 2;
+  string discount_type = 3;
+  string type = 4;
+  string discount_value = 5;
+  optional int32 usage_limit = 6;
+  int32 current_usage = 7;
+  optional string minimum_spend = 8;
+  string start_at = 9;
+  optional string end_at = 10;
+  bool is_active = 11;
+  repeated PromotionTargetInfo targets = 12;
+}
+
+message CreatePromotionTargetInfo {
+  optional string item_ref = 1;
+  optional string category_ref = 2;
+  string role = 3;
+  string required_quantity = 4;
+}
+
+message CreatePromotionRequest {
+  string promotion_name = 1;
+  string discount_type = 2;
+  string type = 3;
+  string discount_value = 4;
+  optional int32 usage_limit = 5;
+  optional string minimum_spend = 6;
+  string start_at = 7;
+  optional string end_at = 8;
+  bool is_active = 9;
+  repeated CreatePromotionTargetInfo targets = 10;
+}
+
+message UpdatePromotionRequest {
+  string promotion_id = 1;
+  optional string promotion_name = 2;
+  optional string discount_type = 3;
+  optional string type = 4;
+  optional string discount_value = 5;
+  optional int32 usage_limit = 6;
+  optional string minimum_spend = 7;
+  optional string start_at = 8;
+  optional string end_at = 9;
+  optional bool is_active = 10;
+}
+
+message PromotionListRequest {
+  optional string search = 1;
+  optional bool is_active = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+message PromotionIdRequest {
+  string promotion_id = 1;
+}
+
+message SetPromotionStatusRequest {
+  string promotion_id = 1;
+  bool is_active = 2;
+}
+
+message PromotionPage {
+  repeated PromotionInfo items = 1;
+  int32 total_count = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+service VoucherGrpc {
+  rpc Create(CreateVoucherRequest) returns (VoucherInfo);
+  rpc Update(UpdateVoucherRequest) returns (VoucherInfo);
+  rpc GetAll(VoucherListRequest) returns (VoucherPage);
+  rpc GetById(VoucherIdRequest) returns (VoucherInfo);
+  rpc SetStatus(SetVoucherStatusRequest) returns (VoucherInfo);
+}
+
+message VoucherInfo {
+  string voucher_id = 1;
+  string normalized_voucher_code = 2;
+  string discount_type = 3;
+  string discount_value = 4;
+  optional string maximum_discount = 5;
+  optional int32 usage_limit = 6;
+  int32 current_usage = 7;
+  string start_at = 8;
+  optional string end_at = 9;
+  bool is_active = 10;
+}
+
+message CreateVoucherRequest {
+  string voucher_code = 1;
+  string discount_type = 2;
+  string discount_value = 3;
+  optional string maximum_discount = 4;
+  optional int32 usage_limit = 5;
+  string start_at = 6;
+  optional string end_at = 7;
+  bool is_active = 8;
+}
+
+message UpdateVoucherRequest {
+  string voucher_id = 1;
+  optional string discount_type = 2;
+  optional string discount_value = 3;
+  optional string maximum_discount = 4;
+  optional int32 usage_limit = 5;
+  optional string start_at = 6;
+  optional string end_at = 7;
+  optional bool is_active = 8;
+}
+
+message VoucherListRequest {
+  optional string search = 1;
+  optional bool is_active = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+message VoucherIdRequest {
+  string voucher_id = 1;
+}
+
+message SetVoucherStatusRequest {
+  string voucher_id = 1;
+  bool is_active = 2;
+}
+
+message VoucherPage {
+  repeated VoucherInfo items = 1;
+  int32 total_count = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+service RestaurantReportGrpc {
+  rpc GetDishes(DishReportRequest) returns (DishReportReply);
+  rpc GetSales(ReportPeriodRequest) returns (RestaurantSalesReportReply);
+  rpc GetPeriod(ReportPeriodRequest) returns (ReportPeriodReply);
+}
+message ReportPeriodRequest {
+  string restaurant_id = 1;
+  string from = 2;
+  string to = 3;
+  string group_by = 4;
+  string channel = 5;
+  string method_code = 6;
+  string shift = 7;
+}
+message ReportPeriodReply {
+  string restaurant_id = 1;
+  string time_zone = 2;
+  string from_utc = 3;
+  string to_utc = 4;
+  string from_local = 5;
+  string to_local = 6;
+  string group_by = 7;
+  string week_starts_on = 8;
+}
+
+message ReportAmountInfo { string known_amount = 1; optional string amount = 2; }
+message ReportCountInfo { int32 known_count = 1; optional int32 count = 2; }
+message ReportWarningInfo { string code = 1; string message = 2; }
+message SalesReportTotalsInfo {
+  ReportAmountInfo collections = 1;
+  ReportAmountInfo refunds = 2;
+  ReportAmountInfo net_collections = 3;
+  ReportAmountInfo dish_revenue = 4;
+  ReportAmountInfo net_dish_revenue = 5;
+  ReportAmountInfo discounts = 6;
+  ReportAmountInfo vat = 7;
+  ReportAmountInfo service_fees = 8;
+  ReportCountInfo paid_orders = 9;
+  ReportAmountInfo rounding_adjustment = 10;
+}
+message SalesReportGroupInfo { string key = 1; SalesReportTotalsInfo totals = 2; }
+message RestaurantSalesReportReply {
+  ReportPeriodReply period = 1;
+  string currency = 2;
+  SalesReportTotalsInfo totals = 3;
+  repeated SalesReportGroupInfo groups = 4;
+  repeated ReportWarningInfo warnings = 5;
+  repeated SalesReportGroupInfo channels = 6;
+  repeated SalesReportGroupInfo methods = 7;
+  repeated SalesReportGroupInfo shifts = 8;
+  SalesReportFiltersInfo filters = 9;
+}
+
+message SalesReportFiltersInfo {
+  string channel = 1;
+  string method_code = 2;
+  string shift = 3;
+}
+
+message DishReportRequest {
+  ReportPeriodRequest query = 1;
+  optional string item_id = 2;
+  string restaurant_id = 3;
+}
+message DishReportOptionInfo {
+  string option_id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string extra_price = 4;
+}
+message DishReportPriceInfo {
+  string unit_price = 1;
+  repeated DishReportOptionInfo options = 2;
+}
+message DishReportItemInfo {
+  string item_id = 1;
+  repeated string names = 2;
+  string known_quantity = 3;
+  optional string quantity = 4;
+  ReportAmountInfo gross_sales = 5;
+  ReportAmountInfo net_sales = 6;
+  ReportAmountInfo cost = 7;
+  ReportAmountInfo gross_profit = 8;
+  repeated DishReportPriceInfo prices = 9;
+  ReportAmountInfo discounts = 10;
+  optional string contribution_margin_percent = 11;
+}
+message DishReportReply {
+  ReportPeriodReply period = 1;
+  SalesReportFiltersInfo filters = 2;
+  optional string item_id = 3;
+  bool quantity_complete = 4;
+  repeated DishReportItemInfo items = 5;
+  repeated ReportWarningInfo warnings = 6;
+  string currency = 7;
+}
+
+service GuestReceiptGrpc {
+  rpc GetReceipt(GuestReceiptRequest) returns (GuestReceiptInfo);
+  rpc CreateFeedbackAccess(GuestFeedbackAccessRequest) returns (GuestFeedbackAccessReply);
+}
+
+message GuestReceiptRequest {
+  string table_session_id = 1;
+  string guest_token = 2;
+}
+
+message GuestFeedbackAccessRequest {
+  string table_session_id = 1;
+  string order_ref = 2;
+  string guest_token = 3;
+}
+
+message GuestFeedbackAccessReply {
+  string order_ref = 1;
+  string access_token = 2;
+  string expires_at = 3;
+}
+
+message GuestReceiptPaymentInfo {
+  string payment_id = 1;
+  string method_code = 2;
+  string amount = 3;
+  string paid_at = 4;
+}
+
+message GuestReceiptOptionInfo {
+  string option_id = 1;
+  string name = 2;
+  int32 quantity = 3;
+  string extra_price = 4;
+}
+
+message GuestReceiptItemInfo {
+  string bill_line_id = 1;
+  string order_ref = 2;
+  string order_item_ref = 3;
+  string item_id = 4;
+  string name = 5;
+  string quantity = 6;
+  string unit_price = 7;
+  string line_total = 8;
+  repeated GuestReceiptOptionInfo options = 9;
+}
+
+message GuestReceiptOrderInfo {
+  string order_ref = 1;
+  int32 item_count = 2;
+  bool has_feedback = 3;
+  optional string feedback_id = 4;
+  optional string submitted_at = 5;
+}
+
+message GuestReceiptInfo {
+  string bill_id = 1;
+  string bill_number = 2;
+  string table_session_id = 3;
+  string restaurant_id = 4;
+  string session_status = 5;
+  string status = 6;
+  string currency = 7;
+  string sub_total = 8;
+  string discount_amount = 9;
+  string vat_amount = 10;
+  string service_amount = 11;
+  string total_amount = 12;
+  string amount_paid = 13;
+  string payment_method = 14;
+  repeated string payment_methods = 15;
+  string paid_at = 16;
+  repeated GuestReceiptPaymentInfo payments = 17;
+  repeated GuestReceiptItemInfo items = 18;
+  repeated GuestReceiptOrderInfo orders = 19;
 }

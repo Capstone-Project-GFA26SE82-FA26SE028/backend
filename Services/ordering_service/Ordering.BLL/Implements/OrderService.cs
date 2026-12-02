@@ -5,6 +5,7 @@ using Ordering.Common.Exceptions;
 using Ordering.Common.Settings;
 using Ordering.DAL.Interfaces;
 using Ordering.DAL.Models;
+using Shared.Common.Images;
 
 namespace Ordering.BLL.Implements;
 
@@ -19,7 +20,8 @@ public sealed partial class OrderService(
     TimeProvider clock,
     ICheckoutLockRepository checkouts,
     ITakeawayAccess takeawayAccess,
-    ITakeawayPaymentClient takeawayPayments) : IOrderService
+    ITakeawayPaymentClient takeawayPayments,
+    IImageStorage? images = null) : IOrderService
 {
     public async Task<(OrderDTO Order, bool Created)> Create(
         Guid sessionId,
@@ -334,9 +336,9 @@ public sealed partial class OrderService(
 
         var order = await transaction.ExecuteAsync(async () =>
         {
+            await checkouts.LockSessionAsync(sessionId, ct);
             if (actor.PaidCheckoutId.HasValue)
             {
-                await checkouts.LockSessionAsync(sessionId, ct);
                 var checkout = await checkouts.GetActiveAsync(sessionId, ct);
                 if (checkout is null || checkout.CheckoutId != actor.PaidCheckoutId.Value
                     || checkout.Status != "Frozen" || !checkout.BillIdRef.HasValue)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Backend.Contracts.Customer;
 using Customer.BLL.Interfaces;
 using Customer.Common.DTOs;
@@ -19,15 +20,28 @@ public sealed class FeedbackGrpcService(IFeedbackService service, CustomerDbCont
     {
         try
         {
-            if (!Guid.TryParse(request.OrderRef, out var orderRef))
+            if (!Guid.TryParse(request.OrderRef, out var orderRef) || orderRef == Guid.Empty)
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã tham chiếu đơn hàng không hợp lệ."));
             }
 
-            var token = await service.CreateFeedbackAccess(orderRef, context.CancellationToken);
+            var restaurantText = request.HasRestaurantId
+                ? request.RestaurantId
+                : context.RequestHeaders.GetValue("x-restaurant-id");
+            if (Guid.TryParse(restaurantText, out var restaurantId) && restaurantId != Guid.Empty)
+            {
+                scope.Select(restaurantId);
+            }
+            else if (db.RequiresRestaurantScope)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Vui lòng xác định nhà hàng trước khi cấp mã đánh giá."));
+            }
+
+            var created = await service.CreateFeedbackAccessWithExpiry(orderRef, context.CancellationToken);
             return new FeedbackAccessReply
             {
-                AccessToken = token
+                AccessToken = created.AccessToken,
+                ExpiresAt = created.ExpiresAt.ToString("O", CultureInfo.InvariantCulture)
             };
         }
         catch (CustomerException ex)
@@ -48,18 +62,33 @@ public sealed class FeedbackGrpcService(IFeedbackService service, CustomerDbCont
 
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.AccessToken))).ToLowerInvariant();
             var now = clock.GetUtcNow().UtcDateTime;
-            var owner = await db.FeedbackAccesses.IgnoreQueryFilters()
-                .Where(value => value.TokenHash == hash && value.OrderRef == tokenOrderId
-                    && value.UsedAt == null && value.ExpiredAt > now)
-                .Select(value => EF.Property<Guid?>(value, "RestaurantId"))
+            var accessRecord = await db.FeedbackAccesses.IgnoreQueryFilters()
+                .Where(value => value.TokenHash == hash && value.OrderRef == tokenOrderId)
+                .Select(value => new
+                {
+                    RestaurantId = EF.Property<Guid?>(value, "RestaurantId"),
+                    value.UsedAt,
+                    value.ExpiredAt
+                })
                 .SingleOrDefaultAsync(context.CancellationToken);
             var header = context.RequestHeaders.GetValue("x-restaurant-id");
-            if (!owner.HasValue || (header is not null && (!Guid.TryParse(header, out var selected) || selected != owner)))
+            if (accessRecord is null || !accessRecord.RestaurantId.HasValue
+                || (header is not null && (!Guid.TryParse(header, out var selected) || selected != accessRecord.RestaurantId)))
             {
                 throw new RpcException(new Status(StatusCode.Unauthenticated, "Mã truy cập đánh giá không hợp lệ hoặc đã hết hạn."));
             }
 
-            scope.Select(owner.Value);
+            if (accessRecord.UsedAt.HasValue)
+            {
+                throw new RpcException(new Status(StatusCode.AlreadyExists, "Đơn hàng này đã được gửi đánh giá trước đó."));
+            }
+
+            if (accessRecord.ExpiredAt <= now)
+            {
+                throw new RpcException(new Status(StatusCode.Unauthenticated, "Mã truy cập đánh giá đã hết hạn."));
+            }
+
+            scope.Select(accessRecord.RestaurantId.Value);
             if (!Guid.TryParse(request.OrderRef, out var orderRef))
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã tham chiếu đơn hàng không hợp lệ."));
@@ -82,7 +111,7 @@ public sealed class FeedbackGrpcService(IFeedbackService service, CustomerDbCont
                         {
                             OrderItemRef = itemId,
                             Star = item.Star,
-                            Comment = item.Comment
+                            Comment = item.HasComment ? item.Comment : null
                         });
                     }
                 }
@@ -94,7 +123,7 @@ public sealed class FeedbackGrpcService(IFeedbackService service, CustomerDbCont
                 AccessToken = request.AccessToken,
                 CustomerId = customerId,
                 Star = request.Star,
-                Comment = request.Comment,
+                Comment = request.HasComment ? request.Comment : null,
                 Items = items
             }, context.CancellationToken);
 
@@ -122,6 +151,57 @@ public sealed class FeedbackGrpcService(IFeedbackService service, CustomerDbCont
             }
 
             return CustomerMapping.Map(feedback);
+        }
+        catch (CustomerException ex)
+        {
+            throw new RpcException(new Status(MapStatusCode(ex.StatusCode), ex.Message));
+        }
+    }
+
+    public override async Task<FeedbackStatusReply> GetOrderStatuses(FeedbackStatusRequest request, ServerCallContext context)
+    {
+        try
+        {
+            if (!Guid.TryParse(request.RestaurantId, out var restaurantId) || restaurantId == Guid.Empty)
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã nhà hàng không hợp lệ."));
+            }
+
+            scope.Select(restaurantId);
+            var orderRefs = new List<Guid>(request.OrderRefs.Count);
+            foreach (var raw in request.OrderRefs)
+            {
+                if (!Guid.TryParse(raw, out var orderRef) || orderRef == Guid.Empty)
+                {
+                    throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã tham chiếu đơn hàng không hợp lệ."));
+                }
+
+                orderRefs.Add(orderRef);
+            }
+
+            var statuses = await service.GetOrderStatuses(orderRefs, context.CancellationToken);
+            var reply = new FeedbackStatusReply();
+            foreach (var status in statuses)
+            {
+                var item = new FeedbackOrderStatusInfo
+                {
+                    OrderRef = status.OrderRef.ToString(),
+                    HasFeedback = status.HasFeedback
+                };
+                if (status.FeedbackId.HasValue)
+                {
+                    item.FeedbackId = status.FeedbackId.Value.ToString();
+                }
+
+                if (status.SubmittedAt.HasValue)
+                {
+                    item.SubmittedAt = status.SubmittedAt.Value.ToString("O", CultureInfo.InvariantCulture);
+                }
+
+                reply.Items.Add(item);
+            }
+
+            return reply;
         }
         catch (CustomerException ex)
         {

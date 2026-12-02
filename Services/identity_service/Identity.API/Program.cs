@@ -32,6 +32,7 @@ builder.Services.AddScoped<IAnnouncementService, AnnouncementService>();
 builder.Services.AddScoped<INotificationSettingService, NotificationSettingService>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<IRestaurantApplicantService, RestaurantApplicantService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IRestaurantNames, Identity.API.Clients.RestaurantNamesClient>();
 builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantGrpc.RestaurantGrpcClient>(options =>
@@ -39,6 +40,12 @@ builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantGrpc.Resta
     options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"] ?? "http://localhost:5002");
 });
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton(builder.Configuration.GetSection("Cloudinary")
+    .Get<Shared.Common.Images.CloudinarySettings>() ?? new Shared.Common.Images.CloudinarySettings());
+builder.Services.AddHttpClient<Shared.Common.Images.IImageStorage, Shared.Common.Images.CloudinaryImageStorage>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(8);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
 {
     options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"] ?? "http://localhost:5002");
@@ -78,6 +85,7 @@ app.MapGrpcService<Identity.API.GrpcServices.NotificationSettingGrpcService>();
 app.MapGrpcService<Identity.API.GrpcServices.AccessGrpcService>();
 
 app.MapGrpcService<Identity.API.GrpcServices.IdentityGrpcService>();
+app.MapGrpcService<Identity.API.GrpcServices.RestaurantApplicantGrpcService>();
 app.MapGrpcService<Identity.API.GrpcServices.UserGrpcService>();
 app.MapGrpcService<Identity.API.GrpcServices.RoleGrpcService>();
 app.MapGrpcService<Identity.API.GrpcServices.AuditLogGrpcService>();

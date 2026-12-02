@@ -10,7 +10,7 @@ CREATE TABLE dbo.[GoodsReceipt]
     [CreatedByRef] uniqueidentifier NOT NULL,
     [CreatedAt] datetime NOT NULL,
     [ConfirmAt] datetime NULL,
-    [Note] varchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+    [Note] nvarchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
     [RestaurantId] uniqueidentifier NULL
 );
 GO
@@ -25,6 +25,7 @@ CREATE TABLE dbo.[GoodsReceiptItem]
     [InputUnitId] uniqueidentifier NULL,
     [InputQuantity] decimal(18,6) NULL,
     [ConversionFactorSnapshot] decimal(18,6) NULL,
+    [PurchaseAmount] decimal(18,2) NULL,
     [RestaurantId] uniqueidentifier NULL
 );
 GO
@@ -33,13 +34,14 @@ CREATE TABLE dbo.[Ingredient]
 (
     [IngredientId] uniqueidentifier NOT NULL,
     [IngredientCode] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
-    [IngredientName] varchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [IngredientName] nvarchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [BaseUnit] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [StockQuantity] decimal(18,6) NOT NULL,
     [LowStockThreshold] decimal(18,6) NOT NULL,
     [StockVersion] timestamp NOT NULL,
     [IsActive] bit NOT NULL,
-    [RestaurantId] uniqueidentifier NULL
+    [RestaurantId] uniqueidentifier NULL,
+    [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_Ingredient_CreatedAt] DEFAULT (SYSUTCDATETIME())
 );
 GO
 
@@ -72,9 +74,11 @@ CREATE TABLE dbo.[StockMovement]
     [MovementType] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [QuantityChange] decimal(18,6) NOT NULL,
     [CookingEventRef] uniqueidentifier NULL,
+    [KitchenTaskRef] uniqueidentifier NULL,
+    [CookingCostSnapshot] decimal(24,8) NULL,
     [OrderItemRef] uniqueidentifier NULL,
     [PerformedByRef] uniqueidentifier NULL,
-    [Reason] varchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+    [Reason] nvarchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
     [CreatedAt] datetime NOT NULL,
     [StockIssueId] uniqueidentifier NULL,
     [RestaurantId] uniqueidentifier NULL
@@ -102,7 +106,7 @@ CREATE TABLE dbo.[StocktakeItem]
     [SystemQuantity] decimal(18,6) NOT NULL,
     [ActualQuantity] decimal(18,6) NULL,
     [SnapshotVersion] binary(8) NOT NULL,
-    [DiscrepancyReason] varchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+    [DiscrepancyReason] nvarchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
     [RestaurantId] uniqueidentifier NULL
 );
 GO
@@ -112,7 +116,8 @@ CREATE TABLE dbo.[Unit]
     [UnitId] uniqueidentifier NOT NULL,
     [Code] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [Name] nvarchar(100) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
-    [RestaurantId] uniqueidentifier NULL
+    [RestaurantId] uniqueidentifier NULL,
+    [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_Unit_CreatedAt] DEFAULT (SYSUTCDATETIME())
 );
 GO
 
@@ -143,6 +148,8 @@ GO
 ALTER TABLE dbo.[StockIssue] ADD CONSTRAINT [PK_StockIssue] PRIMARY KEY CLUSTERED ([StockIssueId] ASC);
 GO
 
+CREATE NONCLUSTERED INDEX [IX_StockMovement_KitchenTaskRef_StockMovementId] ON dbo.[StockMovement] ([KitchenTaskRef], [StockMovementId]);
+GO
 CREATE NONCLUSTERED INDEX [IX_StockMovement_GoodsReceiptItemId] ON dbo.[StockMovement] ([GoodsReceiptItemId] ASC);
 GO
 CREATE NONCLUSTERED INDEX [IX_StockMovement_RestaurantIsolation] ON dbo.[StockMovement] ([RestaurantId] ASC);

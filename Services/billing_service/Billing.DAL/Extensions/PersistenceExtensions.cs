@@ -23,10 +23,16 @@ public static class PersistenceExtensions
         services.AddScoped<Shared.Persistence.Notifications.NotificationOutboxRepository<BillingDbContext>>();
         services.AddScoped<IUnitOfWork, UnitOfWork<BillingDbContext>>();
         services.AddScoped<IPaymentProviderConfigRepository, PaymentProviderConfigRepository>();
+        services.AddScoped<IPaymentCollectionRepository, PaymentCollectionRepository>();
+        services.AddScoped<IGenericRepository<PaymentCollection>, GenericRepository<PaymentCollection, BillingDbContext>>();
+        services.AddScoped<IGenericRepository<PaymentCollectionBill>, GenericRepository<PaymentCollectionBill, BillingDbContext>>();
+        services.AddScoped<IGenericRepository<SponsoredItem>, GenericRepository<SponsoredItem, BillingDbContext>>();
+        services.AddScoped<IGenericRepository<PaymentCollectionAttempt>, GenericRepository<PaymentCollectionAttempt, BillingDbContext>>();
         services.AddScoped<IShiftReportRepository, ShiftReportRepository>();
         services.AddScoped<ICashRegisterRepository, CashRegisterRepository>();
         services.AddScoped<IBillRepository, BillRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
+        services.AddScoped<IRestaurantReportRepository, RestaurantReportRepository>();
         services.AddScoped<ICashHandoverRepository, CashHandoverRepository>();
         services.AddScoped<IOnlinePaymentRepository, OnlinePaymentRepository>();
         services.AddScoped<IGenericRepository<OnlinePayment>, GenericRepository<OnlinePayment, BillingDbContext>>();
@@ -34,6 +40,10 @@ public static class PersistenceExtensions
         services.AddScoped<IPaymentMethodRepository, PaymentMethodRepository>();
         services.AddScoped<ICashMovementRepository, CashMovementRepository>();
         services.AddScoped<IBillCheckoutRepository, BillCheckoutRepository>();
+        services.AddScoped<IPromotionRepository, PromotionRepository>();
+        services.AddScoped<IVoucherRepository, VoucherRepository>();
+        services.AddScoped<IVoucherRedemptionRepository, VoucherRedemptionRepository>();
+        services.AddScoped<IBillAdjustmentRepository, BillAdjustmentRepository>();
         services.AddScoped<IGenericRepository<BillCheckout>, GenericRepository<BillCheckout, BillingDbContext>>();
         services.AddScoped<ITaxFeePolicyRepository, TaxFeePolicyRepository>();
         services.AddScoped<IGenericRepository<global::Billing.DAL.Models.Bill>, GenericRepository<global::Billing.DAL.Models.Bill, BillingDbContext>>();
