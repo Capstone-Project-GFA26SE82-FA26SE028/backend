@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -11,7 +12,10 @@ namespace ApiGateway.Controllers.Ordering;
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/carts")]
 [RequireBearerToken(Optional = true)]
-public sealed class CartController(CartGrpc.CartGrpcClient client, IOptions<OrderingClientSettings> settings)
+public sealed class CartController(
+    CartGrpc.CartGrpcClient client,
+    ICartRealtimePublisher realtimePublisher,
+    IOptions<OrderingClientSettings> settings)
     : OrderingControllerBase(settings)
 {
     [HttpPost]
@@ -58,7 +62,16 @@ public sealed class CartController(CartGrpc.CartGrpcClient client, IOptions<Orde
                 Version = body.Version ?? string.Empty
             };
             request.Items.AddRange(body.Items.Select(OrderingMapping.WriteSelection));
-            return Result(OrderingMapping.Map(await client.UpdateAsync(request, Options(ct))));
+            var cart = OrderingMapping.Map(await client.UpdateAsync(request, Options(ct)));
+            await realtimePublisher.PublishCartUpdatedAsync(new CartRealtimeEvent
+            {
+                TableSessionId = sessionId,
+                CartId = cart.CartId,
+                Version = cart.Version,
+                Action = "updated",
+                Cart = cart
+            }, ct);
+            return Result(cart);
         }, ct);
     }
 
@@ -73,6 +86,12 @@ public sealed class CartController(CartGrpc.CartGrpcClient client, IOptions<Orde
                 CartId = id.ToString(),
                 Version = version
             }, Options(ct));
+            await realtimePublisher.PublishCartUpdatedAsync(new CartRealtimeEvent
+            {
+                TableSessionId = sessionId,
+                CartId = id,
+                Action = "deleted"
+            }, ct);
             return Result(null);
         }, ct);
     }

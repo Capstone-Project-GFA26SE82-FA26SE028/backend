@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -11,7 +12,10 @@ namespace ApiGateway.Controllers.Ordering;
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/orders")]
 [RequireBearerToken(Optional = true)]
-public sealed class OrderController(OrderGrpc.OrderGrpcClient client, IOptions<OrderingClientSettings> settings)
+public sealed class OrderController(
+    OrderGrpc.OrderGrpcClient client,
+    ICartRealtimePublisher realtimePublisher,
+    IOptions<OrderingClientSettings> settings)
     : OrderingControllerBase(settings)
 {
     [HttpPost]
@@ -55,6 +59,15 @@ public sealed class OrderController(OrderGrpc.OrderGrpcClient client, IOptions<O
             if (reply.Created)
             {
                 Response.Headers.Location = $"/api/table-sessions/{sessionId}/orders/{reply.Result.OrderId}";
+                if (body.CartId.HasValue)
+                {
+                    await realtimePublisher.PublishCartUpdatedAsync(new CartRealtimeEvent
+                    {
+                        TableSessionId = sessionId,
+                        CartId = body.CartId,
+                        Action = "ordered"
+                    }, ct);
+                }
             }
 
             return Result(OrderingMapping.Map(reply.Result), reply.Created ? 201 : 200);

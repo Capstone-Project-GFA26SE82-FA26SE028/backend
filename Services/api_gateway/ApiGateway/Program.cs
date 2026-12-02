@@ -114,6 +114,8 @@ builder.Services.AddGrpcClient<Backend.Contracts.Catalog.PriceGrpc.PriceGrpcClie
 });
 
 builder.Services.AddControllers().AddVietnameseValidation();
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<ApiGateway.Realtime.ICartRealtimePublisher, ApiGateway.Realtime.CartRealtimePublisher>();
 builder.Services.AddGrpcClient<Backend.Contracts.Catalog.ItemImageGrpc.ItemImageGrpcClient>(options =>
 {
     options.Address = catalogUri;
@@ -293,6 +295,7 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 }
 app.UseCors("AllowReactApp");
 app.MapControllers();
+app.MapHub<ApiGateway.Realtime.TableSessionHub>("/api/hubs/table-session");
 
 app.MapGet("/api/identity/ping", async (
     IdentityGrpc.IdentityGrpcClient client,
