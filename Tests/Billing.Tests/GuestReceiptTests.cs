@@ -1,6 +1,7 @@
 extern alias Gateway;
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Billing.API.GrpcServices;
 using Billing.BLL.Implements;
@@ -20,6 +21,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Shared.Persistence.RestaurantIsolation;
 using Shared.Persistence.UnitOfWorks;
+using CustomerWire = Gateway::Backend.Contracts.Customer;
 using Wire = Gateway::Backend.Contracts.Billing;
 
 namespace Billing.Tests;
@@ -272,6 +274,69 @@ public sealed class GuestReceiptTests
         Assert.Equal(HttpStatusCode.Conflict, duplicateResponse.StatusCode);
         using var duplicateJson = JsonDocument.Parse(await duplicateResponse.Content.ReadAsStringAsync());
         Assert.Equal("AlreadyReviewed", duplicateJson.RootElement.GetProperty("result").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task PostFeedbacksForWalkInGuestReturns201WithNullCustomerFields()
+    {
+        var orderRef = Guid.NewGuid();
+        var itemRef = Guid.NewGuid();
+        var feedbackId = Guid.NewGuid();
+        var submittedAt = new DateTimeOffset(2026, 12, 2, 8, 15, 0, TimeSpan.Zero);
+
+        var gatewayBuilder = WebApplication.CreateBuilder();
+        gatewayBuilder.WebHost.UseTestServer();
+        gatewayBuilder.Services.AddControllers().AddApplicationPart(typeof(Gateway::ApiGateway.ApiAssembly).Assembly);
+        gatewayBuilder.Services.AddSingleton(new CustomerWire.FeedbackGrpc.FeedbackGrpcClient(
+            new BillingUnaryInvoker((method, value, _) =>
+            {
+                Assert.EndsWith("/Submit", method);
+                var request = Assert.IsType<CustomerWire.SubmitFeedbackRequest>(value);
+                Assert.Equal(orderRef.ToString(), request.OrderRef);
+                Assert.False(request.HasCustomerId);
+                Assert.False(request.HasComment);
+                var reply = new CustomerWire.FeedbackInfo
+                {
+                    FeedbackId = feedbackId.ToString(),
+                    OrderRef = orderRef.ToString(),
+                    Star = 5,
+                    SubmittedAt = submittedAt.ToString("O")
+                };
+                reply.Items.Add(new CustomerWire.FeedbackItemInfo
+                {
+                    OrderItemRef = itemRef.ToString(),
+                    Star = 5
+                });
+                return reply;
+            })));
+        await using var gateway = gatewayBuilder.Build();
+        gateway.MapControllers();
+        await gateway.StartAsync();
+        using var client = gateway.GetTestClient();
+
+        using var response = await client.PostAsJsonAsync("/api/feedbacks", new
+        {
+            orderRef,
+            accessToken = new string('a', 64),
+            star = 5,
+            items = new[]
+            {
+                new
+                {
+                    orderItemRef = itemRef,
+                    star = 5
+                }
+            }
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(201, json.RootElement.GetProperty("statusCode").GetInt32());
+        var result = json.RootElement.GetProperty("result");
+        Assert.Equal(feedbackId.ToString(), result.GetProperty("feedbackId").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("customerId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("customerName").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("comment").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("items")[0].GetProperty("comment").ValueKind);
     }
 
     private static GuestReceiptService MakeService(BillingDbContext db, IGuestFeedbackClient feedback)
