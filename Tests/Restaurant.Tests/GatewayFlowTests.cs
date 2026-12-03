@@ -307,6 +307,51 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         }), HttpStatusCode.Created);
     }
 
+    private async Task<QrCreatedDto> CreateQr(Guid restaurantId, Guid tableId, bool keepManagerAssignment = false)
+    {
+        var previous = _http.DefaultRequestHeaders.Authorization;
+        var createdStaff = false;
+        var staffId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        using (var scope = _restaurant.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+            if (!await db.RestaurantStaffs.AnyAsync(staff =>
+                    staff.RestaurantId == restaurantId && staff.UserIdRef == staffId && staff.IsActive))
+            {
+                db.RestaurantStaffs.Add(new RestaurantStaff
+                {
+                    RestaurantId = restaurantId,
+                    UserIdRef = staffId,
+                    IsActive = true
+                });
+                await db.SaveChangesAsync();
+                createdStaff = true;
+            }
+        }
+
+        try
+        {
+            _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "manager");
+            return await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{tableId}", null), HttpStatusCode.Created);
+        }
+        finally
+        {
+            _http.DefaultRequestHeaders.Authorization = previous;
+            if (createdStaff && !keepManagerAssignment)
+            {
+                using var scope = _restaurant.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+                var row = await db.RestaurantStaffs.FirstOrDefaultAsync(staff =>
+                    staff.RestaurantId == restaurantId && staff.UserIdRef == staffId && staff.IsActive);
+                if (row is not null)
+                {
+                    db.RestaurantStaffs.Remove(row);
+                    await db.SaveChangesAsync();
+                }
+            }
+        }
+    }
+
     private static RestaurantWriteDto RestaurantBody()
     {
         return new RestaurantWriteDto

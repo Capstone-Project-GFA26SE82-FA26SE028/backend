@@ -10,9 +10,9 @@ public sealed class LayoutManagementAccess(IStaffIdentity identity, IRestaurantS
     public async Task RequireManager(CancellationToken ct)
     {
         var actor = await identity.GetCurrentAsync(ct);
-        if (actor.UserId == Guid.Empty || actor.IsAdministrator || actor.RoleId is not ("admin" or "manager"))
+        if (actor.UserId == Guid.Empty || actor.IsAdministrator || actor.RoleId != "manager")
         {
-            throw new ManagementException(403, "Yêu cầu quyền admin hoặc quản lý của nhà hàng.");
+            throw new ManagementException(403, "Yêu cầu quyền quản lý của nhà hàng.");
         }
     }
 

@@ -16,7 +16,7 @@ public sealed class QrService(IQrRepository repository, ITableRepository tables,
 {
     public async Task<PageResult<QrDto>> GetAll(ListQuery query, CancellationToken ct)
     {
-        var scope = await RequireAdministrator(ct);
+        var scope = await RequireQrAccess(ct);
         ManagementValidation.Query(query);
         if (!scope.IsAdministrator && !query.RestaurantId.HasValue)
         {
@@ -45,7 +45,7 @@ public sealed class QrService(IQrRepository repository, ITableRepository tables,
 
     public async Task<byte[]> GetImage(Guid id, CancellationToken ct)
     {
-        var scope = await RequireAdministrator(ct);
+        var scope = await RequireQrAccess(ct);
         var qr = await repository.GetByIdAsync(id, ct);
         if (qr is null)
         {
@@ -78,7 +78,7 @@ public sealed class QrService(IQrRepository repository, ITableRepository tables,
 
     private async Task<QrCreatedDto> Issue(Guid tableId, Guid? expectedQrId, CancellationToken ct)
     {
-        await RequireAdministrator(ct);
+        await RequireQrAccess(ct);
         if (tableId == Guid.Empty)
         {
             throw new ManagementException(400, "Mã bàn không hợp lệ.");
@@ -101,7 +101,7 @@ public sealed class QrService(IQrRepository repository, ITableRepository tables,
                 throw new ManagementException(409, "Bàn không có khu vực hợp lệ.");
             }
 
-            RequireRestaurant(await RequireAdministrator(ct), table.Area.RestaurantId);
+            RequireRestaurant(await RequireQrAccess(ct), table.Area.RestaurantId);
             if (!table.IsActive || !table.Area.IsActive)
             {
                 throw new ManagementException(409, "Bàn và khu vực phải đang hoạt động.");
@@ -152,12 +152,12 @@ public sealed class QrService(IQrRepository repository, ITableRepository tables,
         }, ct);
     }
 
-    private async Task<CurrentRestaurantScopeDto> RequireAdministrator(CancellationToken ct)
+    private async Task<CurrentRestaurantScopeDto> RequireQrAccess(CancellationToken ct)
     {
         var scope = await access.GetCurrentScope(null, ct);
-        if (!scope.IsAdministrator && (scope.RoleId != "admin" || scope.RestaurantIds.Count == 0))
+        if (scope.IsAdministrator || scope.RoleId != "manager" || scope.RestaurantIds.Count == 0)
         {
-            throw new ManagementException(403, "Chỉ quản trị viên nền tảng hoặc admin được phân công tại nhà hàng mới được quản lý mã QR.");
+            throw new ManagementException(403, "Chỉ quản lý được phân công tại nhà hàng mới được quản lý mã QR.");
         }
 
         return scope;

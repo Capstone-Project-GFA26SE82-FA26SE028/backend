@@ -14,6 +14,7 @@ public sealed class LayoutManagementAccessTests
 {
     [Theory]
     [InlineData("platform_admin")]
+    [InlineData("admin")]
     [InlineData("waiter")]
     [InlineData("cashier")]
     public async Task OtherRolesCannotManageLayout(string role)
@@ -23,11 +24,10 @@ public sealed class LayoutManagementAccessTests
         Assert.Equal(403, error.StatusCode);
     }
 
-    [Theory]
-    [InlineData("manager")]
-    [InlineData("admin")]
-    public async Task ManagerCanOnlyAccessActiveAssignments(string role)
+    [Fact]
+    public async Task ManagerCanOnlyAccessActiveAssignments()
     {
+        const string role = "manager";
         using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         using var db = new RestaurantDbContext(new DbContextOptionsBuilder<RestaurantDbContext>()

@@ -20,7 +20,7 @@ public sealed partial class GatewayFlowTests
         var other = await CreateRestaurant();
         var area = await CreateArea(selected.RestaurantId, "LOGO");
         var table = await CreateTable(area.AreaId);
-        var qr = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var qr = await CreateQr(selected.RestaurantId, table.TableId);
         var uploaded = await Read<LogoResult>(await UploadLogo(selected.RestaurantId, LogoPng()));
         Assert.Equal(selected.RestaurantId, uploaded.RestaurantId);
         Assert.Equal(_logoImages.LastUrl, uploaded.LogoUrl);

@@ -91,7 +91,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         {
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
             await db.Database.EnsureCreatedAsync();
-            foreach (var role in new[] { "admin", "waiter", "cashier", "kitchen" })
+            foreach (var role in new[] { "admin", "manager", "waiter", "cashier", "kitchen" })
             {
                 db.Roles.Add(new Role
                 {
@@ -443,7 +443,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
     {
         var location = await Location();
         var other = await Location();
-        var second = await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "admin", new
+        var second = await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "manager", new
         {
             areaId = location.AreaId,
             tableCode = "T2",
@@ -547,7 +547,8 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
             timeZone = "UTC",
             openingHours = Enumerable.Range(0, 7).Select(day => new { dayOfWeek = day, openAt = "00:00", closeAt = "23:59" })
         }), HttpStatusCode.Created);
-        var area = await Read<AreaDto>(await Send(HttpMethod.Post, "/api/areas", "admin", new
+        await Grant(restaurant.RestaurantId, "manager");
+        var area = await Read<AreaDto>(await Send(HttpMethod.Post, "/api/areas", "manager", new
         {
             restaurantId = restaurant.RestaurantId,
             areaCode = "DINING",
@@ -555,7 +556,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
             serviceType = "DineIn",
             spaceType = "Indoor"
         }), HttpStatusCode.Created);
-        var table = await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "admin", new
+        var table = await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "manager", new
         {
             areaId = area.AreaId,
             tableCode = "T1",
