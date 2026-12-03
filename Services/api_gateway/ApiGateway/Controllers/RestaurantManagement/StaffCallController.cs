@@ -1,4 +1,5 @@
 using System.Globalization;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
@@ -8,7 +9,10 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/staff-calls")]
-public sealed class StaffCallController(ServiceRequestGrpc.ServiceRequestGrpcClient client) : ManagementControllerBase
+public sealed class StaffCallController(
+    ServiceRequestGrpc.ServiceRequestGrpcClient client,
+    ITableSessionRealtimePublisher sessionRealtimePublisher,
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher) : ManagementControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Create(Guid sessionId, [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken ct)
@@ -20,7 +24,9 @@ public sealed class StaffCallController(ServiceRequestGrpc.ServiceRequestGrpcCli
                 return BadRequest(new ResponseDTO("Idempotency-Key phải là UUID hợp lệ. Dùng lại khóa này khi thử lại.", 400));
             }
 
-            return Map(await client.CreateStaffCallAsync(GuestRequest(sessionId, id), Options(ct)));
+            var reply = await client.CreateStaffCallAsync(GuestRequest(sessionId, id), Options(ct));
+            await PublishAsync(reply, "requested", ct);
+            return Map(reply);
         }, ct);
     }
 
@@ -79,14 +85,50 @@ public sealed class StaffCallController(ServiceRequestGrpc.ServiceRequestGrpcCli
     [RequireBearerToken]
     public Task<IActionResult> Complete(Guid sessionId, Guid id, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.CompleteStaffCallAsync(StaffRequest(sessionId, id), Options(ct))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.CompleteStaffCallAsync(StaffRequest(sessionId, id), Options(ct));
+            await PublishAsync(reply, "completed", ct);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/acknowledge")]
     [RequireBearerToken]
     public Task<IActionResult> Acknowledge(Guid sessionId, Guid id, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.AcknowledgeStaffCallAsync(StaffRequest(sessionId, id), Options(ct))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.AcknowledgeStaffCallAsync(StaffRequest(sessionId, id), Options(ct));
+            await PublishAsync(reply, "acknowledged", ct);
+            return Map(reply);
+        }, ct);
+    }
+
+    private async Task PublishAsync(PaymentServiceRequestInfo value, string action, CancellationToken ct)
+    {
+        if (Guid.TryParse(value.TableSessionId, out var sessionId) && sessionId != Guid.Empty)
+        {
+            await sessionRealtimePublisher.PublishStaffCallUpdatedAsync(new TableSessionServiceRequestRealtimeEvent
+            {
+                TableSessionId = sessionId,
+                ServiceRequestId = Guid.TryParse(value.ServiceRequestId, out var requestId) ? requestId : null,
+                Status = value.Status,
+                Type = value.Type,
+                Action = action
+            }, ct);
+        }
+
+        if (Guid.TryParse(value.RestaurantId, out var restaurantId) && restaurantId != Guid.Empty)
+        {
+            await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+            {
+                RestaurantId = restaurantId,
+                Scope = "service-requests",
+                Action = $"staff_call_{action}",
+                TableSessionId = Guid.TryParse(value.TableSessionId, out var sid) ? sid : null
+            }, ct);
+        }
     }
 
     private static PaymentServiceRequest StaffRequest(Guid sessionId, Guid id)

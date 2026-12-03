@@ -104,6 +104,7 @@ public sealed class OrderDTO
     public string? RefundEvidence { get; set; }
     public bool CancellationRequested { get; set; }
     public Guid? RestaurantId { get; set; }
+    public Guid? CustomerUserId { get; set; }
     public Guid OrderId { get; set; }
     public string OrderNumber { get; set; } = string.Empty;
     public Guid? TableSessionId { get; set; }

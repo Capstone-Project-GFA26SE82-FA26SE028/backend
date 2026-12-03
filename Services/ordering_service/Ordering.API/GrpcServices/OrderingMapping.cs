@@ -186,6 +186,11 @@ internal static class OrderingMapping
             result.ConfirmedAt = value.ConfirmedAt.Value.ToString("O", CultureInfo.InvariantCulture);
         }
 
+        if (value.CustomerUserId.HasValue)
+        {
+            result.CustomerUserId = value.CustomerUserId.Value.ToString();
+        }
+
         result.Items.AddRange(value.Items.Select(Map));
         return result;
     }
@@ -271,6 +276,16 @@ internal static class OrderingMapping
         if (value.DueAt.HasValue)
         {
             result.DueAt = value.DueAt.Value.ToString("O", CultureInfo.InvariantCulture);
+        }
+
+        if (value.CustomerUserId.HasValue)
+        {
+            result.CustomerUserId = value.CustomerUserId.Value.ToString();
+        }
+
+        if (!string.IsNullOrEmpty(value.OrderStatus))
+        {
+            result.OrderStatus = value.OrderStatus;
         }
 
         result.Options.AddRange(value.Options.Select(Map));

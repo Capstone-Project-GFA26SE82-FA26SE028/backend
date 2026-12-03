@@ -614,6 +614,8 @@ public sealed class KitchenTaskService(
         return new KitchenTaskDTO
         {
             Channel = task.OrderItem?.Order?.Channel ?? "DineIn",
+            CustomerUserId = task.OrderItem?.Order?.CustomerUserRef,
+            OrderStatus = task.OrderItem?.Order?.Status,
             KitchenTaskId = task.KitchenTaskId,
             KitchenStationId = task.KitchenStationId,
             KitchenStationCode = task.KitchenStation?.KitchenStationCode ?? string.Empty,

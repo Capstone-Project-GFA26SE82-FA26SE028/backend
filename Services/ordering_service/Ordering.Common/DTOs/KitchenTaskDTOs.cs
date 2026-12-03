@@ -10,6 +10,8 @@ public sealed class KitchenTaskOptionDTO
 public sealed class KitchenTaskDTO
 {
     public string Channel { get; set; } = "DineIn";
+    public Guid? CustomerUserId { get; set; }
+    public string? OrderStatus { get; set; }
     public Guid KitchenTaskId { get; set; }
     public Guid KitchenStationId { get; set; }
     public string KitchenStationCode { get; set; } = string.Empty;

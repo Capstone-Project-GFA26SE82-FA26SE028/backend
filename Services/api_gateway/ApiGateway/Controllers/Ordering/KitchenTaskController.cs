@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -15,7 +16,12 @@ namespace ApiGateway.Controllers.Ordering;
 public sealed class KitchenTaskController(
     KitchenTaskGrpc.KitchenTaskGrpcClient client,
     TableGrpc.TableGrpcClient tables,
-    IOptions<OrderingClientSettings> settings) : OrderingControllerBase(settings)
+    ITableSessionRealtimePublisher sessionRealtimePublisher,
+    IKitchenRealtimePublisher kitchenRealtimePublisher,
+    IRestaurantStaffScopeResolver scopeResolver,
+    IOptions<OrderingClientSettings> settings,
+    ITakeawayRealtimePublisher? takeawayRealtimePublisher = null,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : OrderingControllerBase(settings)
 {
     [HttpGet]
     public Task<IActionResult> GetAll(
@@ -115,6 +121,9 @@ public sealed class KitchenTaskController(
             }
 
             var reply = await client.SetStatusAsync(request, Options(ct));
+            await PublishSessionOrderUpdateAsync(reply.TableSessionId, reply.OrderId, "kitchen_status", ct);
+            var publishInventory = string.Equals(body.Status, "Cooking", StringComparison.OrdinalIgnoreCase);
+            await PublishTaskUpdatesAsync("task_status", reply, id, ct, publishInventory);
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -136,6 +145,7 @@ public sealed class KitchenTaskController(
             }
 
             var reply = await client.SetPriorityAsync(request, Options(ct));
+            await PublishKitchenUpdateAsync("task_priority", reply.OrderId, id, ct);
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -165,6 +175,21 @@ public sealed class KitchenTaskController(
             request.TaskIds.AddRange(body.TaskIds.Select(id => id.ToString()));
 
             var reply = await client.StartBatchAsync(request, Options(ct));
+            if (reply.AffectedCount > 0)
+            {
+                var restaurantId = await PublishKitchenUpdateAsync("batch_started", null, null, ct);
+                await PublishTakeawayBatchUpdatesAsync("batch_started", reply.TakeawayOrders, ct);
+                if (restaurantId.HasValue && staffRealtimePublisher is not null)
+                {
+                    await staffRealtimePublisher.PublishInventoryUpdatedAsync(new RestaurantStaffRealtimeEvent
+                    {
+                        RestaurantId = restaurantId.Value,
+                        Scope = "inventory",
+                        Action = "kitchen_batch_deducted"
+                    }, ct);
+                }
+            }
+
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -178,6 +203,12 @@ public sealed class KitchenTaskController(
             request.TaskIds.AddRange(body.TaskIds.Select(id => id.ToString()));
 
             var reply = await client.CompleteBatchAsync(request, Options(ct));
+            if (reply.AffectedCount > 0)
+            {
+                await PublishKitchenUpdateAsync("batch_completed", null, null, ct);
+                await PublishTakeawayBatchUpdatesAsync("batch_completed", reply.TakeawayOrders, ct);
+            }
+
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -194,6 +225,8 @@ public sealed class KitchenTaskController(
             };
 
             var reply = await client.RemakeTaskAsync(request, Options(ct));
+            await PublishSessionOrderUpdateAsync(reply.TableSessionId, reply.OrderId, "kitchen_remake", ct);
+            await PublishTaskUpdatesAsync("task_remade", reply, id, ct);
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -252,7 +285,147 @@ public sealed class KitchenTaskController(
             }
 
             var reply = await client.FireCourseAsync(request, Options(ct));
+            if (reply.ActivatedCount > 0)
+            {
+                await PublishSessionOrderUpdateAsync(
+                    body.TableSessionId.ToString(),
+                    body.OrderId?.ToString(),
+                    "course_fired",
+                    ct);
+                await PublishKitchenUpdateAsync("course_fired", body.OrderId?.ToString(), null, ct);
+            }
+
             return Result(OrderingMapping.Map(reply));
+        }, ct);
+    }
+
+    private async Task PublishTaskUpdatesAsync(
+        string action,
+        KitchenTaskInfo reply,
+        Guid taskId,
+        CancellationToken ct,
+        bool publishInventory = false)
+    {
+        var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        if (!restaurantId.HasValue)
+        {
+            return;
+        }
+
+        await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
+        {
+            RestaurantId = restaurantId.Value,
+            OrderId = Guid.TryParse(reply.OrderId, out var parsedOrderId) ? parsedOrderId : null,
+            KitchenTaskId = taskId,
+            Action = action
+        }, ct);
+
+        if (publishInventory && staffRealtimePublisher is not null)
+        {
+            await staffRealtimePublisher.PublishInventoryUpdatedAsync(new RestaurantStaffRealtimeEvent
+            {
+                RestaurantId = restaurantId.Value,
+                Scope = "inventory",
+                Action = "kitchen_deducted",
+                OrderId = parsedOrderId != Guid.Empty ? parsedOrderId : null
+            }, ct);
+        }
+
+        if (string.Equals(reply.Channel, "Takeaway", StringComparison.OrdinalIgnoreCase)
+            && parsedOrderId != Guid.Empty)
+        {
+            if (takeawayRealtimePublisher is not null
+                && reply.HasCustomerUserId
+                && Guid.TryParse(reply.CustomerUserId, out var customerUserId)
+                && customerUserId != Guid.Empty)
+            {
+                await takeawayRealtimePublisher.PublishOrderUpdatedAsync(new TakeawayOrderRealtimeEvent
+                {
+                    CustomerUserId = customerUserId,
+                    RestaurantId = restaurantId.Value,
+                    OrderId = parsedOrderId,
+                    Action = action,
+                    Status = reply.HasOrderStatus ? reply.OrderStatus : null
+                }, ct);
+            }
+
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.Value.ToString(),
+                "takeaway",
+                action,
+                ct,
+                orderId: parsedOrderId);
+        }
+    }
+
+    private async Task PublishTakeawayBatchUpdatesAsync(
+        string action,
+        IEnumerable<TakeawayOrderTargetInfo> targets,
+        CancellationToken ct)
+    {
+        foreach (var target in targets)
+        {
+            if (!Guid.TryParse(target.RestaurantId, out var restaurantId)
+                || restaurantId == Guid.Empty
+                || !Guid.TryParse(target.OrderId, out var orderId)
+                || orderId == Guid.Empty)
+            {
+                continue;
+            }
+
+            if (takeawayRealtimePublisher is not null
+                && Guid.TryParse(target.CustomerUserId, out var customerUserId)
+                && customerUserId != Guid.Empty)
+            {
+                await takeawayRealtimePublisher.PublishOrderUpdatedAsync(new TakeawayOrderRealtimeEvent
+                {
+                    CustomerUserId = customerUserId,
+                    RestaurantId = restaurantId,
+                    OrderId = orderId,
+                    Action = action,
+                    Status = string.IsNullOrEmpty(target.Status) ? null : target.Status
+                }, ct);
+            }
+
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "takeaway",
+                action,
+                ct,
+                orderId: orderId);
+        }
+    }
+
+    private async Task<Guid?> PublishKitchenUpdateAsync(string action, string? orderId, Guid? taskId, CancellationToken ct)
+    {
+        var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        if (!restaurantId.HasValue)
+        {
+            return null;
+        }
+
+        await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
+        {
+            RestaurantId = restaurantId.Value,
+            OrderId = Guid.TryParse(orderId, out var parsedOrderId) ? parsedOrderId : null,
+            KitchenTaskId = taskId,
+            Action = action
+        }, ct);
+        return restaurantId;
+    }
+
+    private Task PublishSessionOrderUpdateAsync(string? tableSessionId, string? orderId, string action, CancellationToken ct)
+    {
+        if (!Guid.TryParse(tableSessionId, out var sessionId) || sessionId == Guid.Empty)
+        {
+            return Task.CompletedTask;
+        }
+
+        return sessionRealtimePublisher.PublishOrdersUpdatedAsync(new TableSessionOrdersRealtimeEvent
+        {
+            TableSessionId = sessionId,
+            OrderId = Guid.TryParse(orderId, out var parsedOrderId) ? parsedOrderId : null,
+            Action = action
         }, ct);
     }
 }
