@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Catalog;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
@@ -14,7 +15,9 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class CategoryController(
     CategoryGrpc.CategoryGrpcClient client,
-    IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
+    IOptions<CatalogClientSettings> settings,
+    IMenuRealtimePublisher? menuRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CatalogControllerBase(settings)
 {
     [HttpPost]
     public Task<IActionResult> Create(CreateCategoryDTO body, CancellationToken cancellationToken)
@@ -30,6 +33,13 @@ public sealed class CategoryController(
             {
                 Response.Headers.Location =
                     $"/api/categories/{Uri.EscapeDataString(reply.Result.CategoryId)}";
+            }
+
+            if (reply.IsSuccess)
+            {
+                var categoryId = Guid.TryParse(reply.Result?.CategoryId, out var parsed) ? parsed : (Guid?)null;
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "category_created", cancellationToken, categoryId: categoryId);
             }
 
             return ToResponse(reply);
@@ -101,6 +111,12 @@ public sealed class CategoryController(
                 CategoryId = id.ToString(),
                 CategoryName = body.CategoryName ?? string.Empty
             }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "category_updated", cancellationToken, categoryId: id);
+            }
+
             return ToResponse(reply);
         }, cancellationToken);
     }
@@ -123,6 +139,12 @@ public sealed class CategoryController(
             }
 
             var reply = await client.SetStatusAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "category_status", cancellationToken, categoryId: id);
+            }
+
             return ToResponse(reply);
         }, cancellationToken);
     }
@@ -136,6 +158,12 @@ public sealed class CategoryController(
             {
                 CategoryId = id.ToString()
             }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "category_deleted", cancellationToken, categoryId: id);
+            }
+
             return ToResponse(reply);
         }, cancellationToken);
     }
