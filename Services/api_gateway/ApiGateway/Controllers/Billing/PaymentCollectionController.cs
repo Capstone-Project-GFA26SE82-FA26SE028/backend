@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -12,8 +13,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/restaurants/{restaurantId:guid}/payment-collections")]
 [RequireBearerToken]
-public sealed class PaymentCollectionController(PaymentCollectionGrpc.PaymentCollectionGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+public sealed class PaymentCollectionController(
+    PaymentCollectionGrpc.PaymentCollectionGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpPost("preview")]
     [ProducesResponseType(typeof(ResponseDTO<CollectionPreviewDTO>), StatusCodes.Status200OK)]
@@ -47,7 +50,17 @@ public sealed class PaymentCollectionController(PaymentCollectionGrpc.PaymentCol
     [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> PayCash(Guid restaurantId, Guid id, [FromBody] CollectionPaymentDTO request, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.PayCashAsync(PaymentBody(restaurantId, id, request), options)), ct);
+        return Execute(async options =>
+        {
+            var reply = await client.PayCashAsync(PaymentBody(restaurantId, id, request), options);
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "billing",
+                "collection_cash_paid",
+                ct,
+                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/payments/payos")]
@@ -61,7 +74,17 @@ public sealed class PaymentCollectionController(PaymentCollectionGrpc.PaymentCol
     [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> Reconcile(Guid restaurantId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.ReconcileAsync(Id(restaurantId, id), options)), ct);
+        return Execute(async options =>
+        {
+            var reply = await client.ReconcileAsync(Id(restaurantId, id), options);
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "billing",
+                "collection_reconciled",
+                ct,
+                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/payments/payos/cancel")]

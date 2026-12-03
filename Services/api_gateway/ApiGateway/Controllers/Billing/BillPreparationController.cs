@@ -1,4 +1,5 @@
 using System.Globalization;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -10,31 +11,33 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [RequireBearerToken]
 [Route("api/table-sessions/{sessionId:guid}/payment-requests/{id:guid}")]
-public sealed class BillPreparationController(BillCheckoutGrpc.BillCheckoutGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+public sealed class BillPreparationController(
+    BillCheckoutGrpc.BillCheckoutGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpPost("prepare")]
     public Task<IActionResult> Prepare(Guid sessionId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.PrepareAsync(RequestFor(sessionId, id), options)), ct);
+        return ExecutePrepared(sessionId, id, "bill_prepared", client.PrepareAsync, ct);
     }
 
     [HttpPost("/api/table-sessions/{sessionId:guid}/checkout/prepare-at-counter")]
     public Task<IActionResult> PrepareAtCounter(Guid sessionId, [FromHeader(Name = "Idempotency-Key")] Guid checkoutId, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.PrepareAtCounterAsync(RequestFor(sessionId, checkoutId), options)), ct);
+        return ExecutePrepared(sessionId, checkoutId, "bill_prepared_at_counter", client.PrepareAtCounterAsync, ct);
     }
 
     [HttpPost("/api/table-sessions/{sessionId:guid}/checkout/{id:guid}/present-at-counter")]
     public Task<IActionResult> PresentAtCounter(Guid sessionId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.PresentAtCounterAsync(RequestFor(sessionId, id), options)), ct);
+        return ExecutePrepared(sessionId, id, "bill_presented_at_counter", client.PresentAtCounterAsync, ct);
     }
 
     [HttpPost("/api/table-sessions/{sessionId:guid}/checkout/{id:guid}/recall")]
     public Task<IActionResult> Recall(Guid sessionId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.RecallAsync(RequestFor(sessionId, id), options)), ct);
+        return ExecutePrepared(sessionId, id, "bill_recalled", client.RecallAsync, ct);
     }
 
     [HttpGet("bill")]
@@ -46,7 +49,28 @@ public sealed class BillPreparationController(BillCheckoutGrpc.BillCheckoutGrpcC
     [HttpPost("present")]
     public Task<IActionResult> Present(Guid sessionId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.PresentAsync(RequestFor(sessionId, id), options)), ct);
+        return ExecutePrepared(sessionId, id, "bill_presented", client.PresentAsync, ct);
+    }
+
+    private Task<IActionResult> ExecutePrepared(
+        Guid sessionId,
+        Guid id,
+        string action,
+        Func<BillCheckoutRequest, Grpc.Core.CallOptions, Grpc.Core.AsyncUnaryCall<PreparedBillInfo>> call,
+        CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await call(RequestFor(sessionId, id), options);
+            await staffRealtimePublisher.PublishCashierAsync(
+                reply.Bill?.RestaurantId,
+                "billing",
+                action,
+                ct,
+                billId: CashierRealtimeExtensions.ParseGuidOrNull(reply.Bill?.BillId),
+                tableSessionId: sessionId);
+            return Map(reply);
+        }, ct);
     }
 
     private static BillCheckoutRequest RequestFor(Guid sessionId, Guid id)

@@ -69,23 +69,77 @@ public sealed class PaymentWebhookGrpcService(IPaymentWebhookService service, IO
             };
         }
 
+        var reply = new PaymentWebhookReply
+        {
+            Received = true
+        };
+
         if (collections is not null && await collections.ProcessWebhook(request.Payload, context.CancellationToken))
         {
-            return new PaymentWebhookReply
+            var collectionTarget = await db.Set<PaymentCollectionAttempt>().IgnoreQueryFilters()
+                .Where(value => value.ProviderOrderCode == code)
+                .Select(value => new
+                {
+                    value.RestaurantId,
+                    value.Collection.PayerBillId,
+                    value.PaymentCollectionAttemptId
+                })
+                .SingleOrDefaultAsync(context.CancellationToken);
+            if (collectionTarget is not null)
             {
-                Received = true
-            };
+                reply.BillingRestaurantId = collectionTarget.RestaurantId.ToString();
+                if (collectionTarget.PayerBillId.HasValue)
+                {
+                    reply.BillingBillId = collectionTarget.PayerBillId.Value.ToString();
+                }
+
+                reply.BillingPaymentId = collectionTarget.PaymentCollectionAttemptId.ToString();
+            }
+
+            return reply;
         }
 
         if (!await online.ProcessWebhook(request.Payload, context.CancellationToken))
         {
             await service.Process(request.Payload, context.CancellationToken);
+            var textCode = code.ToString(CultureInfo.InvariantCulture);
+            var billingTarget = await db.Payments.IgnoreQueryFilters()
+                .Where(value => value.ProviderOrderCode == textCode)
+                .Select(value => new
+                {
+                    value.Bill.RestaurantId,
+                    value.BillId,
+                    value.PaymentId
+                })
+                .SingleOrDefaultAsync(context.CancellationToken);
+            if (billingTarget is not null)
+            {
+                reply.BillingRestaurantId = billingTarget.RestaurantId.ToString();
+                reply.BillingBillId = billingTarget.BillId.ToString();
+                reply.BillingPaymentId = billingTarget.PaymentId.ToString();
+            }
+
+            return reply;
         }
 
-        return new PaymentWebhookReply
+        var onlineTarget = await db.OnlinePayments.IgnoreQueryFilters()
+            .Where(value => value.ProviderOrderCode == code)
+            .Select(value => new
+            {
+                value.OrderId,
+                value.RestaurantId,
+                value.CustomerUserId
+            })
+            .SingleOrDefaultAsync(context.CancellationToken);
+
+        if (onlineTarget is not null)
         {
-            Received = true
-        };
+            reply.TakeawayOrderId = onlineTarget.OrderId.ToString();
+            reply.TakeawayRestaurantId = onlineTarget.RestaurantId.ToString();
+            reply.TakeawayCustomerId = onlineTarget.CustomerUserId.ToString();
+        }
+
+        return reply;
     }
 
     private async Task<List<Guid>> Owners(long code, CancellationToken ct)

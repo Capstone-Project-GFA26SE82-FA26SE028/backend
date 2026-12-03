@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -12,8 +13,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/cash-registers/{cashRegisterId:guid}/shifts")]
 [RequireBearerToken]
-public sealed class CashShiftController(CashShiftGrpc.CashShiftGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+public sealed class CashShiftController(
+    CashShiftGrpc.CashShiftGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpPost("open")]
     [ProducesResponseType(typeof(ResponseDTO<CashShiftDTO>), StatusCodes.Status201Created)]
@@ -30,7 +33,9 @@ public sealed class CashShiftController(CashShiftGrpc.CashShiftGrpcClient client
                 request.OpeningCash = body.OpeningCash.Value.ToString(CultureInfo.InvariantCulture);
             }
 
-            return Map(await client.OpenAsync(request, options));
+            var reply = await client.OpenAsync(request, options);
+            await staffRealtimePublisher.PublishCashierAsync(reply.RestaurantId, "shifts", "shift_opened", ct);
+            return Map(reply);
         }, ct, 201);
     }
 
@@ -49,7 +54,9 @@ public sealed class CashShiftController(CashShiftGrpc.CashShiftGrpcClient client
                 request.OpeningCash = body.OpeningCash.Value.ToString(CultureInfo.InvariantCulture);
             }
 
-            return Map(await client.OpenDefaultAsync(request, options));
+            var reply = await client.OpenDefaultAsync(request, options);
+            await staffRealtimePublisher.PublishCashierAsync(reply.RestaurantId, "shifts", "shift_opened", ct);
+            return Map(reply);
         }, ct, 201);
     }
 

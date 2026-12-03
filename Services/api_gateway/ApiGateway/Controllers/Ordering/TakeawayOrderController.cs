@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -13,7 +14,11 @@ namespace ApiGateway.Controllers.Ordering;
 [ApiController]
 [Route("api/restaurants/{restaurantId:guid}/takeaway-orders")]
 [RequireBearerToken]
-public sealed class TakeawayOrderController(OrderGrpc.OrderGrpcClient client, IOptions<OrderingClientSettings> settings)
+public sealed class TakeawayOrderController(
+    OrderGrpc.OrderGrpcClient client,
+    ITakeawayRealtimePublisher realtimePublisher,
+    IOptions<OrderingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null)
     : OrderingControllerBase(settings)
 {
     [HttpGet("{id:guid}/refund/account")]
@@ -29,14 +34,24 @@ public sealed class TakeawayOrderController(OrderGrpc.OrderGrpcClient client, IO
     [HttpPut("{id:guid}/refund/account")]
     public Task<IActionResult> SaveRefundAccount(Guid restaurantId, Guid id, RefundAccountDTO body, CancellationToken ct)
     {
-        return Execute(async () => Result(MapRefund(await client.SaveRefundAccountAsync(new RefundAccountRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            OrderId = id.ToString(),
-            BankName = body.BankName ?? "",
-            AccountNumber = body.AccountNumber ?? "",
-            AccountHolder = body.AccountHolder ?? ""
-        }, Options(ct)))), ct);
+            var reply = await client.SaveRefundAccountAsync(new RefundAccountRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                OrderId = id.ToString(),
+                BankName = body.BankName ?? "",
+                AccountNumber = body.AccountNumber ?? "",
+                AccountHolder = body.AccountHolder ?? ""
+            }, Options(ct));
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "takeaway",
+                "refund_account_saved",
+                ct,
+                orderId: id);
+            return Result(MapRefund(reply));
+        }, ct);
     }
 
     private static RefundAccountDTO MapRefund(RefundAccountInfo value)
@@ -69,6 +84,7 @@ public sealed class TakeawayOrderController(OrderGrpc.OrderGrpcClient client, IO
             if (reply.Created)
             {
                 Response.Headers.Location = $"/api/restaurants/{restaurantId}/takeaway-orders/{reply.Result.OrderId}";
+                await PublishOrderUpdateAsync(reply.Result, "created", ct);
             }
 
             return Result(OrderingMapping.Map(reply.Result), reply.Created ? 201 : 200);
@@ -110,65 +126,45 @@ public sealed class TakeawayOrderController(OrderGrpc.OrderGrpcClient client, IO
     [HttpPost("{id:guid}/collect")]
     public Task<IActionResult> Collect(Guid restaurantId, Guid id, TakeawayActionDTO body, CancellationToken ct)
     {
-        return Execute(async () => Result(OrderingMapping.Map(await client.CollectTakeawayAsync(new TakeawayIdRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            OrderId = id.ToString(),
-            Version = body.Version ?? "",
-            Reason = body.Reason ?? "",
-            PickupCode = body.PickupCode ?? "",
-            HandoverConfirmed = body.HandoverConfirmed,
-            RefundReference = body.RefundReference ?? "",
-            RefundEvidence = body.RefundEvidence ?? ""
-        }, Options(ct)))), ct);
+            var reply = await client.CollectTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
+            await PublishOrderUpdateAsync(reply, "completed", ct);
+            return Result(OrderingMapping.Map(reply));
+        }, ct);
     }
 
     [HttpPost("{id:guid}/cancel")]
     public Task<IActionResult> Cancel(Guid restaurantId, Guid id, TakeawayActionDTO body, CancellationToken ct)
     {
-        return Execute(async () => Result(OrderingMapping.Map(await client.CancelTakeawayAsync(new TakeawayIdRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            OrderId = id.ToString(),
-            Version = body.Version ?? "",
-            Reason = body.Reason ?? "",
-            PickupCode = body.PickupCode ?? "",
-            HandoverConfirmed = body.HandoverConfirmed,
-            RefundReference = body.RefundReference ?? "",
-            RefundEvidence = body.RefundEvidence ?? ""
-        }, Options(ct)))), ct);
+            var reply = await client.CancelTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
+            await PublishOrderUpdateAsync(reply, "cancelled", ct);
+            return Result(OrderingMapping.Map(reply));
+        }, ct);
     }
 
     [HttpPost("{id:guid}/accept")]
     public Task<IActionResult> Accept(Guid restaurantId, Guid id, TakeawayActionDTO body, CancellationToken ct)
     {
-        return Execute(async () => Result(OrderingMapping.Map(await client.AcceptTakeawayAsync(new TakeawayIdRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            OrderId = id.ToString(),
-            Version = body.Version ?? "",
-            Reason = body.Reason ?? "",
-            PickupCode = body.PickupCode ?? "",
-            HandoverConfirmed = body.HandoverConfirmed,
-            RefundReference = body.RefundReference ?? "",
-            RefundEvidence = body.RefundEvidence ?? ""
-        }, Options(ct)))), ct);
+            var reply = await client.AcceptTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
+            await PublishOrderUpdateAsync(reply, "accepted", ct);
+            return Result(OrderingMapping.Map(reply));
+        }, ct);
     }
 
     [HttpPost("{id:guid}/reject")]
     public Task<IActionResult> Reject(Guid restaurantId, Guid id, TakeawayActionDTO body, CancellationToken ct)
     {
-        return Execute(async () => Result(OrderingMapping.Map(await client.RejectTakeawayAsync(new TakeawayIdRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            OrderId = id.ToString(),
-            Version = body.Version ?? "",
-            Reason = body.Reason ?? "",
-            PickupCode = body.PickupCode ?? "",
-            HandoverConfirmed = body.HandoverConfirmed,
-            RefundReference = body.RefundReference ?? "",
-            RefundEvidence = body.RefundEvidence ?? ""
-        }, Options(ct)))), ct);
+            var reply = await client.RejectTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
+            await PublishOrderUpdateAsync(reply, "rejected", ct);
+            return Result(OrderingMapping.Map(reply));
+        }, ct);
     }
 
     [HttpPost("{id:guid}/refund/verify")]
@@ -200,14 +196,63 @@ public sealed class TakeawayOrderController(OrderGrpc.OrderGrpcClient client, IO
                     400));
             }
 
-            return Result(OrderingMapping.Map(await client.VerifyTakeawayRefundAsync(new TakeawayIdRequest
+            var reply = await client.VerifyTakeawayRefundAsync(new TakeawayIdRequest
             {
                 RestaurantId = restaurantId.ToString(),
                 OrderId = id.ToString(),
                 RefundReference = refundReference?.Trim() ?? "",
                 RefundReceiptImage = image
-            }, Options(ct))));
+            }, Options(ct));
+            await PublishOrderUpdateAsync(reply, "refund_verified", ct);
+            return Result(OrderingMapping.Map(reply));
         }, ct);
+    }
+
+    private static TakeawayIdRequest ActionRequest(Guid restaurantId, Guid id, TakeawayActionDTO body)
+    {
+        return new TakeawayIdRequest
+        {
+            RestaurantId = restaurantId.ToString(),
+            OrderId = id.ToString(),
+            Version = body.Version ?? "",
+            Reason = body.Reason ?? "",
+            PickupCode = body.PickupCode ?? "",
+            HandoverConfirmed = body.HandoverConfirmed,
+            RefundReference = body.RefundReference ?? "",
+            RefundEvidence = body.RefundEvidence ?? ""
+        };
+    }
+
+    private async Task PublishOrderUpdateAsync(OrderInfo value, string action, CancellationToken ct)
+    {
+        var restaurantId = CashierRealtimeExtensions.ParseGuidOrNull(value.RestaurantId);
+        var orderId = CashierRealtimeExtensions.ParseGuidOrNull(value.OrderId);
+        if (!restaurantId.HasValue || !orderId.HasValue)
+        {
+            return;
+        }
+
+        if (value.HasCustomerUserId
+            && Guid.TryParse(value.CustomerUserId, out var customerUserId)
+            && customerUserId != Guid.Empty)
+        {
+            await realtimePublisher.PublishOrderUpdatedAsync(new TakeawayOrderRealtimeEvent
+            {
+                CustomerUserId = customerUserId,
+                RestaurantId = restaurantId.Value,
+                OrderId = orderId.Value,
+                Action = action,
+                Status = string.IsNullOrEmpty(value.Status) ? null : value.Status,
+                PaymentStatus = string.IsNullOrEmpty(value.PaymentStatus) ? null : value.PaymentStatus
+            }, ct);
+        }
+
+        await staffRealtimePublisher.PublishCashierAsync(
+            restaurantId.Value.ToString(),
+            "takeaway",
+            action,
+            ct,
+            orderId: orderId);
     }
 
 }

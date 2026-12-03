@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -16,16 +17,22 @@ namespace ApiGateway.Controllers.Billing;
 [RequireBearerToken]
 public sealed class BillController(
     BillGrpc.BillGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpPost]
     [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status201Created)]
     public Task<IActionResult> Create(CreateBillDTO body, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.CreateAsync(new CreateBillRequest
+        return Execute(async options =>
         {
-            TableSessionId = body.TableSessionId.ToString()
-        }, options)), ct, 201);
+            var reply = await client.CreateAsync(new CreateBillRequest
+            {
+                TableSessionId = body.TableSessionId.ToString()
+            }, options);
+            await PublishBillUpdateAsync(reply, "bill_created", ct);
+            return Map(reply);
+        }, ct, 201);
     }
 
     [HttpGet]
@@ -58,10 +65,15 @@ public sealed class BillController(
     [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> Refresh(Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.RefreshAsync(new BillIdRequest
+        return Execute(async options =>
         {
-            BillId = id.ToString()
-        }, options)), ct);
+            var reply = await client.RefreshAsync(new BillIdRequest
+            {
+                BillId = id.ToString()
+            }, options);
+            await PublishBillUpdateAsync(reply, "bill_refreshed", ct);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpGet("{id:guid}")]
@@ -78,22 +90,32 @@ public sealed class BillController(
     [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> ApplyVoucher(Guid id, [FromBody] ApplyVoucherDTO body, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.ApplyVoucherAsync(new ApplyVoucherRequest
+        return Execute(async options =>
         {
-            BillId = id.ToString(),
-            VoucherCode = body.VoucherCode
-        }, options)), ct);
+            var reply = await client.ApplyVoucherAsync(new ApplyVoucherRequest
+            {
+                BillId = id.ToString(),
+                VoucherCode = body.VoucherCode
+            }, options);
+            await PublishBillUpdateAsync(reply, "voucher_applied", ct);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpDelete("{id:guid}/voucher/{voucherId:guid}")]
     [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> RemoveVoucher(Guid id, Guid voucherId, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.RemoveVoucherAsync(new RemoveVoucherRequest
+        return Execute(async options =>
         {
-            BillId = id.ToString(),
-            VoucherId = voucherId.ToString()
-        }, options)), ct);
+            var reply = await client.RemoveVoucherAsync(new RemoveVoucherRequest
+            {
+                BillId = id.ToString(),
+                VoucherId = voucherId.ToString()
+            }, options);
+            await PublishBillUpdateAsync(reply, "voucher_removed", ct);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpGet("{id:guid}/available-promotions")]
@@ -137,9 +159,20 @@ public sealed class BillController(
             }
 
             var reply = await client.AssignCustomerAsync(request, options);
+            await PublishBillUpdateAsync(reply, "customer_assigned", ct);
 
             return Map(reply);
         }, ct);
+    }
+
+    private Task PublishBillUpdateAsync(BillInfo value, string action, CancellationToken ct)
+    {
+        return staffRealtimePublisher.PublishCashierAsync(
+            value.RestaurantId,
+            "billing",
+            action,
+            ct,
+            billId: CashierRealtimeExtensions.ParseGuidOrNull(value.BillId));
     }
 
     private static decimal Decimal(string value)

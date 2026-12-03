@@ -512,7 +512,15 @@ message CreatePayOsPaymentRequest {
 }
 message PayOsPaymentReply { PayOsPaymentInfo payment = 1; bool created = 2; }
 message PaymentWebhookRequest { string payload = 1; string restaurant_id = 2; }
-message PaymentWebhookReply { bool received = 1; }
+message PaymentWebhookReply {
+  bool received = 1;
+  optional string takeaway_order_id = 2;
+  optional string takeaway_restaurant_id = 3;
+  optional string takeaway_customer_id = 4;
+  optional string billing_restaurant_id = 5;
+  optional string billing_bill_id = 6;
+  optional string billing_payment_id = 7;
+}
 message PayOsPaymentInfo {
   string payment_id = 1;
   string bill_id = 2;

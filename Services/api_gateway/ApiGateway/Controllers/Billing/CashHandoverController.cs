@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -14,7 +15,9 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/cash-handovers")]
 [RequireBearerToken]
-public sealed class CashHandoverController(CashHandoverGrpc.CashHandoverGrpcClient client,
+public sealed class CashHandoverController(
+    CashHandoverGrpc.CashHandoverGrpcClient client,
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher,
     IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
 {
     [HttpPost("/api/bills/{billId:guid}/cash-handovers")]
@@ -38,6 +41,12 @@ public sealed class CashHandoverController(CashHandoverGrpc.CashHandoverGrpcClie
             if (reply.Created)
             {
                 Response.Headers.Location = $"/api/cash-handovers/{reply.Handover.PaymentId}";
+                await PublishCashUpdateAsync(
+                    reply.Handover.RestaurantId,
+                    "cash_handover_created",
+                    billId,
+                    CashierRealtimeExtensions.ParseGuidOrNull(reply.Handover.PaymentId),
+                    ct);
             }
 
             return (Map(reply.Handover), reply.Created ? 201 : 200);
@@ -68,8 +77,39 @@ public sealed class CashHandoverController(CashHandoverGrpc.CashHandoverGrpcClie
                 request.ConfirmedAmount = body.ConfirmedAmount.Value.ToString(CultureInfo.InvariantCulture);
             }
 
-            return Map(await client.ConfirmAsync(request, options.WithDeadline(DateTime.UtcNow.AddSeconds(45))));
+            var reply = await client.ConfirmAsync(request, options.WithDeadline(DateTime.UtcNow.AddSeconds(45)));
+            await PublishCashUpdateAsync(
+                reply.RestaurantId,
+                "cash_handover_confirmed",
+                CashierRealtimeExtensions.ParseGuidOrNull(reply.BillId),
+                paymentId,
+                ct);
+            return Map(reply);
         }, ct);
+    }
+
+    private async Task PublishCashUpdateAsync(string? restaurantId, string action, Guid? billId, Guid? paymentId, CancellationToken ct)
+    {
+        if (!Guid.TryParse(restaurantId, out var parsedRestaurantId) || parsedRestaurantId == Guid.Empty)
+        {
+            return;
+        }
+
+        await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+        {
+            RestaurantId = parsedRestaurantId,
+            Scope = "cash-collection",
+            Action = action,
+            BillId = billId,
+            PaymentId = paymentId
+        }, ct);
+        await staffRealtimePublisher.PublishCashierAsync(
+            restaurantId,
+            "billing",
+            action,
+            ct,
+            billId: billId,
+            paymentId: paymentId);
     }
 
     [HttpGet("/api/cash-registers/{cashRegisterId:guid}/cash-handovers")]

@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -15,7 +16,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/payments")]
 [RequireBearerToken]
-public sealed class PayOsPaymentController(PayOsPaymentGrpc.PayOsPaymentGrpcClient client, IOptions<PayOsGatewaySettings> settings)
+public sealed class PayOsPaymentController(
+    PayOsPaymentGrpc.PayOsPaymentGrpcClient client,
+    IOptions<PayOsGatewaySettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null)
     : BillingControllerBase(Options.Create(new BillingClientSettings
     {
         TimeoutSeconds = settings.Value.TimeoutSeconds
@@ -40,6 +44,7 @@ public sealed class PayOsPaymentController(PayOsPaymentGrpc.PayOsPaymentGrpcClie
             if (reply.Created)
             {
                 Response.Headers.Location = $"/api/payments/{reply.Payment.PaymentId}/payos";
+                await PublishPayOsUpdateAsync(reply.Payment, "payos_created", ct);
             }
 
             return (Map(reply.Payment), reply.Created ? 201 : 200);
@@ -57,14 +62,35 @@ public sealed class PayOsPaymentController(PayOsPaymentGrpc.PayOsPaymentGrpcClie
     [ProducesResponseType(typeof(ResponseDTO<PayOsPaymentDTO>), 200)]
     public Task<IActionResult> Reconcile(Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.ReconcileAsync(RequestId(id), options)), ct);
+        return Execute(async options =>
+        {
+            var reply = await client.ReconcileAsync(RequestId(id), options);
+            await PublishPayOsUpdateAsync(reply, "payos_reconciled", ct);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/payos/cancel")]
     [ProducesResponseType(typeof(ResponseDTO<PayOsPaymentDTO>), 200)]
     public Task<IActionResult> Cancel(Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.CancelAsync(RequestId(id), options)), ct);
+        return Execute(async options =>
+        {
+            var reply = await client.CancelAsync(RequestId(id), options);
+            await PublishPayOsUpdateAsync(reply, "payos_cancelled", ct);
+            return Map(reply);
+        }, ct);
+    }
+
+    private Task PublishPayOsUpdateAsync(PayOsPaymentInfo value, string action, CancellationToken ct)
+    {
+        return staffRealtimePublisher.PublishCashierAsync(
+            value.RestaurantId,
+            "billing",
+            action,
+            ct,
+            billId: CashierRealtimeExtensions.ParseGuidOrNull(value.BillId),
+            paymentId: CashierRealtimeExtensions.ParseGuidOrNull(value.PaymentId));
     }
 
     [HttpGet("/api/table-sessions/{sessionId:guid}/checkout/{checkoutId:guid}/payments/payos")]
