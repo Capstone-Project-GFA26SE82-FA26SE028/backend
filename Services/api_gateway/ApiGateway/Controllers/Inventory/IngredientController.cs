@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Inventory;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Inventory;
 using Microsoft.AspNetCore.Mvc;
@@ -9,12 +10,25 @@ namespace ApiGateway.Controllers.Inventory;
 [ApiController]
 [Route("api/ingredients")]
 [RequireBearerToken]
-public sealed class IngredientController(IngredientGrpc.IngredientGrpcClient client) : InventoryControllerBase
+public sealed class IngredientController(
+    IngredientGrpc.IngredientGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : InventoryControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Create(IngredientWriteDTO body, CancellationToken ct)
     {
-        return Execute(async () => InventoryMapping.Map(await client.CreateAsync(Write(body), Options(ct))), ct, 201);
+        return Execute(async () =>
+        {
+            var reply = await client.CreateAsync(Write(body), Options(ct));
+            await PublishInventoryUpdateAsync(
+                staffRealtimePublisher,
+                scopeResolver,
+                "ingredient_created",
+                ct,
+                ingredientId: CashierRealtimeExtensions.ParseGuidOrNull(reply.Id));
+            return InventoryMapping.Map(reply);
+        }, ct, 201);
     }
 
     [HttpPut("{id:guid}")]
@@ -22,17 +36,37 @@ public sealed class IngredientController(IngredientGrpc.IngredientGrpcClient cli
     {
         var request = Write(body);
         request.Id = id.ToString();
-        return Execute(async () => InventoryMapping.Map(await client.UpdateAsync(request, Options(ct))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.UpdateAsync(request, Options(ct));
+            await PublishInventoryUpdateAsync(
+                staffRealtimePublisher,
+                scopeResolver,
+                "ingredient_updated",
+                ct,
+                ingredientId: id);
+            return InventoryMapping.Map(reply);
+        }, ct);
     }
 
     [HttpPatch("{id:guid}/status")]
     public Task<IActionResult> SetStatus(Guid id, IngredientStatusDTO body, CancellationToken ct)
     {
-        return Execute(async () => InventoryMapping.Map(await client.SetStatusAsync(new IngredientStatusRequest
+        return Execute(async () =>
         {
-            Id = id.ToString(),
-            IsActive = body.IsActive!.Value
-        }, Options(ct))), ct);
+            var reply = await client.SetStatusAsync(new IngredientStatusRequest
+            {
+                Id = id.ToString(),
+                IsActive = body.IsActive!.Value
+            }, Options(ct));
+            await PublishInventoryUpdateAsync(
+                staffRealtimePublisher,
+                scopeResolver,
+                "ingredient_status_changed",
+                ct,
+                ingredientId: id);
+            return InventoryMapping.Map(reply);
+        }, ct);
     }
 
     [HttpGet("{id:guid}")]

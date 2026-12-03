@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Inventory;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Inventory;
 using Microsoft.AspNetCore.Mvc;
@@ -10,7 +11,10 @@ namespace ApiGateway.Controllers.Inventory;
 [ApiController]
 [Route("api/stock-issues")]
 [RequireBearerToken]
-public sealed class StockIssueController(StockIssueGrpc.StockIssueGrpcClient client) : InventoryControllerBase
+public sealed class StockIssueController(
+    StockIssueGrpc.StockIssueGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : InventoryControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Create(StockIssueWriteDTO body, CancellationToken ct)
@@ -41,7 +45,17 @@ public sealed class StockIssueController(StockIssueGrpc.StockIssueGrpcClient cli
             }
             return item;
         }));
-        return Execute(async () => Map(await client.CreateAsync(request, Options(ct))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.CreateAsync(request, Options(ct));
+            await PublishInventoryUpdateAsync(
+                staffRealtimePublisher,
+                scopeResolver,
+                "stock_issued",
+                ct,
+                stockIssueId: CashierRealtimeExtensions.ParseGuidOrNull(reply.Id));
+            return Map(reply);
+        }, ct);
     }
 
     [HttpGet("{id:guid}")]

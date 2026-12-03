@@ -1,4 +1,5 @@
 using System.Globalization;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
@@ -8,7 +9,10 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 
 [ApiController]
 [Route("api/qr")]
-public sealed class QrController(QrGrpc.QrGrpcClient client) : ManagementControllerBase
+public sealed class QrController(
+    QrGrpc.QrGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    AreaGrpc.AreaGrpcClient? areas = null) : ManagementControllerBase
 {
     [HttpGet("{id:guid}/image")]
     [RequireBearerToken]
@@ -48,10 +52,12 @@ public sealed class QrController(QrGrpc.QrGrpcClient client) : ManagementControl
     {
         return Execute(async () =>
         {
-            return Map(await client.CreateAsync(new IdRequest
+            var reply = await client.CreateAsync(new IdRequest
             {
                 Id = tableId.ToString()
-            }, Options(ct)));
+            }, Options(ct));
+            await PublishTableScopeUpdateAsync(staffRealtimePublisher, areas, reply.Qr?.AreaId, tableId, "qr_created", ct);
+            return Map(reply);
         }, ct, 201);
     }
 
@@ -61,11 +67,13 @@ public sealed class QrController(QrGrpc.QrGrpcClient client) : ManagementControl
     {
         return Execute(async () =>
         {
-            return Map(await client.RegenerateAsync(new QrRegenerateRequest
+            var reply = await client.RegenerateAsync(new QrRegenerateRequest
             {
                 TableId = tableId.ToString(),
                 ExpectedQrId = body.ExpectedQrId.ToString()
-            }, Options(ct)));
+            }, Options(ct));
+            await PublishTableScopeUpdateAsync(staffRealtimePublisher, areas, reply.Qr?.AreaId, tableId, "qr_regenerated", ct);
+            return Map(reply);
         }, ct, 201);
     }
 

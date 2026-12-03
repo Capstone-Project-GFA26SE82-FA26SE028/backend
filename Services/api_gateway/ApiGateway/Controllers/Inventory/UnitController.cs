@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Inventory;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Inventory;
 using Microsoft.AspNetCore.Mvc;
@@ -8,16 +9,24 @@ namespace ApiGateway.Controllers.Inventory;
 [ApiController]
 [Route("api/units")]
 [RequireBearerToken]
-public sealed class UnitController(UnitGrpc.UnitGrpcClient client) : InventoryControllerBase
+public sealed class UnitController(
+    UnitGrpc.UnitGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : InventoryControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Create(UnitWriteDTO body, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.CreateAsync(new UnitWriteRequest
+        return Execute(async () =>
         {
-            Code = body.Code,
-            Name = body.Name
-        }, Options(ct))), ct, 201);
+            var reply = await client.CreateAsync(new UnitWriteRequest
+            {
+                Code = body.Code,
+                Name = body.Name
+            }, Options(ct));
+            await PublishInventoryUpdateAsync(staffRealtimePublisher, scopeResolver, "unit_created", ct);
+            return Map(reply);
+        }, ct, 201);
     }
 
     [HttpGet]
