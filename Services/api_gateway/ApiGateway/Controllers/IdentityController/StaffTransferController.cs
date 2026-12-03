@@ -1,3 +1,4 @@
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -7,7 +8,10 @@ namespace ApiGateway.Controllers.IdentityController;
 
 [ApiController]
 [RequireBearerToken]
-public sealed class StaffTransferController(StaffTransferGrpc.StaffTransferGrpcClient client) : IdentityControllerBase
+public sealed class StaffTransferController(
+    StaffTransferGrpc.StaffTransferGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : IdentityControllerBase
 {
     [HttpPost("api/users/{userId:guid}/restaurant-transfer")]
     public Task<IActionResult> Create(Guid userId, TransferRestaurantBody body,
@@ -20,13 +24,63 @@ public sealed class StaffTransferController(StaffTransferGrpc.StaffTransferGrpcC
                 return BadRequest(new ResponseDTO("Cần Idempotency-Key UUID và restaurantId hợp lệ.", 400));
             }
 
-            return Map(await client.CreateAsync(new CreateStaffTransferRequest
+            var reply = await client.CreateAsync(new CreateStaffTransferRequest
             {
                 TransferId = id.ToString(),
                 UserId = userId.ToString(),
                 TargetRestaurantId = body.RestaurantId.ToString()
-            }, Options(ct)));
+            }, Options(ct));
+            await PublishTransferActivityAsync(reply, ct);
+            return Map(reply);
         }, ct);
+    }
+
+    private async Task PublishTransferActivityAsync(StaffTransferReply reply, CancellationToken ct)
+    {
+        if (!reply.IsSuccess || reply.Result is null)
+        {
+            return;
+        }
+
+        Guid? sourceId = Guid.TryParse(reply.Result.SourceRestaurantId, out var sid) && sid != Guid.Empty ? sid : null;
+        Guid? targetId = Guid.TryParse(reply.Result.TargetRestaurantId, out var tid) && tid != Guid.Empty ? tid : null;
+
+        if (platformRealtimePublisher is not null)
+        {
+            await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+            {
+                Scope = "staff-transfer",
+                Action = "staff_transferred",
+                UserId = Guid.TryParse(reply.Result.UserId, out var uid) && uid != Guid.Empty ? uid : null,
+                RestaurantId = targetId,
+                TransferId = Guid.TryParse(reply.Result.Id, out var trId) && trId != Guid.Empty ? trId : null
+            }, ct);
+        }
+
+        if (staffRealtimePublisher is null)
+        {
+            return;
+        }
+
+        if (sourceId.HasValue)
+        {
+            await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+            {
+                RestaurantId = sourceId.Value,
+                Scope = "staff-activity",
+                Action = "staff_transferred_out"
+            }, ct);
+        }
+
+        if (targetId.HasValue)
+        {
+            await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+            {
+                RestaurantId = targetId.Value,
+                Scope = "staff-activity",
+                Action = "staff_transferred_in"
+            }, ct);
+        }
     }
 
     [HttpGet("api/staff-transfers/{id:guid}")]

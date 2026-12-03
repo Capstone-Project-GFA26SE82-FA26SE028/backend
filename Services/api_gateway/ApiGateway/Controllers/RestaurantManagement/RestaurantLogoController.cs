@@ -1,3 +1,4 @@
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
 using Google.Protobuf;
@@ -10,7 +11,9 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [ApiController]
 [Route("api/restaurants/{id:guid}/logo")]
 [RequireBearerToken]
-public sealed class RestaurantLogoController(RestaurantGrpc.RestaurantGrpcClient client) : ManagementControllerBase
+public sealed class RestaurantLogoController(
+    RestaurantGrpc.RestaurantGrpcClient client,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : ManagementControllerBase
 {
     [HttpPost]
     [Consumes("multipart/form-data")]
@@ -31,6 +34,16 @@ public sealed class RestaurantLogoController(RestaurantGrpc.RestaurantGrpcClient
                 RestaurantId = id.ToString(),
                 Image = await ByteString.FromStreamAsync(stream, ct)
             }, Options(ct));
+            if (platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "restaurants",
+                    Action = "restaurant_logo_updated",
+                    RestaurantId = id
+                }, ct);
+            }
+
             return new
             {
                 RestaurantId = id,

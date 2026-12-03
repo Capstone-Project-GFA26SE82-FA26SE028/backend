@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Restaurant;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
 using Google.Protobuf;
@@ -10,7 +11,9 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 
 [ApiController]
 [Route("api/restaurant-registrations")]
-public sealed class RestaurantRegistrationController(RestaurantRegistrationGrpc.RestaurantRegistrationGrpcClient client)
+public sealed class RestaurantRegistrationController(
+    RestaurantRegistrationGrpc.RestaurantRegistrationGrpcClient client,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null)
     : ManagementControllerBase
 {
     [HttpPost]
@@ -54,6 +57,15 @@ public sealed class RestaurantRegistrationController(RestaurantRegistrationGrpc.
                 LogoImage = await ByteString.FromStreamAsync(logo, ct)
             };
             var result = await client.CreateAsync(request, Options(ct).WithDeadline(DateTime.UtcNow.AddSeconds(35)));
+            if (platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "registrations",
+                    Action = "registration_submitted"
+                }, ct);
+            }
+
             return Receipt(result);
         }, ct, 202);
     }
@@ -115,10 +127,24 @@ public sealed class RestaurantRegistrationController(RestaurantRegistrationGrpc.
     [RequireBearerToken]
     public Task<IActionResult> Approve(Guid id, CancellationToken ct)
     {
-        return Execute(async () => Receipt(await client.ApproveAsync(new IdRequest
+        return Execute(async () =>
         {
-            Id = id.ToString()
-        }, Options(ct))), ct);
+            var result = await client.ApproveAsync(new IdRequest
+            {
+                Id = id.ToString()
+            }, Options(ct));
+            if (platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "registrations",
+                    Action = "registration_approved",
+                    RestaurantId = result.HasRestaurantId && Guid.TryParse(result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null
+                }, ct);
+            }
+
+            return Receipt(result);
+        }, ct);
     }
 
     private static bool ValidFile(IFormFile? file)
