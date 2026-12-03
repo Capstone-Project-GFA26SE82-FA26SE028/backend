@@ -7,8 +7,14 @@ using Shared.Common.Pagination;
 
 namespace Identity.BLL.Implements;
 
-public sealed class AnnouncementService(IAnnouncementRepository repository, INotificationRepository notifications,
-    INotificationSettingRepository settings, INotificationAccess access, IUnitOfWork work, INotificationAudience audience) : IAnnouncementService
+public sealed class AnnouncementService(
+    IAnnouncementRepository repository,
+    INotificationRepository notifications,
+    INotificationSettingRepository settings,
+    INotificationAccess access,
+    IUnitOfWork work,
+    INotificationAudience audience,
+    INotificationRealtimeDispatcher? realtime = null) : IAnnouncementService
 {
     public async Task<AnnouncementItem> Create(Guid userId, Guid restaurantId, AnnouncementWrite request, CancellationToken ct)
     {
@@ -78,7 +84,8 @@ public sealed class AnnouncementService(IAnnouncementRepository repository, INot
     public async Task<AnnouncementItem> Send(Guid userId, Guid restaurantId, Guid id, Guid version, CancellationToken ct)
     {
         await access.RequireAdmin(userId, restaurantId, ct);
-        return await work.ExecuteInTransactionAsync(async () =>
+        NotificationRealtimeDispatch? dispatch = null;
+        var result = await work.ExecuteInTransactionAsync(async () =>
         {
             var value = await Find(restaurantId, id, ct);
             if (value.SentAt.HasValue)
@@ -123,8 +130,25 @@ public sealed class AnnouncementService(IAnnouncementRepository repository, INot
             value.SentAt = notification.CreatedAt;
             value.Version = Guid.NewGuid();
             work.RecordAudit(userId, "SEND_ANNOUNCEMENT", "Announcement", id.ToString());
+            dispatch = new NotificationRealtimeDispatch(
+                notification.NotificationId,
+                notification.RestaurantId,
+                notification.Type,
+                notification.Title,
+                notification.Message,
+                notification.EntityType,
+                notification.EntityId,
+                notification.CreatedAt,
+                recipients.Select(user => user.UserId).Distinct().ToArray());
             return Map(value);
         }, ct);
+
+        if (dispatch is not null && realtime is not null)
+        {
+            await realtime.DispatchAsync(dispatch, ct);
+        }
+
+        return result;
     }
 
     private async Task<Announcement> Find(Guid restaurantId, Guid id, CancellationToken ct)

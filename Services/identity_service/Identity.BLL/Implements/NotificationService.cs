@@ -7,8 +7,12 @@ using Shared.Common.Pagination;
 
 namespace Identity.BLL.Implements;
 
-public sealed class NotificationService(INotificationRepository repository, INotificationAccess access,
-    IUnitOfWork work, INotificationAudience audience) : INotificationService
+public sealed class NotificationService(
+    INotificationRepository repository,
+    INotificationAccess access,
+    IUnitOfWork work,
+    INotificationAudience audience,
+    INotificationRealtimeDispatcher? realtime = null) : INotificationService
 {
     public static void ValidateQuery(NotificationQuery query)
     {
@@ -81,6 +85,7 @@ public sealed class NotificationService(INotificationRepository repository, INot
             throw new NotificationException(400, "Sự kiện thông báo không hợp lệ.");
         }
 
+        NotificationRealtimeDispatch? dispatch = null;
         await work.ExecuteInTransactionAsync(async () =>
         {
             if (await repository.ExistsAsync(request.EventKey, ct))
@@ -101,7 +106,7 @@ public sealed class NotificationService(INotificationRepository repository, INot
                 throw new NotificationException(503, "Nhân viên phụ trách bếp chưa hoạt động hoặc chưa được phân công; hệ thống sẽ thử lại.");
             }
 
-            repository.Create(new Notification
+            var entity = new Notification
             {
                 NotificationId = Guid.NewGuid(),
                 RestaurantId = request.RestaurantId,
@@ -117,9 +122,25 @@ public sealed class NotificationService(INotificationRepository repository, INot
                     UserId = user.UserId,
                     IsCustomer = user.RoleId == "customer"
                 }).ToList()
-            });
+            };
+            repository.Create(entity);
+            dispatch = new NotificationRealtimeDispatch(
+                entity.NotificationId,
+                entity.RestaurantId,
+                entity.Type,
+                entity.Title,
+                entity.Message,
+                entity.EntityType,
+                entity.EntityId,
+                entity.CreatedAt,
+                recipients.Select(user => user.UserId).Distinct().ToArray());
             return true;
         }, ct);
+
+        if (dispatch is not null && realtime is not null)
+        {
+            await realtime.DispatchAsync(dispatch, ct);
+        }
     }
 
     private static NotificationItem Map(Notification value, Guid? userId)

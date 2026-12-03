@@ -116,6 +116,14 @@ builder.Services.AddGrpcClient<Backend.Contracts.Catalog.PriceGrpc.PriceGrpcClie
 builder.Services.AddControllers().AddVietnameseValidation();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<ApiGateway.Realtime.ICartRealtimePublisher, ApiGateway.Realtime.CartRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.ITableSessionRealtimePublisher, ApiGateway.Realtime.TableSessionRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.INotificationRealtimePublisher, ApiGateway.Realtime.NotificationRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IKitchenRealtimePublisher, ApiGateway.Realtime.KitchenRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IRestaurantStaffRealtimePublisher, ApiGateway.Realtime.RestaurantStaffRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.ITakeawayRealtimePublisher, ApiGateway.Realtime.TakeawayRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IMenuRealtimePublisher, ApiGateway.Realtime.MenuRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IPlatformRealtimePublisher, ApiGateway.Realtime.PlatformRealtimePublisher>();
+builder.Services.AddScoped<ApiGateway.Realtime.IRestaurantStaffScopeResolver, ApiGateway.Realtime.RestaurantStaffScopeResolver>();
 builder.Services.AddGrpcClient<Backend.Contracts.Catalog.ItemImageGrpc.ItemImageGrpcClient>(options =>
 {
     options.Address = catalogUri;
@@ -296,6 +304,8 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 app.UseCors("AllowReactApp");
 app.MapControllers();
 app.MapHub<ApiGateway.Realtime.TableSessionHub>("/api/hubs/table-session");
+app.MapHub<ApiGateway.Realtime.NotificationHub>("/api/hubs/notifications");
+app.MapHub<ApiGateway.Realtime.RestaurantStaffHub>("/api/hubs/restaurant-staff");
 
 app.MapGet("/api/identity/ping", async (
     IdentityGrpc.IdentityGrpcClient client,

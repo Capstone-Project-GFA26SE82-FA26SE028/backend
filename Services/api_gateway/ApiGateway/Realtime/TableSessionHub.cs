@@ -4,11 +4,18 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace ApiGateway.Realtime;
 
-public sealed class TableSessionHub(GuestAccessGrpc.GuestAccessGrpcClient guestAccessClient) : Hub
+public sealed class TableSessionHub(
+    GuestAccessGrpc.GuestAccessGrpcClient guestAccessClient,
+    RestaurantAccessGrpc.RestaurantAccessGrpcClient? restaurantAccessClient = null) : Hub
 {
     public static string GroupName(Guid sessionId)
     {
         return $"table-session:{sessionId:N}";
+    }
+
+    public static string RestaurantMenuGroup(Guid restaurantId)
+    {
+        return $"restaurant-menu:{restaurantId:N}";
     }
 
     public async Task JoinTableSession(Guid sessionId)
@@ -42,15 +49,51 @@ public sealed class TableSessionHub(GuestAccessGrpc.GuestAccessGrpcClient guestA
         }
 
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(sessionId), Context.ConnectionAborted);
+
+        if (restaurantAccessClient is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var scope = await restaurantAccessClient.ResolveDataScopeAsync(
+                new RestaurantDataScopeRequest
+                {
+                    TableSessionId = sessionId.ToString(),
+                    GuestToken = token,
+                    AllowCustomer = true
+                },
+                deadline: DateTime.UtcNow.AddSeconds(5),
+                cancellationToken: Context.ConnectionAborted);
+            if (Guid.TryParse(scope.RestaurantId, out var restaurantId) && restaurantId != Guid.Empty)
+            {
+                var menuGroup = RestaurantMenuGroup(restaurantId);
+                Context.Items[MenuGroupItemKey(sessionId)] = menuGroup;
+                await Groups.AddToGroupAsync(Context.ConnectionId, menuGroup, Context.ConnectionAborted);
+            }
+        }
+        catch (RpcException)
+        {
+        }
     }
 
-    public Task LeaveTableSession(Guid sessionId)
+    public async Task LeaveTableSession(Guid sessionId)
     {
         if (sessionId == Guid.Empty)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        return Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(sessionId), Context.ConnectionAborted);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(sessionId));
+        if (Context.Items.Remove(MenuGroupItemKey(sessionId), out var groupObj) && groupObj is string menuGroup)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, menuGroup);
+        }
+    }
+
+    private static string MenuGroupItemKey(Guid sessionId)
+    {
+        return $"menu-group:{sessionId:N}";
     }
 }
