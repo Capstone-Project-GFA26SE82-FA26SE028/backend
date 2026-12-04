@@ -53,6 +53,17 @@ public sealed class ReservationAccess(IStaffIdentity identity, IOptions<Reservat
         return actor.UserId;
     }
 
+    public async Task<Guid> RequireCustomerAsync(CancellationToken ct)
+    {
+        var actor = await identity.GetCurrentAsync(ct);
+        if (actor.IsAdministrator || actor.RoleId != "customer")
+        {
+            throw new ManagementException(403, "Chỉ tài khoản khách hàng đã đăng nhập mới có thể đặt bàn trực tuyến.");
+        }
+
+        return actor.UserId;
+    }
+
     private void RequireStaffRole(string roleId)
     {
         if (!settings.Value.StaffRoleIds.Contains(roleId, StringComparer.Ordinal))

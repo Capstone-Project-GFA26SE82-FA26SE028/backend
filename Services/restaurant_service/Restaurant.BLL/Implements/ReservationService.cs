@@ -53,6 +53,7 @@ public sealed class ReservationService(
 
     public async Task<ReservationDto> Create(CreateReservationDto request, CancellationToken ct)
     {
+        var customerId = await access.RequireCustomerAsync(ct);
         if (request is null || request.RestaurantId == Guid.Empty
             || string.IsNullOrWhiteSpace(request.ContactName) || request.ContactName.Trim().Length > 255
             || request.ContactName.Any(char.IsControl) || string.IsNullOrWhiteSpace(request.Phone)
@@ -77,6 +78,7 @@ public sealed class ReservationService(
             {
                 ReservationId = Guid.NewGuid(),
                 RestaurantId = request.RestaurantId,
+                CustomerUserRef = customerId,
                 RequestedAreaId = null,
                 ContactName = request.ContactName.Trim(),
                 Phone = request.Phone.Trim(),
@@ -87,7 +89,7 @@ public sealed class ReservationService(
                 Status = ReservationStatuses.Pending
             };
             await reservations.AddAsync(reservation, ct);
-            return Map(reservation);
+            return Map(reservation, restaurant.RestaurantName);
         }, ct);
     }
 
@@ -309,7 +311,27 @@ public sealed class ReservationService(
         var page = await reservations.GetPageAsync(search, ct);
         return new PageResult<ReservationDto>
         {
-            Items = page.Items.Select(Map).ToList(),
+            Items = page.Items.Select(item => Map(item)).ToList(),
+            TotalCount = page.TotalCount,
+            Page = page.Page,
+            PageSize = page.PageSize
+        };
+    }
+
+    public async Task<PageResult<ReservationDto>> GetMyReservations(ReservationQuery query, CancellationToken ct)
+    {
+        var customerId = await access.RequireCustomerAsync(ct);
+        var search = Search(new ReservationQuery
+        {
+            Status = query?.Status,
+            Page = query?.Page ?? 1,
+            PageSize = query?.PageSize ?? 20
+        });
+        search.CustomerUserRef = customerId;
+        var page = await reservations.GetPageAsync(search, ct);
+        return new PageResult<ReservationDto>
+        {
+            Items = page.Items.Select(item => Map(item)).ToList(),
             TotalCount = page.TotalCount,
             Page = page.Page,
             PageSize = page.PageSize
@@ -620,7 +642,7 @@ public sealed class ReservationService(
             && TimeOnly.FromDateTime(end) <= hour.CloseAt);
     }
 
-    private static ReservationDto Map(Reservation reservation)
+    private static ReservationDto Map(Reservation reservation, string? restaurantName = null)
     {
         var assigned = reservation.Tables.ToArray();
         var restaurantIds = assigned.Select(table => table.Area.RestaurantId).Distinct().ToArray();
@@ -629,6 +651,8 @@ public sealed class ReservationService(
         {
             ReservationId = reservation.ReservationId,
             RestaurantId = reservation.RestaurantId,
+            RestaurantName = restaurantName ?? reservation.Restaurant?.RestaurantName ?? string.Empty,
+            CustomerUserRef = reservation.CustomerUserRef,
             RequestedAreaId = reservation.RequestedAreaId,
             ContactName = reservation.ContactName,
             Phone = reservation.Phone,
@@ -643,9 +667,11 @@ public sealed class ReservationService(
             CancelledByRef = reservation.CancelledByRef,
             AssignedRestaurantId = restaurantIds.Length == 1 ? restaurantIds[0] : null,
             AssignedAreaId = areaIds.Length == 1 ? areaIds[0] : null,
+            AssignedAreaName = areaIds.Length == 1 ? assigned[0].Area?.AreaName : null,
             HasConsistentAssignment = assigned.Length > 0 && restaurantIds.Length == 1 && areaIds.Length == 1,
             TableSessionId = reservation.TableSession?.TableSessionId,
-            AssignedTableIds = assigned.Select(table => table.TableId).Order().ToArray()
+            AssignedTableIds = assigned.Select(table => table.TableId).Order().ToArray(),
+            AssignedTableCodes = assigned.OrderBy(table => table.TableCode).Select(table => table.TableCode).ToArray()
         };
     }
 }

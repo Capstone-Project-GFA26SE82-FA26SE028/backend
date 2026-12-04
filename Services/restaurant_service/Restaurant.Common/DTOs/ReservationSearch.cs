@@ -4,6 +4,7 @@ public sealed class ReservationSearch
 {
     public IReadOnlyList<Guid>? AllowedRestaurantIds { get; set; }
     public Guid? RestaurantId { get; set; }
+    public Guid? CustomerUserRef { get; set; }
     public Guid? RequestedAreaId { get; set; }
     public Guid? AssignedRestaurantId { get; set; }
     public Guid? AssignedAreaId { get; set; }

@@ -428,10 +428,20 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
             }
 
             var isAdmin = token == "Bearer admin";
+            var userId = token == "Bearer customer-2"
+                ? Guid.Parse("22222222-2222-2222-2222-222222222222")
+                : Guid.Parse("11111111-1111-1111-1111-111111111111");
+            var roleId = isAdmin
+                ? "platform_admin"
+                : token == "Bearer restaurant-admin"
+                    ? "admin"
+                    : token.StartsWith("Bearer customer", StringComparison.Ordinal)
+                        ? "customer"
+                        : token.Replace("Bearer ", string.Empty);
             return Task.FromResult(new Restaurant.Common.DTOs.StaffActorDto
             {
-                UserId = Guid.Parse("11111111-1111-1111-1111-111111111111"),
-                RoleId = isAdmin ? "platform_admin" : token == "Bearer restaurant-admin" ? "admin" : token.Replace("Bearer ", string.Empty),
+                UserId = userId,
+                RoleId = roleId,
                 IsAdministrator = isAdmin
             });
         }

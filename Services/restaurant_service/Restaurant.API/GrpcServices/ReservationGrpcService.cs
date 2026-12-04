@@ -82,6 +82,24 @@ public sealed class ReservationGrpcService(IReservationService service) : Reserv
         return reply;
     }
 
+    public override async Task<ReservationPage> GetMyReservations(MyReservationListRequest request, ServerCallContext context)
+    {
+        var page = await service.GetMyReservations(new ReservationQuery
+        {
+            Status = request.HasStatus ? request.Status : null,
+            Page = request.Page,
+            PageSize = request.PageSize
+        }, context.CancellationToken);
+        var reply = new ReservationPage
+        {
+            TotalCount = page.TotalCount,
+            Page = page.Page,
+            PageSize = page.PageSize
+        };
+        reply.Items.AddRange(page.Items.Select(Map));
+        return reply;
+    }
+
     public override async Task<ReservationAvailabilityReply> GetAvailability(
         ReservationAvailabilityRequest request, ServerCallContext context)
     {
@@ -140,6 +158,7 @@ public sealed class ReservationGrpcService(IReservationService service) : Reserv
         {
             ReservationId = reservation.ReservationId.ToString(),
             RestaurantId = reservation.RestaurantId.ToString(),
+            RestaurantName = reservation.RestaurantName,
             ContactName = reservation.ContactName,
             Phone = reservation.Phone,
             PartySize = reservation.PartySize,
@@ -148,6 +167,11 @@ public sealed class ReservationGrpcService(IReservationService service) : Reserv
             Status = reservation.Status,
             HasConsistentAssignment = reservation.HasConsistentAssignment
         };
+        if (reservation.CustomerUserRef.HasValue)
+        {
+            result.CustomerUserRef = reservation.CustomerUserRef.Value.ToString();
+        }
+
         if (reservation.RequestedAreaId.HasValue)
         {
             result.RequestedAreaId = reservation.RequestedAreaId.Value.ToString();
@@ -188,12 +212,18 @@ public sealed class ReservationGrpcService(IReservationService service) : Reserv
             result.AssignedAreaId = reservation.AssignedAreaId.Value.ToString();
         }
 
+        if (!string.IsNullOrEmpty(reservation.AssignedAreaName))
+        {
+            result.AssignedAreaName = reservation.AssignedAreaName;
+        }
+
         if (reservation.TableSessionId.HasValue)
         {
             result.TableSessionId = reservation.TableSessionId.Value.ToString();
         }
 
         result.AssignedTableIds.AddRange(reservation.AssignedTableIds.Select(id => id.ToString()));
+        result.AssignedTableCodes.AddRange(reservation.AssignedTableCodes);
         return result;
     }
 }

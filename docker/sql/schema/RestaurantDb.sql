@@ -37,6 +37,7 @@ CREATE TABLE [dbo].[Reservation](
 	[ConfirmedAt] [datetime] NULL,
 	[CancelledAt] [datetime] NULL,
 	[CancelledByRef] [uniqueidentifier] NULL,
+	[CustomerUserRef] [uniqueidentifier] NULL,
  CONSTRAINT [PK_Reservation] PRIMARY KEY CLUSTERED 
 (
 	[ReservationId] ASC

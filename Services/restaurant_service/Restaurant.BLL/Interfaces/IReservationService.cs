@@ -18,6 +18,8 @@ public interface IReservationService
 
     Task<PageResult<ReservationDto>> GetAll(ReservationQuery query, CancellationToken ct);
 
+    Task<PageResult<ReservationDto>> GetMyReservations(ReservationQuery query, CancellationToken ct);
+
     Task<ReservationDto> GetById(Guid id, CancellationToken ct);
 
     Task<ReservationAvailabilityDto> GetAvailability(ReservationAvailabilityQuery query, CancellationToken ct);

@@ -285,6 +285,7 @@ service ReservationGrpc {
   rpc Update(UpdateReservationRequest) returns (ReservationInfo);
   rpc Create(CreateReservationRequest) returns (ReservationInfo);
   rpc GetAll(ReservationListRequest) returns (ReservationPage);
+  rpc GetMyReservations(MyReservationListRequest) returns (ReservationPage);
   rpc GetById(ReservationIdRequest) returns (ReservationInfo);
   rpc GetAvailability(ReservationAvailabilityRequest) returns (ReservationAvailabilityReply);
 }
@@ -316,6 +317,12 @@ message ReservationListRequest {
   optional string requested_area_id = 10;
 }
 
+message MyReservationListRequest {
+  optional string status = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+}
+
 message ReservationInfo {
   string reservation_id = 1;
   string contact_name = 2;
@@ -337,6 +344,10 @@ message ReservationInfo {
   optional string confirmed_at = 17;
   optional string cancelled_at = 18;
   optional string cancelled_by_ref = 19;
+  string restaurant_name = 20;
+  optional string customer_user_ref = 21;
+  optional string assigned_area_name = 22;
+  repeated string assigned_table_codes = 23;
 }
 
 message ReservationPage {

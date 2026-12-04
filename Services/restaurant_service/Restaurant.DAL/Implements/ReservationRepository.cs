@@ -27,6 +27,11 @@ public sealed class ReservationRepository(RestaurantDbContext db) : IReservation
             source = source.Where(reservation => reservation.RestaurantId == query.RestaurantId.Value);
         }
 
+        if (query.CustomerUserRef.HasValue)
+        {
+            source = source.Where(reservation => reservation.CustomerUserRef == query.CustomerUserRef.Value);
+        }
+
         if (query.RequestedAreaId.HasValue)
         {
             source = source.Where(reservation => reservation.RequestedAreaId == query.RequestedAreaId.Value);
@@ -137,7 +142,9 @@ public sealed class ReservationRepository(RestaurantDbContext db) : IReservation
 
     private IQueryable<Reservation> Read()
     {
-        return db.Reservations.AsNoTracking().Include(reservation => reservation.Tables).ThenInclude(table => table.Area)
+        return db.Reservations.AsNoTracking()
+            .Include(reservation => reservation.Restaurant)
+            .Include(reservation => reservation.Tables).ThenInclude(table => table.Area)
             .Include(reservation => reservation.TableSession);
     }
 }

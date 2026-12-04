@@ -91,7 +91,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         {
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
             await db.Database.EnsureCreatedAsync();
-            foreach (var role in new[] { "admin", "manager", "waiter", "cashier", "kitchen" })
+            foreach (var role in new[] { "admin", "manager", "waiter", "cashier", "kitchen", "customer" })
             {
                 db.Roles.Add(new Role
                 {
@@ -579,7 +579,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
 
     private async Task<ReservationDto> Pending(LocationIds location, DateTimeOffset? start = null, int partySize = 4)
     {
-        return await Read<ReservationDto>(await Send(HttpMethod.Post, "/api/reservations", null, new
+        return await Read<ReservationDto>(await Send(HttpMethod.Post, "/api/reservations", "customer", new
         {
             restaurantId = location.RestaurantId,
             requestedAreaId = location.AreaId,
