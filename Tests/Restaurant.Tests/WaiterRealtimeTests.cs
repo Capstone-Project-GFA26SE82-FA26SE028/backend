@@ -10,6 +10,7 @@ using Grpc.Core;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -50,9 +51,12 @@ public sealed class WaiterRealtimeTests
         Assert.Equal("session_opened", staffPublisher.Events[1].Action);
         Assert.Equal("session_cancelled", staffPublisher.Events[2].Action);
 
+        var customerPublisher = new RecordingCustomerReservationPublisher();
+        var customerId = Guid.NewGuid();
         var reservationController = new ReservationController(
-            new FakeReservationGrpcClient(restaurantId, reservationId, sessionId),
-            staffPublisher)
+            new FakeReservationGrpcClient(restaurantId, reservationId, sessionId, customerId),
+            staffPublisher,
+            customerPublisher)
         {
             ControllerContext = new ControllerContext
             {
@@ -74,6 +78,106 @@ public sealed class WaiterRealtimeTests
         Assert.Equal("reservations", staffPublisher.Events[3].Scope);
         Assert.Equal("created", staffPublisher.Events[3].Action);
         Assert.Equal("checked_in", staffPublisher.Events[4].Action);
+
+        Assert.Equal(2, customerPublisher.Events.Count);
+        Assert.Equal(customerId, customerPublisher.Events[0].CustomerUserId);
+        Assert.Equal("created", customerPublisher.Events[0].Action);
+        Assert.Equal("checked_in", customerPublisher.Events[1].Action);
+
+        await reservationController.Confirm(reservationId, new ConfirmReservationDto
+        {
+            TableIds = [tableId]
+        }, CancellationToken.None);
+        Assert.Equal(3, customerPublisher.Events.Count);
+        Assert.Equal("confirmed", customerPublisher.Events[2].Action);
+        Assert.Equal("Confirmed", customerPublisher.Events[2].Status);
+        Assert.Equal("VIP", customerPublisher.Events[2].AssignedAreaName);
+        Assert.Equal(["VIP-01"], customerPublisher.Events[2].AssignedTableCodes);
+    }
+
+    [Fact]
+    public async Task CustomerReservationRealtimePublisherSendsToCustomerUserGroup()
+    {
+        var customerId = Guid.NewGuid();
+        var restaurantId = Guid.NewGuid();
+        var reservationId = Guid.NewGuid();
+        var notificationHub = new RecordingNotificationHubContext();
+        var publisher = new CustomerReservationRealtimePublisher(
+            notificationHub,
+            NullLogger<CustomerReservationRealtimePublisher>.Instance);
+
+        await publisher.PublishReservationUpdatedAsync(new CustomerReservationRealtimeEvent
+        {
+            CustomerUserId = customerId,
+            RestaurantId = restaurantId,
+            ReservationId = reservationId,
+            RestaurantName = "Sen Viet",
+            Action = "confirmed",
+            Status = "Confirmed",
+            AssignedAreaName = "VIP",
+            AssignedTableCodes = ["VIP-01"]
+        }, CancellationToken.None);
+
+        Assert.Single(notificationHub.Sent);
+        Assert.Equal(NotificationHub.UserGroup(customerId), notificationHub.Sent[0].GroupName);
+        Assert.Equal("ReservationUpdated", notificationHub.Sent[0].Method);
+        var payload = Assert.IsType<CustomerReservationRealtimeEvent>(notificationHub.Sent[0].Args[0]);
+        Assert.Equal(reservationId, payload.ReservationId);
+        Assert.Equal("confirmed", payload.Action);
+    }
+
+    [Fact]
+    public async Task InternalReservationRealtimeEndpointRequiresServiceKeyAndBroadcastsToStaffAndCustomer()
+    {
+        const string validKey = "50d87dc2f5083002ee45abdc1167c83eaec09252f103b327b8ac2d1fbf29478b";
+        var staffPublisher = new RecordingStaffPublisher();
+        var customerPublisher = new RecordingCustomerReservationPublisher();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Notifications:ServiceKey"] = validKey
+            })
+            .Build();
+        var controller = new InternalReservationRealtimeController(staffPublisher, customerPublisher, config)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext()
+            }
+        };
+
+        var payload = new[]
+        {
+            new InternalReservationRealtimeRequest
+            {
+                ReservationId = Guid.NewGuid(),
+                RestaurantId = Guid.NewGuid(),
+                RestaurantName = "Sen Viet",
+                CustomerUserRef = Guid.NewGuid(),
+                Action = "expired",
+                Status = "Expired"
+            },
+            new InternalReservationRealtimeRequest
+            {
+                ReservationId = Guid.NewGuid(),
+                RestaurantId = Guid.NewGuid(),
+                RestaurantName = "Sen Viet",
+                CustomerUserRef = Guid.NewGuid(),
+                Action = "no_show",
+                Status = "NoShow"
+            }
+        };
+
+        var forbidden = await controller.Publish(payload, CancellationToken.None);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(forbidden).StatusCode);
+        Assert.Empty(staffPublisher.Events);
+        Assert.Empty(customerPublisher.Events);
+
+        controller.HttpContext.Request.Headers["x-notification-key"] = validKey;
+        var ok = await controller.Publish(payload, CancellationToken.None);
+        Assert.IsType<OkObjectResult>(ok);
+        Assert.Equal(["expired", "no_show"], staffPublisher.Events.Select(e => e.Action).ToArray());
+        Assert.Equal(["expired", "no_show"], customerPublisher.Events.Select(e => e.Action).ToArray());
     }
 
     [Fact]
@@ -201,12 +305,20 @@ public sealed class WaiterRealtimeTests
         }
     }
 
-    private sealed class FakeReservationGrpcClient(Guid restaurantId, Guid reservationId, Guid sessionId)
+    private sealed class FakeReservationGrpcClient(Guid restaurantId, Guid reservationId, Guid sessionId, Guid? customerId = null)
         : ReservationGrpc.ReservationGrpcClient
     {
         public override AsyncUnaryCall<ReservationInfo> CreateAsync(CreateReservationRequest request, CallOptions options)
         {
             return Wrap(Build("Pending"));
+        }
+
+        public override AsyncUnaryCall<ReservationInfo> ConfirmAsync(ConfirmReservationRequest request, CallOptions options)
+        {
+            var info = Build("Confirmed");
+            info.AssignedAreaName = "VIP";
+            info.AssignedTableCodes.Add("VIP-01");
+            return Wrap(info);
         }
 
         public override AsyncUnaryCall<ReservationInfo> CheckInAsync(ReservationIdRequest request, CallOptions options)
@@ -216,10 +328,11 @@ public sealed class WaiterRealtimeTests
 
         private ReservationInfo Build(string status)
         {
-            return new ReservationInfo
+            var info = new ReservationInfo
             {
                 ReservationId = reservationId.ToString(),
                 RestaurantId = restaurantId.ToString(),
+                RestaurantName = "Sen Viet",
                 ContactName = "A",
                 Phone = "0900000000",
                 PartySize = 4,
@@ -228,6 +341,12 @@ public sealed class WaiterRealtimeTests
                 Status = status,
                 TableSessionId = sessionId.ToString()
             };
+            if (customerId.HasValue)
+            {
+                info.CustomerUserRef = customerId.Value.ToString();
+            }
+
+            return info;
         }
 
         private static AsyncUnaryCall<T> Wrap<T>(T value)
@@ -286,6 +405,28 @@ public sealed class WaiterRealtimeTests
                 () => new Metadata(),
                 () => { });
         }
+    }
+
+    private sealed class RecordingCustomerReservationPublisher : ICustomerReservationRealtimePublisher
+    {
+        public List<CustomerReservationRealtimeEvent> Events { get; } = [];
+
+        public Task PublishReservationUpdatedAsync(CustomerReservationRealtimeEvent payload, CancellationToken ct)
+        {
+            Events.Add(payload);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingNotificationHubContext : IHubContext<NotificationHub>
+    {
+        private readonly RecordingHubClients _clients = new();
+
+        public List<(string GroupName, string Method, object?[] Args)> Sent => _clients.Sent;
+
+        public IHubClients Clients => _clients;
+
+        public IGroupManager Groups => throw new NotImplementedException();
     }
 
     private sealed class RecordingHubContext : IHubContext<RestaurantStaffHub>

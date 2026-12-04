@@ -81,6 +81,7 @@ services:
       TableTransfer__ServiceKey: ${TABLE_TRANSFER_SERVICE_KEY:-${JWT_SECRET_KEY}}
       ASPNETCORE_ENVIRONMENT: Docker
       Notifications__ServiceKey: ${NOTIFICATION_SERVICE_KEY:-${JWT_SECRET_KEY}}
+      Notifications__GatewayUrl: http://gateway:5000
       Cloudinary__CloudName: ${CLOUDINARY_CLOUD_NAME:-dworxzse0}
       Cloudinary__ApiKey: ${CLOUDINARY_API_KEY:?Set Cloudinary API key in external .env}
       Cloudinary__ApiSecret: ${CLOUDINARY_API_SECRET:?Set Cloudinary API secret in external .env}
@@ -179,6 +180,7 @@ services:
       TableTransfer__ServiceKey: ${TABLE_TRANSFER_SERVICE_KEY:-${JWT_SECRET_KEY}}
       ASPNETCORE_ENVIRONMENT: Docker
       Notifications__ServiceKey: ${NOTIFICATION_SERVICE_KEY:-${JWT_SECRET_KEY}}
+      Notifications__GatewayUrl: http://gateway:5000
       GrpcServices__Identity: http://identity:5001
       PaymentProviderConfiguration__WebhookBaseUrl: ${PAYOS_WEBHOOK_BASE_URL:-}
       PaymentProviderConfiguration__KeyDirectory: /app/App_Data/payment-keys

@@ -124,7 +124,8 @@ public sealed class ReservationRepository(RestaurantDbContext db) : IReservation
         var source = db.Database.IsSqlServer()
             ? db.Reservations.FromSqlInterpolated($"SELECT * FROM [Reservation] WITH (UPDLOCK, HOLDLOCK) WHERE [ReservationId] = {id}")
             : db.Reservations.Where(reservation => reservation.ReservationId == id);
-        return source.Include(reservation => reservation.TableSession)
+        return source.Include(reservation => reservation.Restaurant)
+            .Include(reservation => reservation.TableSession)
             .Include(reservation => reservation.Tables).ThenInclude(table => table.Area).SingleOrDefaultAsync(ct);
     }
 
