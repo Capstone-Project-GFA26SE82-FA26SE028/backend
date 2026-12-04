@@ -30,13 +30,23 @@ public sealed class MenuAccess(
         return ReadAsync(null, null, true, cancellationToken);
     }
 
+    public Task RequirePublicOnlineReadAsync(Guid restaurantId, CancellationToken cancellationToken)
+    {
+        if (restaurantId == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Vui lòng cung cấp nhà hàng."));
+        }
+
+        return ReadAsync(null, null, true, cancellationToken, allowAnonymous: true);
+    }
+
     public Task RequireTakeawayValidationAsync(Guid restaurantId, CancellationToken cancellationToken)
     {
         return ReadAsync(null, null, true, cancellationToken, restaurantId);
     }
 
     private async Task ReadAsync(Guid? tableSessionId, string? guestToken, bool online, CancellationToken cancellationToken,
-        Guid? takeawayValidationRestaurantId = null)
+        Guid? takeawayValidationRestaurantId = null, bool allowAnonymous = false)
     {
         var deadline = DateTime.UtcNow.AddSeconds(settings.Value.IdentityTimeoutSeconds);
         if (tableSessionId.HasValue)
@@ -62,6 +72,11 @@ public sealed class MenuAccess(
         var authorization = httpContextAccessor.HttpContext?.Request.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(authorization))
         {
+            if (allowAnonymous)
+            {
+                return;
+            }
+
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Yêu cầu xác thực tài khoản."));
         }
 

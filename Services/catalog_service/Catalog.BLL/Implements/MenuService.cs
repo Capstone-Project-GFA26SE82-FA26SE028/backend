@@ -21,7 +21,14 @@ public sealed class MenuService(
     {
         if (query.RestaurantId.HasValue)
         {
-            await access.RequireOnlineReadAsync(query.RestaurantId.Value, cancellationToken);
+            if (string.Equals(query.Channel, "Takeaway", StringComparison.Ordinal))
+            {
+                await access.RequirePublicOnlineReadAsync(query.RestaurantId.Value, cancellationToken);
+            }
+            else
+            {
+                await access.RequireOnlineReadAsync(query.RestaurantId.Value, cancellationToken);
+            }
         }
         else
         {

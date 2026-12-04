@@ -238,6 +238,31 @@ public sealed class MenuFlowTests
         Assert.Equal(HttpStatusCode.BadRequest, (await app.Client.GetAsync("/api/menu?" + query)).StatusCode);
     }
 
+    [Fact]
+    public async Task Menu_TakeawayAllowsAnonymousReadWhileKeepingDineInProtected()
+    {
+        using var app = await ItemTestApplication.Create();
+        var restaurant = Guid.NewGuid();
+        var itemId = await SeedItem(app);
+        await using (var db = app.OpenDatabase())
+        {
+            var item = await db.Items.FindAsync(itemId);
+            item!.RestaurantRef = restaurant;
+            await db.SaveChangesAsync();
+        }
+
+        app.Client.DefaultRequestHeaders.Authorization = null;
+        var takeaway = await Result(app, $"/api/menu?restaurantId={restaurant}&channel=Takeaway");
+        Assert.Equal(itemId, Assert.Single(takeaway.GetProperty("items").EnumerateArray()).GetProperty("itemId").GetGuid());
+
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await app.Client.GetAsync($"/api/menu?restaurantId={restaurant}&channel=DineIn")).StatusCode);
+
+        app.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "cashier");
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await app.Client.GetAsync($"/api/menu?restaurantId={restaurant}&channel=Takeaway")).StatusCode);
+    }
+
     private static async Task<JsonElement> Result(ItemTestApplication app, string url)
     {
         var response = await app.Client.GetAsync(url);
