@@ -11,7 +11,8 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [Route("api/reservations")]
 public sealed class ReservationController(
     ReservationGrpc.ReservationGrpcClient client,
-    IRestaurantStaffRealtimePublisher staffRealtimePublisher) : ReservationControllerBase
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher,
+    ICustomerReservationRealtimePublisher? customerRealtimePublisher = null) : ReservationControllerBase
 {
     [HttpPost("{id}/reject")]
     [RequireBearerToken]
@@ -91,14 +92,7 @@ public sealed class ReservationController(
     private async Task<ReservationDto> PublishAndMapAsync(ReservationInfo reservation, string action, CancellationToken ct)
     {
         var dto = Map(reservation);
-        await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
-        {
-            RestaurantId = dto.RestaurantId,
-            Scope = "reservations",
-            Action = action,
-            ReservationId = dto.ReservationId,
-            TableSessionId = dto.TableSessionId
-        }, ct);
+        await PublishRealtimeAsync(staffRealtimePublisher, customerRealtimePublisher, dto, action, ct);
         return dto;
     }
 

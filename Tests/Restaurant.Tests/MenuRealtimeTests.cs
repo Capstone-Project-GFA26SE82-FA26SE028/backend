@@ -27,12 +27,14 @@ public sealed class MenuRealtimeTests
         var staffHub = new RecordingHubContext<RestaurantStaffHub>();
         var sessionHub = new RecordingHubContext<TableSessionHub>();
         var notificationHub = new RecordingHubContext<NotificationHub>();
+        var publicMenuHub = new RecordingHubContext<PublicMenuHub>();
 
         var publisher = new MenuRealtimePublisher(
             staffHub,
             sessionHub,
             notificationHub,
-            NullLogger<MenuRealtimePublisher>.Instance);
+            NullLogger<MenuRealtimePublisher>.Instance,
+            publicMenuHub);
 
         await publisher.PublishMenuUpdatedAsync(new MenuRealtimeEvent
         {
@@ -53,6 +55,10 @@ public sealed class MenuRealtimeTests
         Assert.Single(notificationHub.Sent);
         Assert.Equal(NotificationHub.RestaurantMenuGroup(restaurantId), notificationHub.Sent[0].Group);
         Assert.Equal("MenuUpdated", notificationHub.Sent[0].Method);
+
+        Assert.Single(publicMenuHub.Sent);
+        Assert.Equal(PublicMenuHub.RestaurantMenuGroup(restaurantId), publicMenuHub.Sent[0].Group);
+        Assert.Equal("MenuUpdated", publicMenuHub.Sent[0].Method);
     }
 
     [Fact]
@@ -105,6 +111,27 @@ public sealed class MenuRealtimeTests
         Assert.Equal(("conn-1", NotificationHub.RestaurantMenuGroup(restaurantId)), groups.Added[0]);
         Assert.Single(groups.Removed);
         Assert.Equal(("conn-1", NotificationHub.RestaurantMenuGroup(restaurantId)), groups.Removed[0]);
+    }
+
+    [Fact]
+    public async Task PublicMenuHubJoinsAndLeavesRestaurantMenuGroupWithoutAuth()
+    {
+        var restaurantId = Guid.NewGuid();
+        var httpContext = new DefaultHttpContext();
+        var groups = new FakeGroupManager();
+        var hub = new PublicMenuHub
+        {
+            Context = new FakeHubCallerContext(httpContext),
+            Groups = groups
+        };
+
+        await hub.JoinRestaurantMenu(restaurantId);
+        await hub.LeaveRestaurantMenu(restaurantId);
+
+        Assert.Single(groups.Added);
+        Assert.Equal(("conn-1", PublicMenuHub.RestaurantMenuGroup(restaurantId)), groups.Added[0]);
+        Assert.Single(groups.Removed);
+        Assert.Equal(("conn-1", PublicMenuHub.RestaurantMenuGroup(restaurantId)), groups.Removed[0]);
     }
 
     [Fact]

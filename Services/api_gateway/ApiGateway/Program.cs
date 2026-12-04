@@ -121,6 +121,7 @@ builder.Services.AddSingleton<ApiGateway.Realtime.INotificationRealtimePublisher
 builder.Services.AddSingleton<ApiGateway.Realtime.IKitchenRealtimePublisher, ApiGateway.Realtime.KitchenRealtimePublisher>();
 builder.Services.AddSingleton<ApiGateway.Realtime.IRestaurantStaffRealtimePublisher, ApiGateway.Realtime.RestaurantStaffRealtimePublisher>();
 builder.Services.AddSingleton<ApiGateway.Realtime.ITakeawayRealtimePublisher, ApiGateway.Realtime.TakeawayRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.ICustomerReservationRealtimePublisher, ApiGateway.Realtime.CustomerReservationRealtimePublisher>();
 builder.Services.AddSingleton<ApiGateway.Realtime.IMenuRealtimePublisher, ApiGateway.Realtime.MenuRealtimePublisher>();
 builder.Services.AddSingleton<ApiGateway.Realtime.IPlatformRealtimePublisher, ApiGateway.Realtime.PlatformRealtimePublisher>();
 builder.Services.AddScoped<ApiGateway.Realtime.IRestaurantStaffScopeResolver, ApiGateway.Realtime.RestaurantStaffScopeResolver>();
@@ -305,6 +306,7 @@ app.UseCors("AllowReactApp");
 app.MapControllers();
 app.MapHub<ApiGateway.Realtime.TableSessionHub>("/api/hubs/table-session");
 app.MapHub<ApiGateway.Realtime.NotificationHub>("/api/hubs/notifications");
+app.MapHub<ApiGateway.Realtime.PublicMenuHub>("/api/hubs/public-menu");
 app.MapHub<ApiGateway.Realtime.RestaurantStaffHub>("/api/hubs/restaurant-staff");
 
 app.MapGet("/api/identity/ping", async (

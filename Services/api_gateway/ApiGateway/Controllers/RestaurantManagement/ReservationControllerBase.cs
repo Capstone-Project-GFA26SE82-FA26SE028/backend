@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Restaurant;
+using ApiGateway.Realtime;
 using Backend.Contracts.Restaurant;
 using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
@@ -9,6 +10,38 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 
 public abstract class ReservationControllerBase : ControllerBase
 {
+    internal static async Task PublishRealtimeAsync(
+        IRestaurantStaffRealtimePublisher staffRealtimePublisher,
+        ICustomerReservationRealtimePublisher? customerRealtimePublisher,
+        ReservationDto dto,
+        string action,
+        CancellationToken ct)
+    {
+        await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+        {
+            RestaurantId = dto.RestaurantId,
+            Scope = "reservations",
+            Action = action,
+            ReservationId = dto.ReservationId,
+            TableSessionId = dto.TableSessionId
+        }, ct);
+        if (customerRealtimePublisher is not null
+            && dto.CustomerUserRef is Guid customerUserId
+            && customerUserId != Guid.Empty)
+        {
+            await customerRealtimePublisher.PublishReservationUpdatedAsync(new CustomerReservationRealtimeEvent
+            {
+                CustomerUserId = customerUserId,
+                RestaurantId = dto.RestaurantId,
+                ReservationId = dto.ReservationId,
+                RestaurantName = dto.RestaurantName,
+                Action = action,
+                Status = dto.Status,
+                AssignedAreaName = dto.AssignedAreaName,
+                AssignedTableCodes = dto.AssignedTableCodes
+            }, ct);
+        }
+    }
     internal static ReservationDto Map(ReservationInfo reservation)
     {
         return new ReservationDto
