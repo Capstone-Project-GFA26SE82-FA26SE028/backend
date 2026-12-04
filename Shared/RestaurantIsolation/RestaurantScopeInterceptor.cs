@@ -56,6 +56,18 @@ public sealed class RestaurantScopeInterceptor(RestaurantAccessGrpc.RestaurantAc
         }
 
         var guestToken = access is null ? Text(message, "guest_token") : Text(access, "guest_token");
+        var authorization = context.RequestHeaders.GetValue("authorization");
+        if (method == "/catalog.MenuGrpc/GetAll"
+            && string.IsNullOrWhiteSpace(authorization)
+            && string.IsNullOrEmpty(session)
+            && string.IsNullOrEmpty(guestToken)
+            && string.Equals(Text(message, "channel"), "Takeaway", StringComparison.Ordinal)
+            && Guid.TryParse(explicitRestaurant, out var publicRestaurantId)
+            && publicRestaurantId != Guid.Empty)
+        {
+            return await ContinueWithScopeAsync(publicRestaurantId, request, context, continuation);
+        }
+
         var phoneLookup = method == "/customer.CustomerGrpc/GetByPhone";
         if (phoneLookup && (session.Length > 0 || guestToken.Length > 0)
             && (session.Length == 0 || guestToken.Length == 0))
@@ -73,7 +85,6 @@ public sealed class RestaurantScopeInterceptor(RestaurantAccessGrpc.RestaurantAc
             || (phoneLookup && session.Length > 0 && guestToken.Length > 0);
 
         var headers = new Metadata();
-        var authorization = context.RequestHeaders.GetValue("authorization");
         if (!string.IsNullOrEmpty(authorization))
         {
             headers.Add("authorization", authorization);
@@ -91,6 +102,14 @@ public sealed class RestaurantScopeInterceptor(RestaurantAccessGrpc.RestaurantAc
             throw new RpcException(new Status(StatusCode.Unavailable, "Không thể xác minh nhà hàng."));
         }
 
+        return await ContinueWithScopeAsync(restaurantId, request, context, continuation);
+    }
+
+    private async Task<TResponse> ContinueWithScopeAsync<TRequest, TResponse>(Guid restaurantId, TRequest request,
+        ServerCallContext context, UnaryServerMethod<TRequest, TResponse> continuation)
+        where TRequest : class
+        where TResponse : class
+    {
         scope.Select(restaurantId);
         // Forward only the server-verified scope to downstream services.
         http.HttpContext!.Request.Headers["x-restaurant-id"] = restaurantId.ToString();

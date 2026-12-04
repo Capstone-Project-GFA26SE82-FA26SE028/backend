@@ -263,6 +263,100 @@ public sealed class MenuFlowTests
             (await app.Client.GetAsync($"/api/menu?restaurantId={restaurant}&channel=Takeaway")).StatusCode);
     }
 
+    [Fact]
+    public async Task ScopeInterceptor_AllowsAnonymousPublicTakeawayMenuWithoutToken()
+    {
+        var restaurantId = Guid.NewGuid();
+        var scope = new Shared.Persistence.RestaurantIsolation.RestaurantDataScope();
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var http = new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = httpContext };
+        var interceptor = new RestaurantIsolation.RestaurantScopeInterceptor(
+            new Backend.Contracts.Restaurant.RestaurantAccessGrpc.RestaurantAccessGrpcClient(new UnauthenticatedScopeInvoker()),
+            scope,
+            http);
+
+        var takeawayRequest = new Backend.Contracts.Catalog.MenuListRequest
+        {
+            RestaurantId = restaurantId.ToString(),
+            Channel = "Takeaway",
+            Page = 1,
+            PageSize = 10
+        };
+        var reply = await interceptor.UnaryServerHandler(
+            takeawayRequest,
+            new InterceptorCallContext("/catalog.MenuGrpc/GetAll", new Grpc.Core.Metadata()),
+            (_, _) => Task.FromResult(new Backend.Contracts.Catalog.MenuListReply { StatusCode = 200, IsSuccess = true }));
+
+        Assert.Equal(200, reply.StatusCode);
+        Assert.Equal(restaurantId, scope.RestaurantId);
+        Assert.Equal(restaurantId.ToString(), httpContext.Request.Headers["x-restaurant-id"].ToString());
+
+        var dineInError = await Assert.ThrowsAsync<Grpc.Core.RpcException>(() => interceptor.UnaryServerHandler(
+            new Backend.Contracts.Catalog.MenuListRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                Channel = "DineIn",
+                Page = 1,
+                PageSize = 10
+            },
+            new InterceptorCallContext("/catalog.MenuGrpc/GetAll", new Grpc.Core.Metadata()),
+            (_, _) => Task.FromResult(new Backend.Contracts.Catalog.MenuListReply())));
+        Assert.Equal(Grpc.Core.StatusCode.Unauthenticated, dineInError.StatusCode);
+
+        var authHeaders = new Grpc.Core.Metadata { { "authorization", "Bearer invalid" } };
+        var authError = await Assert.ThrowsAsync<Grpc.Core.RpcException>(() => interceptor.UnaryServerHandler(
+            takeawayRequest,
+            new InterceptorCallContext("/catalog.MenuGrpc/GetAll", authHeaders),
+            (_, _) => Task.FromResult(new Backend.Contracts.Catalog.MenuListReply())));
+        Assert.Equal(Grpc.Core.StatusCode.Unauthenticated, authError.StatusCode);
+    }
+
+    private sealed class UnauthenticatedScopeInvoker : Grpc.Core.CallInvoker
+    {
+        public override Grpc.Core.AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(
+            Grpc.Core.Method<TRequest, TResponse> method, string? host, Grpc.Core.CallOptions options, TRequest request)
+        {
+            return new Grpc.Core.AsyncUnaryCall<TResponse>(
+                Task.FromException<TResponse>(new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unauthenticated, "Unauthenticated"))),
+                Task.FromResult(new Grpc.Core.Metadata()),
+                () => Grpc.Core.Status.DefaultSuccess,
+                () => new Grpc.Core.Metadata(),
+                () => { });
+        }
+
+        public override TResponse BlockingUnaryCall<TRequest, TResponse>(
+            Grpc.Core.Method<TRequest, TResponse> method, string? host, Grpc.Core.CallOptions options, TRequest request)
+            => throw new NotSupportedException();
+
+        public override Grpc.Core.AsyncClientStreamingCall<TRequest, TResponse> AsyncClientStreamingCall<TRequest, TResponse>(
+            Grpc.Core.Method<TRequest, TResponse> method, string? host, Grpc.Core.CallOptions options)
+            => throw new NotSupportedException();
+
+        public override Grpc.Core.AsyncDuplexStreamingCall<TRequest, TResponse> AsyncDuplexStreamingCall<TRequest, TResponse>(
+            Grpc.Core.Method<TRequest, TResponse> method, string? host, Grpc.Core.CallOptions options)
+            => throw new NotSupportedException();
+
+        public override Grpc.Core.AsyncServerStreamingCall<TResponse> AsyncServerStreamingCall<TRequest, TResponse>(
+            Grpc.Core.Method<TRequest, TResponse> method, string? host, Grpc.Core.CallOptions options, TRequest request)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class InterceptorCallContext(string method, Grpc.Core.Metadata requestHeaders) : Grpc.Core.ServerCallContext
+    {
+        protected override string MethodCore => method;
+        protected override string HostCore => "localhost";
+        protected override string PeerCore => "localhost";
+        protected override DateTime DeadlineCore => DateTime.UtcNow.AddMinutes(1);
+        protected override Grpc.Core.Metadata RequestHeadersCore => requestHeaders;
+        protected override CancellationToken CancellationTokenCore => CancellationToken.None;
+        protected override Grpc.Core.Metadata ResponseTrailersCore { get; } = new();
+        protected override Grpc.Core.Status StatusCore { get; set; }
+        protected override Grpc.Core.WriteOptions? WriteOptionsCore { get; set; }
+        protected override Grpc.Core.AuthContext AuthContextCore => new(null, new Dictionary<string, List<Grpc.Core.AuthProperty>>());
+        protected override Grpc.Core.ContextPropagationToken CreatePropagationTokenCore(Grpc.Core.ContextPropagationOptions? options) => throw new NotSupportedException();
+        protected override Task WriteResponseHeadersAsyncCore(Grpc.Core.Metadata responseHeaders) => Task.CompletedTask;
+    }
+
     private static async Task<JsonElement> Result(ItemTestApplication app, string url)
     {
         var response = await app.Client.GetAsync(url);
