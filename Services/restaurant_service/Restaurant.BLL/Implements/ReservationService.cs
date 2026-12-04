@@ -229,11 +229,55 @@ public sealed class ReservationService(
             var actorId = await access.RequireMutationAsync(reservation.RestaurantId, ct);
             RequireConfirmed(reservation);
             RequireChangeDeadline(reservation);
-            reservation.Status = ReservationStatuses.Cancelled;
-            reservation.CancelledAt = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
-            reservation.CancelledByRef = actorId;
-            return Map(reservation);
+            return ApplyCancellation(reservation, actorId);
         }, ct);
+    }
+
+    public async Task<ReservationDto> CancelByCustomer(Guid id, CancellationToken ct)
+    {
+        if (id == Guid.Empty)
+        {
+            throw new ManagementException(400, "Mã đặt bàn không hợp lệ hoặc bị trống.");
+        }
+
+        var customerId = await access.RequireCustomerAsync(ct);
+        ReservationRules.Configuration(settings.Value);
+        var result = await transaction.ExecuteAsync(async () =>
+        {
+            var reservation = await reservations.LockAsync(id, ct)
+                ?? throw new ManagementException(404, "Không tìm thấy thông tin đặt bàn.");
+            if (reservation.CustomerUserRef != customerId)
+            {
+                throw new ManagementException(403, "Bạn không có quyền hủy yêu cầu đặt bàn này.");
+            }
+
+            if (reservation.Status is not (ReservationStatuses.Pending or ReservationStatuses.Confirmed))
+            {
+                throw new ManagementException(409, "Chỉ có thể hủy đặt bàn đang ở trạng thái Chờ xác nhận hoặc Đã xác nhận.");
+            }
+
+            if (clock.GetUtcNow().UtcDateTime > reservation.StartAt.AddMinutes(-settings.Value.MinimumAdvanceMinutes))
+            {
+                if (reservation.Status == ReservationStatuses.Pending)
+                {
+                    reservation.Status = ReservationStatuses.Expired;
+                    return (ReservationDto?)null;
+                }
+
+                throw new ManagementException(409, "Chỉ có thể hủy đặt bàn trước giờ bắt đầu ít nhất 30 phút.");
+            }
+
+            return ApplyCancellation(reservation, customerId);
+        }, ct);
+        return result ?? throw new ManagementException(409, "Đã quá hạn xử lý đặt bàn. Yêu cầu đã hết hạn (Expired).");
+    }
+
+    private ReservationDto ApplyCancellation(Reservation reservation, Guid actorId)
+    {
+        reservation.Status = ReservationStatuses.Cancelled;
+        reservation.CancelledAt = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
+        reservation.CancelledByRef = actorId;
+        return Map(reservation);
     }
 
     public async Task<ReservationDto> Update(Guid id, UpdateReservationDto request, CancellationToken ct)

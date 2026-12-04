@@ -282,6 +282,7 @@ service ReservationGrpc {
   rpc Confirm(ConfirmReservationRequest) returns (ReservationInfo);
   rpc CheckIn(ReservationIdRequest) returns (ReservationInfo);
   rpc Cancel(ReservationIdRequest) returns (ReservationInfo);
+  rpc CancelByCustomer(ReservationIdRequest) returns (ReservationInfo);
   rpc Update(UpdateReservationRequest) returns (ReservationInfo);
   rpc Create(CreateReservationRequest) returns (ReservationInfo);
   rpc GetAll(ReservationListRequest) returns (ReservationPage);

@@ -23,6 +23,11 @@ public sealed class ReservationGrpcService(IReservationService service) : Reserv
         return Map(await service.Cancel(ParseId(request.ReservationId), context.CancellationToken));
     }
 
+    public override async Task<ReservationInfo> CancelByCustomer(ReservationIdRequest request, ServerCallContext context)
+    {
+        return Map(await service.CancelByCustomer(ParseId(request.ReservationId), context.CancellationToken));
+    }
+
     public override async Task<ReservationInfo> Update(UpdateReservationRequest request, ServerCallContext context)
     {
         return Map(await service.Update(ParseId(request.ReservationId), new UpdateReservationDto

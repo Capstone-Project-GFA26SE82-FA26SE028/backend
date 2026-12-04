@@ -10,6 +10,8 @@ public interface IReservationService
 
     Task<ReservationDto> Cancel(Guid id, CancellationToken ct);
 
+    Task<ReservationDto> CancelByCustomer(Guid id, CancellationToken ct);
+
     Task<ReservationDto> Update(Guid id, UpdateReservationDto request, CancellationToken ct);
 
     Task<ReservationDto> Confirm(Guid id, ConfirmReservationDto request, CancellationToken ct);

@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Restaurant;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +10,10 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [ApiController]
 [Route("api/customers/me/reservations")]
 [RequireBearerToken]
-public sealed class MyReservationController(ReservationGrpc.ReservationGrpcClient client)
+public sealed class MyReservationController(
+    ReservationGrpc.ReservationGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    ICustomerReservationRealtimePublisher? customerRealtimePublisher = null)
     : ReservationControllerBase
 {
     [HttpGet]
@@ -40,5 +44,23 @@ public sealed class MyReservationController(ReservationGrpc.ReservationGrpcClien
                 PageSize = reply.PageSize
             };
         }, ct, "Lấy danh sách đặt bàn của tôi thành công.");
+    }
+
+    [HttpPost("{id:guid}/cancel")]
+    public Task<IActionResult> Cancel(Guid id, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var dto = Map(await client.CancelByCustomerAsync(new ReservationIdRequest
+            {
+                ReservationId = id.ToString()
+            }, Options(ct)));
+            if (staffRealtimePublisher is not null)
+            {
+                await PublishRealtimeAsync(staffRealtimePublisher, customerRealtimePublisher, dto, "cancelled", ct);
+            }
+
+            return dto;
+        }, ct, "Đã hủy yêu cầu đặt bàn thành công.");
     }
 }
