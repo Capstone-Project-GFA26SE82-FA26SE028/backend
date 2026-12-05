@@ -336,5 +336,52 @@ public sealed class CustomerLoyaltyTests
 
         Assert.Equal(400, ex.StatusCode);
     }
+
+    [Fact]
+    public async Task GetAllByRestaurant_FiltersAndPaginatesMembers()
+    {
+        using var fixture = new CustomerTestFixture();
+        var restaurantId = Guid.NewGuid();
+
+        var c1 = await fixture.LoyaltyService.GetOrCreate(new CreateCustomerDTO
+        {
+            PhoneNumber = "0911111111",
+            CustomerName = "Nguyễn An"
+        }, default);
+        await fixture.LoyaltyService.EarnPoints(new LoyaltyEarnRequestDTO
+        {
+            CustomerId = c1.CustomerId,
+            BillId = Guid.NewGuid(),
+            FinalAmount = 350000m
+        }, default);
+
+        await fixture.LoyaltyService.GetOrCreate(new CreateCustomerDTO
+        {
+            PhoneNumber = "0922222222",
+            CustomerName = "Trần Bình"
+        }, default);
+
+        var (all, total) = await fixture.LoyaltyService.GetAllByRestaurant(restaurantId, 1, 10, null, default);
+        Assert.Equal(2, total);
+        Assert.Equal(2, all.Count);
+
+        var (filtered, filteredTotal) = await fixture.LoyaltyService.GetAllByRestaurant(restaurantId, 1, 10, "0911", default);
+        Assert.Equal(1, filteredTotal);
+        var match = Assert.Single(filtered);
+        Assert.Equal("Nguyễn An", match.CustomerName);
+        Assert.Equal(3, match.AvailablePoints);
+    }
+
+    [Fact]
+    public async Task GetAllByRestaurant_DeniedRole_Throws403()
+    {
+        using var fixture = new CustomerTestFixture();
+        fixture.ManagerAccess.DenyMemberRead = true;
+
+        var ex = await Assert.ThrowsAsync<CustomerException>(() =>
+            fixture.LoyaltyService.GetAllByRestaurant(Guid.NewGuid(), 1, 10, null, default));
+
+        Assert.Equal(403, ex.StatusCode);
+    }
 }
 

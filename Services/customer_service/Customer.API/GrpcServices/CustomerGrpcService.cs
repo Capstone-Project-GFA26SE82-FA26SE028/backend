@@ -20,6 +20,12 @@ public sealed class CustomerGrpcService(
     {
         try
         {
+            if (!scope.RestaurantId.HasValue && request.HasRestaurantId
+                && Guid.TryParse(request.RestaurantId, out var restaurantId) && restaurantId != Guid.Empty)
+            {
+                scope.Select(restaurantId);
+            }
+
             var customer = await service.GetOrCreate(new CreateCustomerDTO
             {
                 PhoneNumber = request.Phone,
@@ -59,6 +65,16 @@ public sealed class CustomerGrpcService(
             if (!Guid.TryParse(request.CustomerId, out var id))
             {
                 throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã khách hàng không hợp lệ."));
+            }
+
+            if (!scope.RestaurantId.HasValue && request.HasRestaurantId
+                && Guid.TryParse(request.RestaurantId, out var restaurantId) && restaurantId != Guid.Empty)
+            {
+                scope.Select(restaurantId);
+            }
+            else
+            {
+                await SelectCustomerScopeAsync(id, context);
             }
 
             var customer = await service.GetById(id, context.CancellationToken);
@@ -342,6 +358,54 @@ public sealed class CustomerGrpcService(
             }, context.CancellationToken);
 
             return CustomerMapping.Map(policy);
+        }
+        catch (CustomerException ex)
+        {
+            throw new RpcException(new Status(MapStatusCode(ex.StatusCode), ex.Message));
+        }
+    }
+
+    public override async Task<CustomerListReply> GetRestaurantCustomers(CustomerListRequest request, ServerCallContext context)
+    {
+        try
+        {
+            if (!Guid.TryParse(request.RestaurantId, out var restaurantId) || restaurantId == Guid.Empty)
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã nhà hàng không hợp lệ."));
+            }
+
+            var headerRestaurantId = ReadRestaurantHeader(context);
+            if (headerRestaurantId.HasValue && headerRestaurantId.Value != restaurantId)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Mã nhà hàng không khớp với phiên đang thao tác."));
+            }
+
+            if (!scope.RestaurantId.HasValue)
+            {
+                scope.Select(restaurantId);
+            }
+            else if (scope.RestaurantId.Value != restaurantId)
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Mã nhà hàng không khớp với phiên đang thao tác."));
+            }
+
+            var page = request.Page <= 0 ? 1 : request.Page;
+            var pageSize = request.PageSize <= 0 ? 20 : request.PageSize;
+            var (items, total) = await service.GetAllByRestaurant(
+                restaurantId,
+                page,
+                pageSize,
+                request.HasKeyword ? request.Keyword : null,
+                context.CancellationToken);
+
+            var reply = new CustomerListReply
+            {
+                TotalCount = total,
+                Page = page,
+                PageSize = pageSize
+            };
+            reply.Items.AddRange(items.Select(CustomerMapping.Map));
+            return reply;
         }
         catch (CustomerException ex)
         {
