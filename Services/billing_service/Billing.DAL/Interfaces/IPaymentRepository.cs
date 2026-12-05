@@ -23,4 +23,5 @@ public interface IPaymentRepository : IGenericRepository<Payment>
     Task<IReadOnlyList<Payment>> GetByPayOsRequestKeyAsync(string key, CancellationToken ct);
     Task<Payment?> GetByKeyAsync(string key, CancellationToken ct);
     Task<Payment?> GetDetailsAsync(Guid id, CancellationToken ct);
+    Task<IReadOnlyList<Payment>> GetRestaurantPaymentsAsync(IReadOnlyList<Guid>? restaurantIds, Guid? restaurantId, CancellationToken ct);
 }

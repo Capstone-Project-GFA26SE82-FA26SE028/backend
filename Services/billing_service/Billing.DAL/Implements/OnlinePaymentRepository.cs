@@ -25,6 +25,25 @@ public sealed class OnlinePaymentRepository(BillingDbContext db) : IOnlinePaymen
             .OrderBy(value => value.ExpiresAt).Select(value => value.OrderId).Take(100).ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<OnlinePayment>> GetByRestaurantAsync(
+        IReadOnlyList<Guid>? restaurantIds,
+        Guid? restaurantId,
+        CancellationToken ct)
+    {
+        var query = db.OnlinePayments.AsNoTracking().AsQueryable();
+        if (restaurantIds is not null)
+        {
+            query = query.Where(value => restaurantIds.Contains(value.RestaurantId));
+        }
+
+        if (restaurantId.HasValue)
+        {
+            query = query.Where(value => value.RestaurantId == restaurantId.Value);
+        }
+
+        return await query.ToListAsync(ct);
+    }
+
     public void Create(OnlinePayment payment)
     {
         db.OnlinePayments.Add(payment);

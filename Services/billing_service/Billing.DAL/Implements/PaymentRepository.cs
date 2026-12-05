@@ -58,6 +58,30 @@ public sealed class PaymentRepository(BillingDbContext db)
         return Details().SingleOrDefaultAsync(payment => payment.PaymentId == id, ct);
     }
 
+    public async Task<IReadOnlyList<Payment>> GetRestaurantPaymentsAsync(
+        IReadOnlyList<Guid>? restaurantIds,
+        Guid? restaurantId,
+        CancellationToken ct)
+    {
+        var query = _context.Payments.AsNoTrackingWithIdentityResolution()
+            .Include(payment => payment.Bill).ThenInclude(bill => bill.BillLines)
+            .Include(payment => payment.CashShift)
+            .Include(payment => payment.CashHandover)
+            .AsQueryable();
+
+        if (restaurantIds is not null)
+        {
+            query = query.Where(payment => restaurantIds.Contains(payment.Bill.RestaurantId));
+        }
+
+        if (restaurantId.HasValue)
+        {
+            query = query.Where(payment => payment.Bill.RestaurantId == restaurantId.Value);
+        }
+
+        return await query.AsSplitQuery().ToListAsync(ct);
+    }
+
     public async Task<IReadOnlyDictionary<Guid, int>> GetBillPaymentCountsAsync(Guid shiftId, CancellationToken ct, Expression<Func<Payment, bool>>? include = null)
     {
         var billIds = _context.Payments.Where(value => value.CashShiftId == shiftId).Select(value => value.BillId);

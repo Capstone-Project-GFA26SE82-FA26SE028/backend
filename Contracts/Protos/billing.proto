@@ -98,6 +98,54 @@ import "google/protobuf/empty.proto";
 service PaymentGrpc {
   rpc PayCash(PayCashRequest) returns (CashPaymentReply);
   rpc GetById(PaymentIdRequest) returns (PaymentInfo);
+  rpc GetAll(PaymentListRequest) returns (PaymentListPage);
+}
+message PaymentListRequest {
+  optional string restaurant_id = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+  optional string search = 4;
+  optional string method_code = 5;
+  optional string status = 6;
+  optional string from = 7;
+  optional string to = 8;
+}
+message PaymentListItemInfo {
+  string id = 1;
+  optional string bill_id = 2;
+  optional string bill_number = 3;
+  string restaurant_id = 4;
+  string channel = 5;
+  string table_label = 6;
+  string method_code = 7;
+  string status = 8;
+  string raw_status = 9;
+  string currency = 10;
+  string amount = 11;
+  string created_at = 12;
+  optional string paid_at = 13;
+  optional string cashier_user_ref = 14;
+  optional string cashier_name = 15;
+  optional string shift_label = 16;
+  optional string reference = 17;
+  optional string cash_received = 18;
+  optional string change_amount = 19;
+  optional string note = 20;
+}
+message PaymentListSummaryInfo {
+  string total_paid_amount = 1;
+  int32 paid_count = 2;
+  string cash_paid_amount = 3;
+  string bank_transfer_paid_amount = 4;
+  string pending_amount = 5;
+  int32 pending_count = 6;
+}
+message PaymentListPage {
+  repeated PaymentListItemInfo items = 1;
+  int32 total_count = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+  PaymentListSummaryInfo summary = 5;
 }
 message PayCashRequest {
   string bill_id = 1;
