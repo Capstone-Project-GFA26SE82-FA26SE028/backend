@@ -13,7 +13,8 @@ namespace Billing.BLL.Implements;
 
 public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepository repository,
     IUnitOfWork work, IBillingAccess access, RestaurantDataScope scope, IPaymentProviderSecrets secrets,
-    IOptions<PaymentProviderConfigurationSettings> settings, IPayOsTestClient testClient) : IPaymentProviderConfigService
+    IOptions<PaymentProviderConfigurationSettings> settings, IPayOsTestClient testClient,
+    IOptionsMonitor<PayOsSettings>? payOsDefaults = null) : IPaymentProviderConfigService
 {
     public async Task<PayOsConfigurationDTO> GetById(Guid restaurantId, CancellationToken ct)
     {
@@ -24,16 +25,19 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
     public async Task<PayOsConfigurationDTO> Update(Guid restaurantId, SavePayOsConfigurationDTO request, CancellationToken ct)
     {
         await Authorize(restaurantId, ct);
+        var defaults = payOsDefaults?.CurrentValue ?? new PayOsSettings();
         var returnUrl = string.IsNullOrWhiteSpace(request.ReturnUrl)
-            ? "http://localhost:5173/payment/success"
+            || IsLoopback(request.ReturnUrl)
+            ? defaults.ReturnUrl
             : request.ReturnUrl;
         var cancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl)
-            ? "http://localhost:5173/payment/cancel"
+            || IsLoopback(request.CancelUrl)
+            ? defaults.CancelUrl
             : request.CancelUrl;
 
         if (!Token(request.ClientId, 255) || !Https(returnUrl) || !Https(cancelUrl))
         {
-            throw new BillingException(400, "Vui lòng nhập Client ID và đường dẫn return, cancel hợp lệ.");
+            throw new BillingException(400, "Vui lòng nhập Client ID và cấu hình đường dẫn return, cancel HTTPS cho PayOS.");
         }
 
         var webhook = Webhook(restaurantId);
@@ -84,6 +88,7 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
     public async Task<PayOsProviderResult> TestQr(Guid restaurantId, TestPayOsConfigurationDTO request, CancellationToken ct)
     {
         await Authorize(restaurantId, ct);
+        var defaults = payOsDefaults?.CurrentValue ?? new PayOsSettings();
 
         var clientId = request.ClientId.Trim();
         var apiKey = request.ApiKey.Trim();
@@ -99,7 +104,8 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
             var saved = await repository.GetByRestaurantAsync(restaurantId, ct)
                 ?? throw new BillingException(409, "Nhà hàng chưa cấu hình PayOS. Vui lòng nhập đủ Client ID, API Key và Checksum Key.");
             var credentials = secrets.Unprotect(restaurantId, saved.SecretReference);
-            return await testClient.CreateTestAsync(saved.ClientId, credentials, saved.ReturnUrl, saved.CancelUrl, ct);
+            return await testClient.CreateTestAsync(saved.ClientId, credentials,
+                RedirectUrl(saved.ReturnUrl, defaults.ReturnUrl), RedirectUrl(saved.CancelUrl, defaults.CancelUrl), ct);
         }
 
         if (!Token(clientId, 255) || !Token(apiKey, 512) || !Token(checksumKey, 512))
@@ -111,7 +117,7 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
         {
             ApiKey = apiKey,
             ChecksumKey = checksumKey
-        }, "http://localhost:5173/payment/success", "http://localhost:5173/payment/cancel", ct);
+        }, defaults.ReturnUrl, defaults.CancelUrl, ct);
     }
 
     private async Task Authorize(Guid restaurantId, CancellationToken ct)
@@ -153,8 +159,8 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
             Configured = value is not null,
             ClientId = value?.ClientId ?? string.Empty,
             Enabled = value?.Enabled ?? false,
-            ReturnUrl = value?.ReturnUrl ?? string.Empty,
-            CancelUrl = value?.CancelUrl ?? string.Empty,
+            ReturnUrl = RedirectUrl(value?.ReturnUrl, payOsDefaults?.CurrentValue.ReturnUrl),
+            CancelUrl = RedirectUrl(value?.CancelUrl, payOsDefaults?.CurrentValue.CancelUrl),
             WebhookUrl = value?.WebhookUrl ?? Webhook(restaurantId)
         };
     }
@@ -162,6 +168,18 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
     private static bool Token(string value, int max)
     {
         return !string.IsNullOrWhiteSpace(value) && value.Length <= max && value.All(character => character is >= '!' and <= '~');
+    }
+
+    private static string RedirectUrl(string? configured, string? fallback)
+    {
+        return string.IsNullOrWhiteSpace(configured) || IsLoopback(configured)
+            ? fallback?.Trim() ?? string.Empty
+            : configured.Trim();
+    }
+
+    private static bool IsLoopback(string? value)
+    {
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.IsLoopback;
     }
 
     private static bool Https(string value)

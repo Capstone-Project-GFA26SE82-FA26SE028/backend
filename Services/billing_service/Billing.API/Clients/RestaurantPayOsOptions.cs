@@ -39,8 +39,8 @@ public sealed class RestaurantPayOsOptions(RestaurantDataScope scope, IPaymentPr
                 ClientId = configuration.ClientId,
                 ApiKey = credentials.ApiKey,
                 ChecksumKey = credentials.ChecksumKey,
-                ReturnUrl = configuration.ReturnUrl,
-                CancelUrl = configuration.CancelUrl,
+                ReturnUrl = RedirectUrl(configuration.ReturnUrl, common.ReturnUrl),
+                CancelUrl = RedirectUrl(configuration.CancelUrl, common.CancelUrl),
                 WebhookUrl = configuration.WebhookUrl,
                 BaseUrl = common.BaseUrl,
                 LinkLifetimeMinutes = common.LinkLifetimeMinutes,
@@ -52,5 +52,12 @@ public sealed class RestaurantPayOsOptions(RestaurantDataScope scope, IPaymentPr
             };
             return selected;
         }
+    }
+
+    private static string RedirectUrl(string configured, string fallback)
+    {
+        return Uri.TryCreate(configured, UriKind.Absolute, out var uri) && !uri.IsLoopback
+            ? configured
+            : fallback;
     }
 }
