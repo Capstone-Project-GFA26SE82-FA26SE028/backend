@@ -32,17 +32,13 @@ public sealed class ReservationGrpcService(IReservationService service) : Reserv
     {
         return Map(await service.Update(ParseId(request.ReservationId), new UpdateReservationDto
         {
-            StartAt = request.StartAt,
-            TableIds = request.TableIds.Select(ParseId).ToArray()
+            StartAt = request.StartAt
         }, context.CancellationToken));
     }
 
     public override async Task<ReservationInfo> Confirm(ConfirmReservationRequest request, ServerCallContext context)
     {
-        return Map(await service.Confirm(ParseId(request.ReservationId), new ConfirmReservationDto
-        {
-            TableIds = request.TableIds.Select(ParseId).ToArray()
-        }, context.CancellationToken));
+        return Map(await service.Confirm(ParseId(request.ReservationId), context.CancellationToken));
     }
 
     public override async Task<ReservationInfo> Create(CreateReservationRequest request, ServerCallContext context)

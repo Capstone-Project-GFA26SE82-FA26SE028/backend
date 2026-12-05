@@ -14,7 +14,7 @@ public interface IReservationService
 
     Task<ReservationDto> Update(Guid id, UpdateReservationDto request, CancellationToken ct);
 
-    Task<ReservationDto> Confirm(Guid id, ConfirmReservationDto request, CancellationToken ct);
+    Task<ReservationDto> Confirm(Guid id, CancellationToken ct);
 
     Task<ReservationDto> Create(CreateReservationDto request, CancellationToken ct);
 

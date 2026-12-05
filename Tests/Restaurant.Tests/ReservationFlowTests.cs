@@ -589,8 +589,8 @@ public sealed partial class GatewayFlowTests
         var item = Assert.Single(customerOneList.Items);
         Assert.Equal(mine.ReservationId, item.ReservationId);
         Assert.Equal(restaurant.RestaurantName, item.RestaurantName);
-        Assert.Equal(area.AreaName, item.AssignedAreaName);
-        Assert.Equal(table.TableCode, Assert.Single(item.AssignedTableCodes));
+        Assert.Null(item.AssignedAreaName);
+        Assert.Empty(item.AssignedTableCodes);
 
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer-2");
         var customerTwoList = await Read<PageResult<ReservationDto>>(await _http.GetAsync("/api/customers/me/reservations"));

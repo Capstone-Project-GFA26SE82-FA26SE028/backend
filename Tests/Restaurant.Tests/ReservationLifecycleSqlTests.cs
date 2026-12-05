@@ -107,7 +107,7 @@ public sealed partial class ReservationSqlServerTests
     public async Task UpdateIsAtomicExcludesItselfAndUsesConfiguredDuration()
     {
         var location = await Location();
-        var reservation = await Confirmed(location);
+        var reservation = await LegacyConfirmed(location);
         var same = await Read<ReservationDto>(await Reschedule(reservation, reservation.StartAt, location.TableId));
         Assert.Equal(reservation.ReservationId, same.ReservationId);
         Assert.Equal("Confirmed", same.Status);
@@ -124,9 +124,8 @@ public sealed partial class ReservationSqlServerTests
         Assert.Equal(reservation.ApprovedByRef, updated.ApprovedByRef);
         Assert.Equal(updated.StartAt.AddMinutes(90), updated.EndAt);
         Assert.Equal(updated.StartAt.AddMinutes(30), updated.HoldUntil);
-        Assert.Equal(secondTable, Assert.Single(updated.AssignedTableIds));
-        var conflicting = await Pending(location, updated.StartAt.AddHours(3));
-        await Read<ReservationDto>(await Confirm(conflicting, secondTable));
+        Assert.Equal(location.TableId, Assert.Single(updated.AssignedTableIds));
+        var conflicting = await LegacyConfirmed(location, updated.StartAt.AddHours(3));
         Assert.Equal(HttpStatusCode.Conflict,
             (await Reschedule(updated, conflicting.StartAt, secondTable)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict,
@@ -150,7 +149,7 @@ public sealed partial class ReservationSqlServerTests
     public async Task UpdateWriteFailureRollsBackTheScheduleAndTableLinks()
     {
         var location = await Location();
-        var reservation = await Confirmed(location);
+        var reservation = await LegacyConfirmed(location);
         var target = await ExtraTable(location, "T2");
         _writeFault.Arm();
         Assert.Equal(HttpStatusCode.BadGateway,
@@ -182,14 +181,15 @@ public sealed partial class ReservationSqlServerTests
     }
 
     [SqlServerFact]
-    public async Task CheckedInStillBlocksItsPlannedInterval()
+    public async Task CheckedInWithoutAssignmentDoesNotReserveATable()
     {
         var location = await Location();
         var reservation = await Confirmed(location);
         _clock.Now = reservation.StartAt.AddMinutes(-30);
-        await Read<ReservationDto>(await Action(reservation, "check-in"));
+        var arrived = await Read<ReservationDto>(await Action(reservation, "check-in"));
+        Assert.Empty(arrived.AssignedTableIds);
         var next = await Pending(location, reservation.StartAt.AddMinutes(30));
-        Assert.Equal(HttpStatusCode.Conflict, (await Confirm(next, location.TableId)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Confirm(next, location.TableId)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Action(reservation, "cancel")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict,
             (await Reschedule(reservation, reservation.StartAt.AddHours(3), location.TableId)).StatusCode);
@@ -225,22 +225,19 @@ public sealed partial class ReservationSqlServerTests
     }
 
     [SqlServerFact]
-    public async Task ConcurrentUpdatesCannotMoveTwoReservationsOntoOneTable()
+    public async Task ConcurrentLegacyReschedulesCannotOverlapTheSameAssignedTable()
     {
         var location = await Location();
-        var secondTable = await ExtraTable(location, "T2");
-        var targetTable = await ExtraTable(location, "T3");
-        var first = await Confirmed(location);
-        var second = await Read<ReservationDto>(await Confirm(await Pending(location), secondTable));
-        var target = first.StartAt.AddHours(4);
-        var responses = await Contend(targetTable,
-            () => Reschedule(first, target, targetTable), () => Reschedule(second, target, targetTable));
+        var first = await LegacyConfirmed(location);
+        var second = await LegacyConfirmed(location, first.StartAt.AddHours(3));
+        var target = first.StartAt.AddHours(6);
+        var responses = await Contend(location.TableId,
+            () => Reschedule(first, target, location.TableId), () => Reschedule(second, target, location.TableId));
         Assert.Single(responses, value => value.StatusCode == HttpStatusCode.OK);
         Assert.Single(responses, value => value.StatusCode == HttpStatusCode.Conflict);
         var stored = new[] { await ReadReservation(first.ReservationId), await ReadReservation(second.ReservationId) };
-        Assert.Single(stored, value => value.StartAt == target && value.AssignedTableIds.SequenceEqual(new[] { targetTable }));
-        Assert.Single(stored, value => value.StartAt == first.StartAt && !value.AssignedTableIds.Contains(targetTable));
-        Assert.All(stored, value => Assert.Equal("Confirmed", value.Status));
+        Assert.Single(stored, value => value.StartAt == target);
+        Assert.All(stored, value => Assert.Equal(location.TableId, Assert.Single(value.AssignedTableIds)));
     }
 
     [SqlServerFact]
@@ -310,6 +307,19 @@ public sealed partial class ReservationSqlServerTests
         Assert.Equal(expected, (await Reschedule(reservation, reservation.StartAt.AddHours(4), tableId, role)).StatusCode);
     }
 
+    // Models rows written by the old assignment workflow, not new approval behavior.
+    private async Task<ReservationDto> LegacyConfirmed(LocationIds location, DateTimeOffset? start = null)
+    {
+        var reservation = await Read<ReservationDto>(await Confirm(await Pending(location, start), location.TableId));
+        using var scope = _restaurant.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+        var stored = await db.Reservations.SingleAsync(value => value.ReservationId == reservation.ReservationId);
+        stored.RequestedAreaId = location.AreaId;
+        stored.Tables.Add(await db.Tables.SingleAsync(value => value.TableId == location.TableId));
+        await db.SaveChangesAsync();
+        return await ReadReservation(reservation.ReservationId);
+    }
+
     private async Task<ReservationDto> Confirmed(LocationIds location)
     {
         return await Read<ReservationDto>(await Confirm(await Pending(location), location.TableId));
@@ -320,12 +330,11 @@ public sealed partial class ReservationSqlServerTests
         return Send(HttpMethod.Post, $"/api/reservations/{reservation.ReservationId}/{operation}", role);
     }
 
-    private Task<HttpResponseMessage> Reschedule(ReservationDto reservation, DateTimeOffset start, Guid tableId, string role = "waiter")
+    private Task<HttpResponseMessage> Reschedule(ReservationDto reservation, DateTimeOffset start, Guid _, string role = "waiter")
     {
         return Send(HttpMethod.Put, $"/api/reservations/{reservation.ReservationId}", role, new
         {
-            startAt = start.ToString("O"),
-            tableIds = new[] { tableId }
+            startAt = start.ToString("O")
         });
     }
 
