@@ -18,7 +18,7 @@ for database in IdentityDb RestaurantDb InventoryDb CatalogDb CustomerDb Orderin
     {
         printf 'SET XACT_ABORT ON;\nSET QUOTED_IDENTIFIER ON;\nBEGIN TRANSACTION;\nGO\n'
         printf ':r /init/seed/%s.sql\nGO\n' "$database"
-        printf "EXEC sys.sp_addextendedproperty @name=N'DockerSeedVersion', @value=N'1';\nCOMMIT TRANSACTION;\nGO\n"
+        printf "EXEC sys.sp_addextendedproperty @name=N'DockerSeedVersion', @value=N'2';\nCOMMIT TRANSACTION;\nGO\n"
     } > "$script"
     "${sqlcmd[@]}" -d "$database" -i "$script"
     echo "$database seeded."

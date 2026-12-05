@@ -96,3 +96,26 @@ jobs:
           path: TestResults/RestaurantReports/results.json
           if-no-files-found: error
           retention-days: 14
+
+  sen-viet-demo-seed:
+    name: Sen Viet demo seed and real API workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PARALLEL_LIMIT: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check static schema and cross-service references
+        run: node scratch/verify_seeds.js
+      - name: Verify fresh SQL, repeat initialization, reports, inventory and QR APIs
+        shell: pwsh
+        run: ./scripts/Test-DemoSeed.ps1 -OutputDirectory TestResults/DemoSeed
+      - name: Upload demo seed verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sen-viet-demo-seed-results
+          path: TestResults/DemoSeed/results.json
+          if-no-files-found: ignore

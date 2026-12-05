@@ -1,0 +1,251 @@
+{
+  "demoDate": "2026-12-07",
+  "restaurantId": "20000000-0000-0000-0000-000000000001",
+  "restaurantName": "Sen Việt",
+  "synthetic": true,
+  "password": "123",
+  "accounts": [
+    {
+      "email": "admin@sen-viet.test",
+      "userName": "admin",
+      "role": "admin"
+    },
+    {
+      "email": "manager@sen-viet.test",
+      "userName": "manager",
+      "role": "manager"
+    },
+    {
+      "email": "waiter1@sen-viet.test",
+      "userName": "waiter1",
+      "role": "waiter"
+    },
+    {
+      "email": "waiter2@sen-viet.test",
+      "userName": "waiter2",
+      "role": "waiter"
+    },
+    {
+      "email": "cashier1@sen-viet.test",
+      "userName": "cashier1",
+      "role": "cashier"
+    },
+    {
+      "email": "cashier2@sen-viet.test",
+      "userName": "cashier2",
+      "role": "cashier"
+    },
+    {
+      "email": "kitchen1@sen-viet.test",
+      "userName": "kitchen_hot",
+      "role": "kitchen"
+    },
+    {
+      "email": "kitchen2@sen-viet.test",
+      "userName": "kitchen_bar",
+      "role": "kitchen"
+    },
+    {
+      "email": "inventory@sen-viet.test",
+      "userName": "inventory",
+      "role": "inventory"
+    },
+    {
+      "email": "platform-admin@sen-viet.test",
+      "userName": "platform-admin",
+      "role": "platform_admin"
+    },
+    {
+      "email": "an.nguyen@gmail.com",
+      "userName": "cust_1",
+      "role": "customer"
+    },
+    {
+      "email": "binh.tran@gmail.com",
+      "userName": "cust_2",
+      "role": "customer"
+    },
+    {
+      "email": "cuong.le@gmail.com",
+      "userName": "cust_3",
+      "role": "customer"
+    },
+    {
+      "email": "dung.pham@gmail.com",
+      "userName": "cust_4",
+      "role": "customer"
+    },
+    {
+      "email": "em.hoang@gmail.com",
+      "userName": "cust_5",
+      "role": "customer"
+    }
+  ],
+  "tables": [
+    {
+      "tableId": "20000000-0000-0000-0000-000000000011",
+      "tableCode": "T01",
+      "token": "1B423D5FF322505AAAE40D503B48B3BDFFC0E4E490CFE175678BE26BAF260ED9"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000012",
+      "tableCode": "T02",
+      "token": "996139D1452DF3D6F2F9159491D3DBFBFD5D4C9C6BDE92D96A7F3EF95E66BF60"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000013",
+      "tableCode": "T03",
+      "token": "004888AA8E93D5F31974458343A15F547C6C26693197D11D9E01C6C15C13FFAF"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000014",
+      "tableCode": "T04",
+      "token": "5E5336A3B8E68FB92C35226F82921D23AE2B5282F8CD29CD600F6073A0089D3B"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000015",
+      "tableCode": "T05",
+      "token": "99CF83BEB4BF99FFC6B2AC905301C6190823048AB261420F7160796080E801F6"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000016",
+      "tableCode": "T06",
+      "token": "57DFC0C60ABC541E82B72573C2B491C0DA95FB9D6AA012E89EA170E4F25BAC3D"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000017",
+      "tableCode": "VIP01",
+      "token": "F4EEC26C37A39224EE572B846BF4CFC80071685997A488CA8DF7C95F494A2E5D"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000018",
+      "tableCode": "VIP02",
+      "token": "CF7E135D6784E6BE54CDB3547739F41422E149F4051E36F096F9E56148139251"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000019",
+      "tableCode": "G01",
+      "token": "1132CE51CEC35B06A417B09A9581D591B9B9A47DE430B3C52F26F4DDF9C8FE69"
+    },
+    {
+      "tableId": "20000000-0000-0000-0000-000000000020",
+      "tableCode": "G02",
+      "token": "C596146D61535F8ABDA1470F01C0AED12B33141D3CAD57A9BE049A9A4A99AE0C"
+    }
+  ],
+  "liveSessionId": "70000000-0000-0000-0001-000000002329",
+  "liveTable": "T03",
+  "liveCode": "567",
+  "counts": {
+    "IdentityDb": {
+      "Role": 8,
+      "User": 15,
+      "UserSession": 0,
+      "AuditLog": 62,
+      "Notification": 31,
+      "NotificationRecipient": 31,
+      "Announcement": 2,
+      "NotificationSetting": 5,
+      "StaffTransfer": 0
+    },
+    "RestaurantDb": {
+      "Restaurant": 1,
+      "Area": 3,
+      "OpeningHour": 7,
+      "Table": 10,
+      "RestaurantStaff": 9,
+      "Qr": 10,
+      "Reservation": 12,
+      "ReservationTable": 0,
+      "TableSession": 64,
+      "SessionTable": 64,
+      "GuestAccess": 64,
+      "ServiceRequest": 64,
+      "StaffTransferReceipt": 0,
+      "TableTransferSession": 1,
+      "RestaurantRegistration": 0,
+      "NotificationOutbox": 1
+    },
+    "CatalogDb": {
+      "Category": 5,
+      "Item": 14,
+      "Price": 14,
+      "OptionGroup": 3,
+      "Option": 10,
+      "ItemOptionGroup": 10,
+      "RecipeVersion": 18,
+      "RecipeIngredient": 34,
+      "RecipeMedia": 0
+    },
+    "InventoryDb": {
+      "Unit": 6,
+      "Ingredient": 12,
+      "IngredientUnit": 11,
+      "GoodsReceipt": 5,
+      "GoodsReceiptItem": 60,
+      "StockIssue": 77,
+      "Stocktake": 2,
+      "StocktakeItem": 24,
+      "StockMovement": 570
+    },
+    "OrderingDb": {
+      "KitchenStation": 3,
+      "KitchenAssignment": 3,
+      "Cart": 64,
+      "CartItem": 0,
+      "CartItemOption": 0,
+      "CheckoutLock": 63,
+      "Order": 75,
+      "OrderItem": 213,
+      "OrderItemOption": 94,
+      "KitchenTask": 213,
+      "Event": 634,
+      "ServiceRecord": 189,
+      "CancellationRequest": 1,
+      "TableTransfer": 1,
+      "NotificationOutbox": 1
+    },
+    "CustomerDb": {
+      "LoyaltyTier": 4,
+      "LoyaltyPolicy": 1,
+      "Customer": 10,
+      "LoyaltyEntry": 52,
+      "PointReservation": 1,
+      "FeedbackAccess": 32,
+      "Feedback": 32,
+      "FeedbackItem": 32
+    },
+    "BillingDb": {
+      "PaymentMethod": 2,
+      "PaymentProviderConfig": 0,
+      "DiscountLimit": 3,
+      "TaxFeePolicy": 1,
+      "Promotion": 2,
+      "PromotionTarget": 2,
+      "Voucher": 3,
+      "CashRegister": 1,
+      "CashShift": 63,
+      "ShiftReport": 62,
+      "Bill": 63,
+      "BillLine": 189,
+      "BillCheckout": 63,
+      "BillAdjustment": 17,
+      "Payment": 63,
+      "CashMovement": 36,
+      "CashHandover": 32,
+      "OnlinePayments": 11,
+      "PaymentWebhook": 31,
+      "ReceiptPrint": 63,
+      "ElectronicInvoice": 0,
+      "VoucherRedemption": 3,
+      "NotificationOutbox": 1,
+      "LoyaltySettlementOutbox": 0,
+      "Refund": 0,
+      "RefundLine": 0,
+      "PaymentCollection": 0,
+      "PaymentCollectionBill": 0,
+      "SponsoredItem": 0,
+      "PaymentCollectionAttempt": 0
+    }
+  }
+}
