@@ -5,6 +5,7 @@ using ApiGateway.Extensions;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.Configure<PaymentRedirectSettings>(builder.Configuration.GetSection("PaymentRedirects"));
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
     .AddEnvironmentVariables().AddCommandLine(args);
 ApiGateway.Extensions.AIServiceExtensions.AddAssistantClients(builder.Services, builder.Configuration);

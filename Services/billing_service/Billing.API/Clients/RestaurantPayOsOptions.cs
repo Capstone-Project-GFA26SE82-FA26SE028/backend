@@ -7,7 +7,7 @@ using Shared.Persistence.RestaurantIsolation;
 namespace Billing.API.Clients;
 
 public sealed class RestaurantPayOsOptions(RestaurantDataScope scope, IPaymentProviderConfigRepository repository,
-    IPaymentProviderSecrets secrets, IOptionsMonitor<PayOsSettings> defaults) : IOptions<PayOsSettings>
+    IPaymentProviderSecrets secrets, IOptionsMonitor<PayOsSettings> defaults, IOptions<PaymentProviderConfigurationSettings>? urls = null) : IOptions<PayOsSettings>
 {
     private PayOsSettings? selected;
 
@@ -39,8 +39,8 @@ public sealed class RestaurantPayOsOptions(RestaurantDataScope scope, IPaymentPr
                 ClientId = configuration.ClientId,
                 ApiKey = credentials.ApiKey,
                 ChecksumKey = credentials.ChecksumKey,
-                ReturnUrl = RedirectUrl(configuration.ReturnUrl, common.ReturnUrl),
-                CancelUrl = RedirectUrl(configuration.CancelUrl, common.CancelUrl),
+                ReturnUrl = PayOsRedirectUrls.TryResolve(configuration.ReturnUrl, common.ReturnUrl, configuration.WebhookUrl, urls?.Value.WebhookBaseUrl) ?? string.Empty,
+                CancelUrl = PayOsRedirectUrls.TryResolve(configuration.CancelUrl, common.CancelUrl, configuration.WebhookUrl, urls?.Value.WebhookBaseUrl) ?? string.Empty,
                 WebhookUrl = configuration.WebhookUrl,
                 BaseUrl = common.BaseUrl,
                 LinkLifetimeMinutes = common.LinkLifetimeMinutes,
@@ -54,10 +54,4 @@ public sealed class RestaurantPayOsOptions(RestaurantDataScope scope, IPaymentPr
         }
     }
 
-    private static string RedirectUrl(string configured, string fallback)
-    {
-        return Uri.TryCreate(configured, UriKind.Absolute, out var uri) && !uri.IsLoopback
-            ? configured
-            : fallback;
-    }
 }

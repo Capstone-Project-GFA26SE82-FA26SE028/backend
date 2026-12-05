@@ -68,6 +68,57 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
         Assert.False(stored.IsVerified);
     }
 
+    [Fact]
+    public async Task SavedApiRedirectsAreRepairedInReadTestRuntimeAndUpdateWithoutChangingKeys()
+    {
+        await Seed(first, "first");
+        var scope = new RestaurantDataScope();
+        scope.Select(first);
+        using var db = new BillingDbContext(options, scope);
+        var stored = await db.PaymentProviderConfigs.SingleAsync();
+        stored.ReturnUrl = "https://api.dinelink.online/payment/success";
+        stored.CancelUrl = "https://api.dinelink.online/payment/cancel";
+        stored.WebhookUrl = $"https://api.dinelink.online/api/restaurants/{first}/payments/payos/webhook";
+        await db.SaveChangesAsync();
+        var provider = new QrClient();
+        var service = Service(db, scope, first, testClient: provider);
+        var read = await service.GetById(first, default);
+        Assert.Equal("https://dinelink.online/payment/cancel", read.CancelUrl);
+        Assert.Equal("https://dinelink.online/payment/success", Runtime(db, scope).Value.ReturnUrl);
+        await service.TestQr(first, new TestPayOsConfigurationDTO { UseSavedConfiguration = true }, default);
+        Assert.Equal(("https://dinelink.online/payment/success", "https://dinelink.online/payment/cancel"), Assert.Single(provider.RedirectUrls));
+        var update = Request("first");
+        update.ReturnUrl = stored.ReturnUrl;
+        update.CancelUrl = stored.CancelUrl;
+        update.ApiKey = string.Empty;
+        update.ChecksumKey = string.Empty;
+        await service.Update(first, update, default);
+        Assert.Equal("https://dinelink.online/payment/cancel", stored.CancelUrl);
+        Assert.Equal("api-first", secrets.Unprotect(first, stored.SecretReference).ApiKey);
+    }
+
+    [Fact]
+    public async Task InvalidRedirectSettingsBlockCreationButKeepExistingPaymentVerificationConfigured()
+    {
+        await Seed(first, "first");
+        var scope = new RestaurantDataScope();
+        scope.Select(first);
+        using var db = new BillingDbContext(options, scope);
+        var stored = await db.PaymentProviderConfigs.SingleAsync();
+        stored.ReturnUrl = "https://gateway.example/payment/success";
+        stored.CancelUrl = "https://gateway.example/payment/cancel";
+        await db.SaveChangesAsync();
+        var defaults = new Defaults();
+        defaults.CurrentValue.ReturnUrl = string.Empty;
+        defaults.CurrentValue.CancelUrl = string.Empty;
+        var selected = new RestaurantPayOsOptions(scope, new PaymentProviderConfigRepository(db), secrets, defaults);
+        var client = new PayOsClient(new HttpClient(), selected, new Host());
+        Assert.True(client.IsConfigured);
+        var error = Assert.Throws<BillingException>(() => client.EnsureCanCreate());
+        Assert.Equal(409, error.StatusCode);
+        Assert.Equal("api-first", selected.Value.ApiKey);
+    }
+
     [Theory]
     [InlineData("admin", false)]
     [InlineData("manager", true)]
