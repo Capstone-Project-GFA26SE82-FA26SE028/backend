@@ -83,6 +83,9 @@ try {
         CLOUDINARY_API_KEY = 'isolated-no-upload'
         CLOUDINARY_API_SECRET = 'isolated-no-upload'
         GATEWAY_HTTP_PORT = '0'
+        PAYOS_RETURN_URL = 'https://dinelink.online/payment/success'
+        PAYOS_CANCEL_URL = 'https://dinelink.online/payment/cancel'
+        PAYOS_WEBHOOK_BASE_URL = 'https://api.dinelink.online'
     }
     foreach ($key in $settings.Keys) {
         $originalEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
@@ -182,6 +185,36 @@ ORDER BY t.name,c.column_id;
     Assert-True ($codeOnly.customerId -eq $joined.customerId) 'Three-digit join replaced the loyalty customer.'
     $me = Invoke-Api "/api/table-sessions/$($scan.tableSessionId)/guest-access/me" ''
     Assert-True ($me.customerId -eq $joined.customerId) 'Guest cookie was not accepted by the real API.'
+    $paymentStateSql = @'
+SET NOCOUNT ON;
+SELECT CONVERT(varchar(64), HASHBYTES('SHA2_256', CONCAT(
+    (SELECT BillId,Status,TotalAmount,PaidAt FROM BillingDb.dbo.Bill ORDER BY BillId FOR JSON PATH),
+    (SELECT PaymentId,Status,Amount,PaidAt FROM BillingDb.dbo.Payment ORDER BY PaymentId FOR JSON PATH),
+    (SELECT OrderId,Status,PaymentStatus FROM OrderingDb.dbo.[Order] ORDER BY OrderId FOR JSON PATH),
+    (SELECT LoyaltyEntryId,SignedPoint,EligibleSpend FROM CustomerDb.dbo.LoyaltyEntry ORDER BY LoyaltyEntryId FOR JSON PATH)
+)), 2);
+'@
+    $beforeRedirects = Invoke-Sql 'BillingDb' $paymentStateSql
+    $redirectHandler = [Net.Http.HttpClientHandler]::new()
+    $redirectHandler.AllowAutoRedirect = $false
+    $redirectClient = [Net.Http.HttpClient]::new($redirectHandler)
+    try {
+        foreach ($action in @('success', 'cancel')) {
+            $path = "/payment/${action}?code=00&id=test-link&status=PAID&cancel=true&orderCode=123&redirect=https%3A%2F%2Fevil.example"
+            $response = $redirectClient.GetAsync("$baseUrl$path").GetAwaiter().GetResult()
+            try {
+                $checks.Add(@{ path = $path; method = 'GET'; actual = [int]$response.StatusCode; expected = 302 })
+                Assert-True ([int]$response.StatusCode -eq 302) 'Legacy PayOS return must redirect instead of returning 404.'
+                $location = $response.Headers.Location
+                Assert-True ($location.Host -eq 'dinelink.online' -and $location.AbsolutePath -eq "/payment/$action") 'Wrong PayOS frontend destination.'
+                Assert-True ($location.Query.Contains('orderCode=123') -and $location.Query.Contains('status=PAID') -and -not $location.AbsoluteUri.Contains('evil.example')) 'PayOS query preservation or redirect allowlist failed.'
+                Assert-True $response.Headers.CacheControl.NoStore 'Payment redirects must not be cached.'
+            }
+            finally { $response.Dispose() }
+        }
+    }
+    finally { $redirectClient.Dispose() }
+    Assert-True ($beforeRedirects -eq (Invoke-Sql 'BillingDb' $paymentStateSql)) 'Browser callback changed payment, order or loyalty state.'
     Write-Host "Demo seed passed: $($checks.Count) HTTP checks, SQL invariants and repeat initializer."
 }
 catch {

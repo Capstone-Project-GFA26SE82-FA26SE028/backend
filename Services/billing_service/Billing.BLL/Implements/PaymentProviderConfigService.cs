@@ -26,14 +26,8 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
     {
         await Authorize(restaurantId, ct);
         var defaults = payOsDefaults?.CurrentValue ?? new PayOsSettings();
-        var returnUrl = string.IsNullOrWhiteSpace(request.ReturnUrl)
-            || IsLoopback(request.ReturnUrl)
-            ? defaults.ReturnUrl
-            : request.ReturnUrl;
-        var cancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl)
-            || IsLoopback(request.CancelUrl)
-            ? defaults.CancelUrl
-            : request.CancelUrl;
+        var returnUrl = PayOsRedirectUrls.Resolve(request.ReturnUrl, defaults.ReturnUrl, settings.Value.WebhookBaseUrl);
+        var cancelUrl = PayOsRedirectUrls.Resolve(request.CancelUrl, defaults.CancelUrl, settings.Value.WebhookBaseUrl);
 
         if (!Token(request.ClientId, 255) || !Https(returnUrl) || !Https(cancelUrl))
         {
@@ -105,7 +99,7 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
                 ?? throw new BillingException(409, "Nhà hàng chưa cấu hình PayOS. Vui lòng nhập đủ Client ID, API Key và Checksum Key.");
             var credentials = secrets.Unprotect(restaurantId, saved.SecretReference);
             return await testClient.CreateTestAsync(saved.ClientId, credentials,
-                RedirectUrl(saved.ReturnUrl, defaults.ReturnUrl), RedirectUrl(saved.CancelUrl, defaults.CancelUrl), ct);
+                PayOsRedirectUrls.Resolve(saved.ReturnUrl, defaults.ReturnUrl, saved.WebhookUrl, settings.Value.WebhookBaseUrl), PayOsRedirectUrls.Resolve(saved.CancelUrl, defaults.CancelUrl, saved.WebhookUrl, settings.Value.WebhookBaseUrl), ct);
         }
 
         if (!Token(clientId, 255) || !Token(apiKey, 512) || !Token(checksumKey, 512))
@@ -117,7 +111,8 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
         {
             ApiKey = apiKey,
             ChecksumKey = checksumKey
-        }, defaults.ReturnUrl, defaults.CancelUrl, ct);
+        }, PayOsRedirectUrls.Resolve(null, defaults.ReturnUrl, settings.Value.WebhookBaseUrl),
+            PayOsRedirectUrls.Resolve(null, defaults.CancelUrl, settings.Value.WebhookBaseUrl), ct);
     }
 
     private async Task Authorize(Guid restaurantId, CancellationToken ct)
@@ -159,8 +154,8 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
             Configured = value is not null,
             ClientId = value?.ClientId ?? string.Empty,
             Enabled = value?.Enabled ?? false,
-            ReturnUrl = RedirectUrl(value?.ReturnUrl, payOsDefaults?.CurrentValue.ReturnUrl),
-            CancelUrl = RedirectUrl(value?.CancelUrl, payOsDefaults?.CurrentValue.CancelUrl),
+            ReturnUrl = PayOsRedirectUrls.Resolve(value?.ReturnUrl, payOsDefaults?.CurrentValue.ReturnUrl, value?.WebhookUrl, settings.Value.WebhookBaseUrl),
+            CancelUrl = PayOsRedirectUrls.Resolve(value?.CancelUrl, payOsDefaults?.CurrentValue.CancelUrl, value?.WebhookUrl, settings.Value.WebhookBaseUrl),
             WebhookUrl = value?.WebhookUrl ?? Webhook(restaurantId)
         };
     }
@@ -168,18 +163,6 @@ public sealed class PaymentProviderConfigService(IPaymentProviderConfigRepositor
     private static bool Token(string value, int max)
     {
         return !string.IsNullOrWhiteSpace(value) && value.Length <= max && value.All(character => character is >= '!' and <= '~');
-    }
-
-    private static string RedirectUrl(string? configured, string? fallback)
-    {
-        return string.IsNullOrWhiteSpace(configured) || IsLoopback(configured)
-            ? fallback?.Trim() ?? string.Empty
-            : configured.Trim();
-    }
-
-    private static bool IsLoopback(string? value)
-    {
-        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.IsLoopback;
     }
 
     private static bool Https(string value)
