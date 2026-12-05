@@ -221,6 +221,7 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
         var result = await service.TestQr(first, new(), default);
         Assert.Equal("test-qr", result.QrCode);
         Assert.Equal(("client-first", "api-first", "checksum-first"), Assert.Single(provider.Calls));
+        Assert.Equal(("https://ui.example/return", "https://ui.example/cancel"), provider.RedirectUrls[0]);
 
         await service.TestQr(first, new TestPayOsConfigurationDTO
         {
@@ -229,9 +230,32 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
             ChecksumKey = "checksum-new"
         }, default);
         Assert.Equal(("client-new", "api-new", "checksum-new"), provider.Calls[1]);
+        Assert.Equal(("https://api.dinelink.online/payment/success", "https://api.dinelink.online/payment/cancel"),
+            provider.RedirectUrls[1]);
         var saved = await db.PaymentProviderConfigs.SingleAsync();
         Assert.Equal("client-first", saved.ClientId);
         Assert.Equal("api-first", secrets.Unprotect(first, saved.SecretReference).ApiKey);
+    }
+
+    [Fact]
+    public async Task RuntimeReplacesPreviouslySavedLocalhostRedirectsWithDockerUrls()
+    {
+        await Seed(first, "first");
+        using (var db = new BillingDbContext(options))
+        {
+            var configuration = await db.PaymentProviderConfigs.SingleAsync();
+            configuration.ReturnUrl = "http://localhost:5173/payment/success";
+            configuration.CancelUrl = "http://localhost:5173/payment/cancel";
+            await db.SaveChangesAsync();
+        }
+
+        var scope = new RestaurantDataScope();
+        scope.Select(first);
+        using var runtimeDb = new BillingDbContext(options, scope);
+        var settings = Runtime(runtimeDb, scope).Value;
+
+        Assert.Equal("https://api.dinelink.online/payment/success", settings.ReturnUrl);
+        Assert.Equal("https://api.dinelink.online/payment/cancel", settings.CancelUrl);
     }
 
     [Theory]
@@ -341,11 +365,13 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
     private sealed class QrClient : IPayOsTestClient
     {
         public List<(string Client, string ApiKey, string Checksum)> Calls { get; } = [];
+        public List<(string ReturnUrl, string CancelUrl)> RedirectUrls { get; } = [];
 
         public Task<PayOsProviderResult> CreateTestAsync(string clientId, PayOsCredentials credentials,
             string returnUrl, string cancelUrl, CancellationToken ct)
         {
             Calls.Add((clientId, credentials.ApiKey, credentials.ChecksumKey));
+            RedirectUrls.Add((returnUrl, cancelUrl));
             return Task.FromResult(new PayOsProviderResult(101, 2000, "PENDING", "test-link",
                 null, null, null, "https://pay.example/test", "test-qr"));
         }
@@ -357,7 +383,7 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
             new Actor(assigned, role), scope, secrets, Options.Create(new PaymentProviderConfigurationSettings
             {
                 WebhookBaseUrl = "https://gateway.example"
-            }), testClient ?? new QrClient());
+            }), testClient ?? new QrClient(), new Defaults());
     }
 
     private RestaurantPayOsOptions Runtime(BillingDbContext db, RestaurantDataScope scope)
@@ -424,7 +450,9 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
             ApiKey = "shared-key-must-not-be-used",
             ClientId = "shared-client",
             ChecksumKey = "shared-checksum",
-            Enabled = true
+            Enabled = true,
+            ReturnUrl = "https://api.dinelink.online/payment/success",
+            CancelUrl = "https://api.dinelink.online/payment/cancel"
         };
 
         public PayOsSettings Get(string? name)
