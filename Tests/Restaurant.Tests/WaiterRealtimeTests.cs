@@ -84,10 +84,7 @@ public sealed class WaiterRealtimeTests
         Assert.Equal("created", customerPublisher.Events[0].Action);
         Assert.Equal("checked_in", customerPublisher.Events[1].Action);
 
-        await reservationController.Confirm(reservationId, new ConfirmReservationDto
-        {
-            TableIds = [tableId]
-        }, CancellationToken.None);
+        await reservationController.Confirm(reservationId, CancellationToken.None);
         Assert.Equal(3, customerPublisher.Events.Count);
         Assert.Equal("confirmed", customerPublisher.Events[2].Action);
         Assert.Equal("Confirmed", customerPublisher.Events[2].Status);

@@ -392,11 +392,13 @@ message ReservationAvailabilityReply {
 }
 
 
+// Legacy table_ids are ignored. Confirmation only records the restaurant's approval.
 message ConfirmReservationRequest {
   string reservation_id = 1;
   repeated string table_ids = 2;
 }
 
+// Legacy table_ids are ignored. Updates change the reservation time, not the table layout.
 message UpdateReservationRequest {
   string reservation_id = 1;
   string start_at = 2;

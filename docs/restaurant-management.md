@@ -133,9 +133,9 @@ dotnet test Tests/Identity.Tests/Identity.Tests.csproj
 Restaurant.Tests kiểm tra HTTP Gateway → gRPC Restaurant → BLL → SQLite bằng TestServer. Quyền Identity được giả lập trong test luồng; test riêng của IdentityManagementAccess kiểm tra chuyển token và không cấp quyền khi Identity từ chối/mất kết nối. SQLite mô phỏng version trong test, không thay thế kiểm thử rowversion và khóa của SQL Server.
 
 
-## Đặt bàn: khách gửi yêu cầu, nhân viên sắp xếp bàn
+## Đặt bàn: khách gửi yêu cầu, nhân viên liên hệ và xác nhận
 
-Khách không cần đăng nhập hoặc chọn khu vực/bàn. POST /api/reservations nhận:
+Khách đăng nhập tài khoản customer, không chọn khu vực/bàn. POST /api/reservations nhận:
 
 ```json
 {
@@ -152,17 +152,18 @@ Thời gian trên chỉ minh họa định dạng, không dùng nguyên ngày/gi
 Phản hồi 201: status=Pending, requestedAreaId=null, assignedAreaId=null, assignedTableIds=[]. requestedAreaId của request cũ còn được chấp nhận về mặt DTO/wire để tương thích nhưng bị bỏ qua khi tạo; khách không được gán khu vực qua trường này. Bản ghi cũ giữ nguyên giá trị sẵn có sau nâng cấp.
 
 Waiter/cashier đăng nhập và có phân công hoạt động tại nhà hàng:
-1. GET /api/reservations?status=Pending&page=1&pageSize=100 để nhận yêu cầu của mình.
-2. Chọn bàn trong layout của nhà hàng; GET /api/reservations/availability vẫn dành cho nhân viên và cần areaId để xem trước, không giữ bàn.
-3. POST /api/reservations/{id}/confirm với {"tableIds":["UUID-bàn"]}. Backend lấy khu vực từ bàn đã chọn và kiểm tra khu vực/bàn còn hoạt động, cùng nhà hàng, cùng khu vực nếu chọn nhiều bàn, đủ sức chứa và không trùng lịch. Việc xếp bàn và chuyển Confirmed nằm trong transaction/khóa hiện có.
-4. Phản hồi Confirmed có requestedAreaId/assignedAreaId được suy ra từ bàn. Update lịch/bàn sau đó cũng đồng bộ khu vực từ các bàn mới. Quyền sửa, hạn đổi lịch và các điều kiện cũ vẫn giữ nguyên.
-5. Check-in, từ chối, hủy, Expired/NoShow giữ luồng hiện có; check-in không tự tạo phiên bàn.
+1. `GET /api/reservations?status=Pending&page=1&pageSize=100` nhận yêu cầu trong phạm vi được phân công.
+2. Nhân viên kiểm tra khả năng tiếp nhận và gọi điện cho khách. Không có bước chọn khu vực hay gán bàn trong quy trình xác nhận; hệ thống không tự gọi điện hoặc tự kiểm chứng cuộc gọi.
+3. `POST /api/reservations/{id}/confirm` không cần body, chuyển Pending sang Confirmed và ghi người duyệt/thời điểm duyệt. Giữ kiểm tra quyền, nhà hàng, giờ mở cửa, hạn duyệt và khóa chống duyệt hai lần. Không kiểm tra sức chứa hay giữ lịch của một bàn cụ thể.
+4. Bản ghi mới vẫn có `requestedAreaId=null`, `assignedAreaId=null`, `assignedTableIds=[]`. Các trường chỉ định còn trong response để đọc dữ liệu lịch sử; `hasConsistentAssignment=false` nghĩa là chưa có liên kết bàn, không phải xác nhận thất bại. Payload `tableIds` cũ ở bước confirm bị bỏ qua và không tạo liên kết bàn.
+5. `PUT /api/reservations/{id}` chỉ nhận `{"startAt":"..."}` để đổi giờ. Không nhận `tableIds`; dữ liệu có trường thừa trả 400. Bản ghi cũ có bàn được giữ nguyên liên kết, vẫn kiểm tra lịch/địa điểm của những bàn đó khi đổi giờ; không cho đổi bàn qua API này.
+6. `POST /api/reservations/{id}/check-in` ghi nhận CheckedIn trong khung giờ cho phép dù không có bàn chỉ định. Không tạo phiên bàn, không gán bàn. Bản ghi lịch sử có bàn vẫn kiểm tra các liên kết cũ. Từ chối, hủy, Expired/NoShow và thông báo realtime giữ nguyên quy tắc hiện có.
 
-Frontend cần bỏ bộ chọn khu vực bắt buộc và điều kiện chặn gửi khi danh sách khu vực rỗng. Không cần gọi thêm API khu vực công khai cho khách; không mở /api/areas quản trị. FE vẫn hiển thị lỗi nghiệp vụ nếu nhà hàng thiếu giờ mở cửa hoặc dữ liệu đầu vào không hợp lệ. Lượt này chỉ sửa backend.
+Frontend cần bỏ popup chọn khu vực/bàn khi duyệt; hiển thị thông tin liên hệ, số khách, giờ đến và thao tác xác nhận/từ chối sau khi nhân viên liên hệ. Không chặn yêu cầu/xác nhận khi danh sách khu vực hoặc bàn rỗng. API availability vẫn là công cụ riêng cho nhân viên đọc lịch cũ, không phải điều kiện bắt buộc để xác nhận. Lượt này chỉ sửa backend.
 
-Triển khai Docker: build db-init, restaurant và gateway từ cùng source; chạy db-init để nâng cấp database cũ trước, rồi recreate restaurant/gateway với bộ env/Compose đang dùng. Không xóa volume. RequestedAreaId có thể null trong response nên không dùng Gateway/image cũ để đọc Pending mới.
+Thay đổi này không thêm bảng/cột và không xóa dữ liệu cũ. Triển khai restaurant và gateway từ cùng source bằng cấu hình Docker hiện có, giữ volume database.
 
-Gemini review: kiểm tra POST ẩn danh không có requestedAreaId (kể cả nhà hàng chưa có khu vực nhưng giờ mở cửa hợp lệ); field cũ không gán khu vực; waiter/cashier đúng nhà hàng mới đọc/duyệt được; bàn khác nhà hàng/khác khu vực trong cùng nhóm hoặc thiếu sức chứa phải bị chặn; hai lần duyệt đồng thời chỉ một lần thành công; khu vực null phải round-trip qua Protobuf/JSON; chạy lại SQL upgrade giữ dữ liệu/FK/index cũ. Các ca TestServer trong ReservationAreaSelectionFlowTests dùng Identity giả lập và SQLite; không coi đó là SQL Server thực.
+Kiểm thử HTTP Gateway trong `ReservationAreaSelectionFlowTests`: customer có đăng nhập, nhà hàng chưa có khu vực/bàn, 12 khách vẫn được waiter xác nhận không cần body; payload chọn bàn cũ không gán bàn; đổi giờ không cần bàn, từ chối tableIds; check-in không tạo phiên; đổi giờ dữ liệu cũ giữ liên kết và chặn lịch trùng. TestServer dùng Identity giả lập và SQLite, không thay thế SQL Server. Các bài SQL Server riêng kiểm tra quyền, hạn duyệt, khóa đồng thời và dữ liệu lịch sử khi có cấu hình môi trường kiểm thử.
 
 
 ### Giới hạn đặt bàn trong ngày

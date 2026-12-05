@@ -102,7 +102,7 @@ public sealed partial class ReservationSqlServerTests
         var stored = await ReadReservation(pending.ReservationId);
         if (stored.Status == "Confirmed")
         {
-            Assert.Equal(location.TableId, Assert.Single(stored.AssignedTableIds));
+            Assert.Empty(stored.AssignedTableIds);
             Assert.Equal(_users["waiter"], stored.ApprovedByRef);
         }
         else

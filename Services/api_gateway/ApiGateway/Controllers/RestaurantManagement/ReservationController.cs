@@ -55,14 +55,13 @@ public sealed class ReservationController(
                 ReservationId = id.ToString(),
                 StartAt = body.StartAt ?? string.Empty
             };
-            request.TableIds.AddRange((body.TableIds ?? []).Select(value => value.ToString()));
             return await PublishAndMapAsync(await client.UpdateAsync(request, Options(ct)), "updated", ct);
         }, ct, "Đã cập nhật lịch đặt bàn thành công.");
     }
 
     [HttpPost("{id}/confirm")]
     [RequireBearerToken]
-    public Task<IActionResult> Confirm(Guid id, ConfirmReservationDto body, CancellationToken ct)
+    public Task<IActionResult> Confirm(Guid id, CancellationToken ct)
     {
         return Execute(async () =>
         {
@@ -70,7 +69,6 @@ public sealed class ReservationController(
             {
                 ReservationId = id.ToString()
             };
-            request.TableIds.AddRange((body.TableIds ?? []).Select(value => value.ToString()));
             return await PublishAndMapAsync(await client.ConfirmAsync(request, Options(ct)), "confirmed", ct);
         }, ct, "Đã xác nhận đặt bàn thành công.");
     }

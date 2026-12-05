@@ -6,5 +6,4 @@ namespace ApiGateway.DTOs.Restaurant;
 public sealed class UpdateReservationDto
 {
     public string? StartAt { get; set; }
-    public Guid[] TableIds { get; set; } = [];
 }
