@@ -58,6 +58,53 @@ public sealed class BillGrpcService(IBillService service, IVoucherService vouche
             request.HasPhoneNumber ? request.PhoneNumber : null, context.CancellationToken));
     }
 
+    public override async Task<BillLoyaltyReply> GetLoyalty(BillIdRequest request, ServerCallContext context)
+    {
+        var customer = await service.GetLoyalty(Id(request.BillId), context.CancellationToken);
+        if (customer is null)
+        {
+            return new BillLoyaltyReply { HasCustomer = false };
+        }
+
+        return new BillLoyaltyReply
+        {
+            HasCustomer = true,
+            Customer = new BillLoyaltyCustomerInfo
+            {
+                CustomerId = customer.CustomerId.ToString(),
+                NormalizedPhone = customer.NormalizedPhone,
+                CustomerName = customer.CustomerName,
+                LoyaltyTierId = customer.LoyaltyTierId.ToString(),
+                LoyaltyTierName = customer.LoyaltyTierName,
+                LoyaltyTierCode = customer.LoyaltyTierCode,
+                DiscountPercent = Decimal(customer.DiscountPercent),
+                AvailablePoints = customer.AvailablePoints,
+                TotalSpent = Decimal(customer.TotalSpent),
+                MoneyPerRedeemedPoint = Decimal(customer.MoneyPerRedeemedPoint)
+            }
+        };
+    }
+
+    public override async Task<BillInfo> RedeemPoints(RedeemBillPointsRequest request, ServerCallContext context)
+    {
+        return Map(await service.RedeemPoints(Id(request.BillId), request.Points, context.CancellationToken));
+    }
+
+    public override async Task<BillInfo> RemoveRedeemedPoints(BillIdRequest request, ServerCallContext context)
+    {
+        return Map(await service.RemoveRedeemedPoints(Id(request.BillId), context.CancellationToken));
+    }
+
+    public override async Task<BillInfo> ApplyTierDiscount(BillIdRequest request, ServerCallContext context)
+    {
+        return Map(await service.ApplyTierDiscount(Id(request.BillId), context.CancellationToken));
+    }
+
+    public override async Task<BillInfo> RemoveTierDiscount(BillIdRequest request, ServerCallContext context)
+    {
+        return Map(await service.RemoveTierDiscount(Id(request.BillId), context.CancellationToken));
+    }
+
     public override async Task<BillPage> GetAll(BillListRequest request, ServerCallContext context)
     {
         var result = await service.GetAll(new BillQueryDTO

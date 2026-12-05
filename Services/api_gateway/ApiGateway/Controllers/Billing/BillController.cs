@@ -165,6 +165,99 @@ public sealed class BillController(
         }, ct);
     }
 
+    [HttpGet("{id:guid}/loyalty")]
+    [ProducesResponseType(typeof(ResponseDTO<BillLoyaltyDTO?>), StatusCodes.Status200OK)]
+    public Task<IActionResult> GetLoyalty(Guid id, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await client.GetLoyaltyAsync(new BillIdRequest
+            {
+                BillId = id.ToString()
+            }, options);
+
+            if (!reply.HasCustomer || reply.Customer is null)
+            {
+                return (object?)null;
+            }
+
+            return new BillLoyaltyDTO
+            {
+                CustomerId = Guid.Parse(reply.Customer.CustomerId),
+                NormalizedPhone = reply.Customer.NormalizedPhone,
+                CustomerName = reply.Customer.CustomerName,
+                LoyaltyTierId = Guid.Parse(reply.Customer.LoyaltyTierId),
+                LoyaltyTierName = reply.Customer.LoyaltyTierName,
+                LoyaltyTierCode = reply.Customer.LoyaltyTierCode,
+                DiscountPercent = Decimal(reply.Customer.DiscountPercent),
+                AvailablePoints = reply.Customer.AvailablePoints,
+                TotalSpent = Decimal(reply.Customer.TotalSpent),
+                MoneyPerRedeemedPoint = Decimal(reply.Customer.MoneyPerRedeemedPoint)
+            };
+        }, ct);
+    }
+
+    [HttpPost("{id:guid}/loyalty/redeem")]
+    [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> RedeemPoints(Guid id, [FromBody] RedeemBillPointsDTO body, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await client.RedeemPointsAsync(new RedeemBillPointsRequest
+            {
+                BillId = id.ToString(),
+                Points = body.Points
+            }, options);
+            await PublishBillUpdateAsync(reply, "loyalty_points_redeemed", ct);
+            return Map(reply);
+        }, ct);
+    }
+
+    [HttpDelete("{id:guid}/loyalty/redeem")]
+    [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> RemoveRedeemedPoints(Guid id, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await client.RemoveRedeemedPointsAsync(new BillIdRequest
+            {
+                BillId = id.ToString()
+            }, options);
+            await PublishBillUpdateAsync(reply, "loyalty_points_removed", ct);
+            return Map(reply);
+        }, ct);
+    }
+
+    [HttpPost("{id:guid}/loyalty/tier-discount")]
+    [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> ApplyTierDiscount(Guid id, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await client.ApplyTierDiscountAsync(new BillIdRequest
+            {
+                BillId = id.ToString()
+            }, options);
+            await PublishBillUpdateAsync(reply, "loyalty_tier_applied", ct);
+            return Map(reply);
+        }, ct);
+    }
+
+    [HttpDelete("{id:guid}/loyalty/tier-discount")]
+    [ProducesResponseType(typeof(ResponseDTO<BillDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> RemoveTierDiscount(Guid id, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await client.RemoveTierDiscountAsync(new BillIdRequest
+            {
+                BillId = id.ToString()
+            }, options);
+            await PublishBillUpdateAsync(reply, "loyalty_tier_removed", ct);
+            return Map(reply);
+        }, ct);
+    }
+
     private Task PublishBillUpdateAsync(BillInfo value, string action, CancellationToken ct)
     {
         return staffRealtimePublisher.PublishCashierAsync(

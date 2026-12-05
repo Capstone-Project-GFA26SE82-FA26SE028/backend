@@ -501,6 +501,21 @@ public sealed class CashPaymentServiceTests
             throw new NotSupportedException();
         }
 
+        public Task<BillingLoyaltyCustomerDTO?> GetCustomerAsync(Guid restaurantId, Guid customerId, CancellationToken ct)
+        {
+            return Task.FromResult<BillingLoyaltyCustomerDTO?>(null);
+        }
+
+        public Task<BillingPointReservationDTO> ReservePointsAsync(Guid restaurantId, Guid customerId, Guid billId, int points, CancellationToken ct)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task CancelPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
+        {
+            return Task.CompletedTask;
+        }
+
         public Task EarnPointsAsync(Guid restaurantId, Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
         {
             Earned.Add((restaurantId, customerId, billId, finalAmount));

@@ -13,4 +13,9 @@ public interface IBillService
     Task<PagedResult<BillDTO>> GetAll(BillQueryDTO query, CancellationToken ct);
     Task<BillDTO> GetById(Guid id, CancellationToken ct);
     Task<BillDTO> AssignCustomer(Guid billId, Guid? customerId, string? phoneNumber, CancellationToken ct);
+    Task<BillingLoyaltyCustomerDTO?> GetLoyalty(Guid billId, CancellationToken ct);
+    Task<BillDTO> RedeemPoints(Guid billId, int points, CancellationToken ct);
+    Task<BillDTO> RemoveRedeemedPoints(Guid billId, CancellationToken ct);
+    Task<BillDTO> ApplyTierDiscount(Guid billId, CancellationToken ct);
+    Task<BillDTO> RemoveTierDiscount(Guid billId, CancellationToken ct);
 }
