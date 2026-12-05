@@ -40,29 +40,76 @@ function buildInserts(table, columns, rows) {
 }
 
 function uuid(prefix, num) {
-  // Generates consistent predictable UUIDs
-  // prefix is like '10000000-0000-0000-0000-' (24 chars), num is hex padded to 12 chars
   const hexNum = num.toString(16).padStart(12, '0');
   return `${prefix}${hexNum}`;
 }
 
+function sha256Hex(text) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
 function pad(n) { return n < 10 ? '0' + n : n.toString(); }
 
-function fmtDate(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+function fmtUtcDate(d) {
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 
 function fmtDateOnly(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
-console.log('Generating seed data...');
+// Convert VN wall-clock date ('YYYY-MM-DD') + time ('HH:mm:ss') to UTC SQL string
+function vnToUtc(dayStr, timeStr) {
+  const [y, m, d] = dayStr.split('-').map(Number);
+  const [hh, mm, ss] = timeStr.split(':').map(Number);
+  const utcMs = Date.UTC(y, m - 1, d, hh - 7, mm, ss);
+  return fmtUtcDate(new Date(utcMs));
+}
+
+function vnToMs(dayStr, timeStr) {
+  const [y, m, d] = dayStr.split('-').map(Number);
+  const [hh, mm, ss] = timeStr.split(':').map(Number);
+  return Date.UTC(y, m - 1, d, hh - 7, mm, ss);
+}
+
+function round2(n) {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function round6(n) {
+  return Math.round((n + Number.EPSILON) * 1000000) / 1000000;
+}
+
+function round8(n) {
+  return Math.round((n + Number.EPSILON) * 100000000) / 100000000;
+}
+
+function allocateAcrossLines(lines, subTotal, totalAmountToAllocate, setter) {
+  if (lines.length === 0) return;
+  if (totalAmountToAllocate === 0 || subTotal <= 0) {
+    lines.forEach(l => setter(l, 0));
+    return;
+  }
+  let remaining = round2(totalAmountToAllocate);
+  for (let i = 0; i < lines.length; i++) {
+    if (i === lines.length - 1) {
+      setter(lines[i], round2(remaining));
+    } else {
+      const lineGross = round2(lines[i].Quantity * lines[i].UnitPriceSnapshot);
+      const part = round2((totalAmountToAllocate * lineGross) / subTotal);
+      setter(lines[i], part);
+      remaining = round2(remaining - part);
+    }
+  }
+}
+
+console.log('Generating fully reconciled cross-DB seed data...');
 
 // ==========================================
-// 1. BASE IDENTIFIERS
+// 1. BASE IDENTIFIERS (Preserving static IDs required by scripts & tests)
 // ==========================================
-const R1_ID = '20000000-0000-0000-0000-000000000001'; // Nhà hàng Sen Việt (Chính)
-const R2_ID = '20000000-0000-0000-0000-000000000009'; // Nhà hàng Sen Việt (Chi nhánh 2)
+const R1_ID = '20000000-0000-0000-0000-000000000001'; // Nhà hàng Sen Việt - Tràng Tiền
+const R2_ID = '20000000-0000-0000-0000-000000000009'; // Nhà hàng Sen Việt - Chi nhánh Cầu Giấy
 
 // Staff Users
 const U_ADMIN = '10000000-0000-0000-0000-000000000001';
@@ -92,37 +139,49 @@ const TIER_BRONZE  = '30000000-0000-0000-0000-000000000001';
 const TIER_SILVER  = '30000000-0000-0000-0000-000000000002';
 const TIER_GOLD    = '30000000-0000-0000-0000-000000000003';
 const TIER_DIAMOND = '30000000-0000-0000-0000-000000000004';
+const LOYALTY_TIERS = [
+  { id: TIER_DIAMOND, code: 'DIAMOND', name: 'Thành viên Kim Cương', requiredSpend: 10000000, discountPercent: 15.0 },
+  { id: TIER_GOLD,    code: 'GOLD',    name: 'Thành viên Vàng',      requiredSpend: 5000000,  discountPercent: 10.0 },
+  { id: TIER_SILVER,  code: 'SILVER',  name: 'Thành viên Bạc',       requiredSpend: 2000000,  discountPercent: 5.0 },
+  { id: TIER_BRONZE,  code: 'BRONZE',  name: 'Thành viên Đồng',      requiredSpend: 0,        discountPercent: 0.0 },
+];
 const LOYALTY_POLICY_ID = '30000000-0000-0000-0000-000000000010';
 
 const CUSTOMERS = [
-  { id: '30000000-0000-0000-0000-000000000101', phone: '0901234567', name: 'Nguyễn Văn An', tier: TIER_DIAMOND, userRef: U_CUST[0].id },
-  { id: '30000000-0000-0000-0000-000000000102', phone: '0912345678', name: 'Trần Thị Bình', tier: TIER_GOLD, userRef: U_CUST[1].id },
-  { id: '30000000-0000-0000-0000-000000000103', phone: '0923456789', name: 'Lê Hoàng Cường', tier: TIER_SILVER, userRef: U_CUST[2].id },
-  { id: '30000000-0000-0000-0000-000000000104', phone: '0934567890', name: 'Phạm Thị Dung', tier: TIER_SILVER, userRef: U_CUST[3].id },
-  { id: '30000000-0000-0000-0000-000000000105', phone: '0945678901', name: 'Hoàng Văn Em', tier: TIER_BRONZE, userRef: U_CUST[4].id },
-  { id: '30000000-0000-0000-0000-000000000106', phone: '0988776655', name: 'Vũ Thị Phương', tier: TIER_GOLD, userRef: null },
-  { id: '30000000-0000-0000-0000-000000000107', phone: '0977665544', name: 'Đặng Quốc Huy', tier: TIER_BRONZE, userRef: null },
-  { id: '30000000-0000-0000-0000-000000000108', phone: '0966554433', name: 'Bùi Mai Lan', tier: TIER_SILVER, userRef: null },
-  { id: '30000000-0000-0000-0000-000000000109', phone: '0911223344', name: 'Ngô Kiến Huy', tier: TIER_BRONZE, userRef: null },
-  { id: '30000000-0000-0000-0000-000000000110', phone: '0933445566', name: 'Đỗ Thùy Trang', tier: TIER_GOLD, userRef: null },
+  { id: '30000000-0000-0000-0000-000000000101', phone: '0901234567', name: 'Nguyễn Văn An',  userRef: U_CUST[0].id, weight: 10, spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000102', phone: '0912345678', name: 'Trần Thị Bình',  userRef: U_CUST[1].id, weight: 6,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000103', phone: '0923456789', name: 'Lê Hoàng Cường', userRef: U_CUST[2].id, weight: 2,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000104', phone: '0934567890', name: 'Phạm Thị Dung',  userRef: U_CUST[3].id, weight: 2,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000105', phone: '0945678901', name: 'Hoàng Văn Em',   userRef: U_CUST[4].id, weight: 1,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000106', phone: '0988776655', name: 'Vũ Thị Phương',  userRef: null,         weight: 4,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000107', phone: '0977665544', name: 'Đặng Quốc Huy',  userRef: null,         weight: 1,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000108', phone: '0966554433', name: 'Bùi Mai Lan',    userRef: null,         weight: 2,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000109', phone: '0911223344', name: 'Ngô Kiến Huy',   userRef: null,         weight: 1,  spend: 0 },
+  { id: '30000000-0000-0000-0000-000000000110', phone: '0933445566', name: 'Đỗ Thùy Trang',  userRef: null,         weight: 3,  spend: 0 },
 ];
+// Weighted selector so loyal regulars accumulate Diamond/Gold/Silver naturally
+const CUSTOMER_POOL = [];
+CUSTOMERS.forEach(c => {
+  for (let i = 0; i < c.weight; i++) CUSTOMER_POOL.push(c);
+});
 
 // RestaurantDb Areas & Tables
 const AREA_MAIN   = '20000000-0000-0000-0000-000000000002'; // Tầng 1 - Sảnh chính
 const AREA_VIP    = '20000000-0000-0000-0000-000000000003'; // Tầng 2 - Phòng VIP
 const AREA_GARDEN = '20000000-0000-0000-0000-000000000004'; // Sân vườn ngoài trời
+const R2_AREA     = '20000000-0000-0000-0000-000000000902'; // R2 Sảnh chính
 
 const TABLES = [
-  { id: '20000000-0000-0000-0000-000000000011', area: AREA_MAIN, code: 'T01', cap: 4, x: 10, y: 10 },
-  { id: '20000000-0000-0000-0000-000000000012', area: AREA_MAIN, code: 'T02', cap: 4, x: 20, y: 10 },
-  { id: '20000000-0000-0000-0000-000000000013', area: AREA_MAIN, code: 'T03', cap: 4, x: 30, y: 10 },
-  { id: '20000000-0000-0000-0000-000000000014', area: AREA_MAIN, code: 'T04', cap: 6, x: 40, y: 10 },
-  { id: '20000000-0000-0000-0000-000000000015', area: AREA_MAIN, code: 'T05', cap: 6, x: 50, y: 10 },
-  { id: '20000000-0000-0000-0000-000000000016', area: AREA_MAIN, code: 'T06', cap: 2, x: 60, y: 10 },
-  { id: '20000000-0000-0000-0000-000000000017', area: AREA_VIP,  code: 'VIP01', cap: 10, x: 10, y: 30 },
-  { id: '20000000-0000-0000-0000-000000000018', area: AREA_VIP,  code: 'VIP02', cap: 8,  x: 20, y: 30 },
-  { id: '20000000-0000-0000-0000-000000000019', area: AREA_GARDEN, code: 'G01', cap: 4, x: 10, y: 50 },
-  { id: '20000000-0000-0000-0000-000000000020', area: AREA_GARDEN, code: 'G02', cap: 6, x: 20, y: 50 },
+  { id: '20000000-0000-0000-0000-000000000011', area: AREA_MAIN,   code: 'T01',   cap: 4,  x: 10, y: 10 },
+  { id: '20000000-0000-0000-0000-000000000012', area: AREA_MAIN,   code: 'T02',   cap: 4,  x: 20, y: 10 },
+  { id: '20000000-0000-0000-0000-000000000013', area: AREA_MAIN,   code: 'T03',   cap: 4,  x: 30, y: 10 },
+  { id: '20000000-0000-0000-0000-000000000014', area: AREA_MAIN,   code: 'T04',   cap: 6,  x: 40, y: 10 },
+  { id: '20000000-0000-0000-0000-000000000015', area: AREA_MAIN,   code: 'T05',   cap: 6,  x: 50, y: 10 },
+  { id: '20000000-0000-0000-0000-000000000016', area: AREA_MAIN,   code: 'T06',   cap: 2,  x: 60, y: 10 },
+  { id: '20000000-0000-0000-0000-000000000017', area: AREA_VIP,    code: 'VIP01', cap: 10, x: 10, y: 30 },
+  { id: '20000000-0000-0000-0000-000000000018', area: AREA_VIP,    code: 'VIP02', cap: 8,  x: 20, y: 30 },
+  { id: '20000000-0000-0000-0000-000000000019', area: AREA_GARDEN, code: 'G01',   cap: 4,  x: 10, y: 50 },
+  { id: '20000000-0000-0000-0000-000000000020', area: AREA_GARDEN, code: 'G02',   cap: 6,  x: 20, y: 50 },
 ];
 
 // Ordering Kitchen Stations
@@ -131,28 +190,41 @@ const KS_BAR  = '20000000-0000-0000-0000-000000000022'; // Quầy bar & tráng m
 const KS_COLD = '20000000-0000-0000-0000-000000000023'; // Bếp nguội / salad
 
 // Inventory Units
-const U_GRAM = '20000000-0000-0000-0000-000000000100';
-const U_KG   = '20000000-0000-0000-0000-000000000101';
-const U_ML   = '20000000-0000-0000-0000-000000000102';
-const U_L    = '20000000-0000-0000-0000-000000000103';
-const U_CAN  = '20000000-0000-0000-0000-000000000104';
-const U_PIECE= '20000000-0000-0000-0000-000000000105';
+const U_GRAM  = '20000000-0000-0000-0000-000000000100';
+const U_KG    = '20000000-0000-0000-0000-000000000101';
+const U_ML    = '20000000-0000-0000-0000-000000000102';
+const U_L     = '20000000-0000-0000-0000-000000000103';
+const U_CAN   = '20000000-0000-0000-0000-000000000104';
+const U_PIECE = '20000000-0000-0000-0000-000000000105';
 
-// Inventory Ingredients
+function unitIdForCode(code) {
+  switch (code) {
+    case 'g': return U_GRAM;
+    case 'kg': return U_KG;
+    case 'ml': return U_ML;
+    case 'l': return U_L;
+    case 'lon': return U_CAN;
+    case 'qua': return U_PIECE;
+    default: return U_GRAM;
+  }
+}
+
+// Inventory Ingredients (unitCost is VND per BaseUnit!)
 const ING = [
-  { id: '20000000-0000-0000-0000-000000000031', code: 'RICE', name: 'Gạo ST25', unit: 'g', stock: 150000, low: 20000, cost: 25 },
-  { id: '20000000-0000-0000-0000-000000000032', code: 'BEEF', name: 'Thịt bò Úc tươi', unit: 'g', stock: 80000, low: 10000, cost: 280 },
-  { id: '20000000-0000-0000-0000-000000000033', code: 'PORK', name: 'Thịt ba chỉ heo', unit: 'g', stock: 95000, low: 15000, cost: 130 },
-  { id: '20000000-0000-0000-0000-000000000034', code: 'CHICKEN', name: 'Gà ta làm sạch', unit: 'g', stock: 70000, low: 10000, cost: 120 },
-  { id: '20000000-0000-0000-0000-000000000035', code: 'SHRIMP', name: 'Tôm sú tươi', unit: 'g', stock: 50000, low: 8000, cost: 260 },
-  { id: '20000000-0000-0000-0000-000000000036', code: 'NOODLE', name: 'Bún phở tươi', unit: 'g', stock: 60000, low: 10000, cost: 20 },
-  { id: '20000000-0000-0000-0000-000000000037', code: 'VEG', name: 'Rau sống & củ quả', unit: 'g', stock: 45000, low: 5000, cost: 35 },
-  { id: '20000000-0000-0000-0000-000000000038', code: 'HOTPOT_BASE', name: 'Cốt nước dùng lẩu', unit: 'g', stock: 40000, low: 5000, cost: 80 },
-  { id: '20000000-0000-0000-0000-000000000039', code: 'LOTUS_SEED', name: 'Hạt sen Huế', unit: 'g', stock: 25000, low: 3000, cost: 150 },
-  { id: '20000000-0000-0000-0000-00000000003A', code: 'TEA_LEAF', name: 'Trà búp xanh', unit: 'g', stock: 30000, low: 4000, cost: 90 },
-  { id: '20000000-0000-0000-0000-00000000003B', code: 'MILK', name: 'Sữa tươi thanh trùng', unit: 'ml', stock: 60000, low: 8000, cost: 35 },
-  { id: '20000000-0000-0000-0000-00000000003C', code: 'COCA', name: 'Coca/Pepsi lon 330ml', unit: 'lon', stock: 350, low: 50, cost: 10000 },
+  { id: '20000000-0000-0000-0000-000000000031', code: 'RICE',        name: 'Gạo ST25',             unit: 'g',   low: 5000,  unitCost: 35,   weeklyQty: 15000 },
+  { id: '20000000-0000-0000-0000-000000000032', code: 'BEEF',        name: 'Thịt bò Úc tươi',      unit: 'g',   low: 4000,  unitCost: 320,  weeklyQty: 12000 },
+  { id: '20000000-0000-0000-0000-000000000033', code: 'PORK',        name: 'Thịt ba chỉ heo',      unit: 'g',   low: 4000,  unitCost: 145,  weeklyQty: 14000 },
+  { id: '20000000-0000-0000-0000-000000000034', code: 'CHICKEN',     name: 'Gà ta làm sạch',       unit: 'g',   low: 4000,  unitCost: 135,  weeklyQty: 15000 },
+  { id: '20000000-0000-0000-0000-000000000035', code: 'SHRIMP',      name: 'Tôm sú tươi',          unit: 'g',   low: 3000,  unitCost: 290,  weeklyQty: 10000 },
+  { id: '20000000-0000-0000-0000-000000000036', code: 'NOODLE',      name: 'Bún phở tươi',         unit: 'g',   low: 5000,  unitCost: 22,   weeklyQty: 20000 },
+  { id: '20000000-0000-0000-0000-000000000037', code: 'VEG',         name: 'Rau sống & củ quả',    unit: 'g',   low: 6000,  unitCost: 40,   weeklyQty: 12000 },
+  { id: '20000000-0000-0000-0000-000000000038', code: 'HOTPOT_BASE', name: 'Cốt nước dùng lẩu',    unit: 'g',   low: 2000,  unitCost: 90,   weeklyQty: 8000 },
+  { id: '20000000-0000-0000-0000-000000000039', code: 'LOTUS_SEED',  name: 'Hạt sen Huế',          unit: 'g',   low: 1500,  unitCost: 160,  weeklyQty: 5000 },
+  { id: '20000000-0000-0000-0000-00000000003A', code: 'TEA_LEAF',    name: 'Trà búp xanh',         unit: 'g',   low: 1000,  unitCost: 180,  weeklyQty: 380 },
+  { id: '20000000-0000-0000-0000-00000000003B', code: 'MILK',        name: 'Sữa tươi thanh trùng', unit: 'ml',  low: 3000,  unitCost: 38,   weeklyQty: 10000 },
+  { id: '20000000-0000-0000-0000-00000000003C', code: 'COCA',        name: 'Coca/Pepsi lon 330ml', unit: 'lon', low: 40,    unitCost: 8500, weeklyQty: 100 },
 ];
+const ING_BY_ID = Object.fromEntries(ING.map(i => [i.id, i]));
 
 // Catalog Categories
 const CAT_APPETIZER = '20000000-0000-0000-0000-000000000040';
@@ -161,22 +233,22 @@ const CAT_HOTPOT    = '20000000-0000-0000-0000-000000000042';
 const CAT_DESSERT   = '20000000-0000-0000-0000-000000000043';
 const CAT_DRINK     = '20000000-0000-0000-0000-000000000044';
 
-// Catalog Items
+// Catalog Items (note: ing unit matches ING[x].unit!)
 const ITEMS = [
-  { id: '20000000-0000-0000-0000-000000000051', cat: CAT_APPETIZER, code: 'APP-01', name: 'Gỏi cuốn tôm thịt (3 cuốn)', price: 45000, ks: KS_COLD, prep: 10, ings: [{ ing: ING[4].id, qty: 60 }, { ing: ING[2].id, qty: 50 }, { ing: ING[6].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-000000000052', cat: CAT_APPETIZER, code: 'APP-02', name: 'Nem rán Hà Nội giòn rụm', price: 55000, ks: KS_HOT, prep: 15, ings: [{ ing: ING[2].id, qty: 80 }, { ing: ING[6].id, qty: 40 }] },
-  { id: '20000000-0000-0000-0000-000000000053', cat: CAT_MAIN, code: 'PHO-01', name: 'Phở bò tái lăn đặc biệt', price: 65000, ks: KS_HOT, prep: 12, ings: [{ ing: ING[1].id, qty: 120 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 30 }] },
-  { id: '20000000-0000-0000-0000-000000000054', cat: CAT_MAIN, code: 'BUN-01', name: 'Bún chả nướng than hoa', price: 60000, ks: KS_HOT, prep: 15, ings: [{ ing: ING[2].id, qty: 130 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-000000000055', cat: CAT_MAIN, code: 'COM-01', name: 'Cơm sườn nướng mật ong', price: 55000, ks: KS_HOT, prep: 12, ings: [{ ing: ING[0].id, qty: 150 }, { ing: ING[2].id, qty: 140 }] },
-  { id: '20000000-0000-0000-0000-000000000056', cat: CAT_MAIN, code: 'BO-01',  name: 'Bò lúc lắc khoai tây', price: 85000, ks: KS_HOT, prep: 15, ings: [{ ing: ING[1].id, qty: 150 }, { ing: ING[6].id, qty: 80 }] },
-  { id: '20000000-0000-0000-0000-000000000057', cat: CAT_HOTPOT, code: 'LAU-01', name: 'Lẩu Thái hải sản chua cay', price: 299000, ks: KS_HOT, prep: 20, ings: [{ ing: ING[4].id, qty: 250 }, { ing: ING[1].id, qty: 150 }, { ing: ING[7].id, qty: 100 }, { ing: ING[5].id, qty: 250 }] },
-  { id: '20000000-0000-0000-0000-000000000058', cat: CAT_HOTPOT, code: 'LAU-02', name: 'Lẩu gà lá é Tao Ngộ', price: 259000, ks: KS_HOT, prep: 20, ings: [{ ing: ING[3].id, qty: 500 }, { ing: ING[6].id, qty: 150 }, { ing: ING[5].id, qty: 250 }] },
-  { id: '20000000-0000-0000-0000-000000000059', cat: CAT_DESSERT, code: 'DES-01', name: 'Chè hạt sen long nhãn', price: 35000, ks: KS_BAR, prep: 5, ings: [{ ing: ING[8].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-00000000005A', cat: CAT_DESSERT, code: 'DES-02', name: 'Kem dừa Côn Đảo', price: 35000, ks: KS_BAR, prep: 5, ings: [{ ing: ING[10].id, qty: 80 }] },
-  { id: '20000000-0000-0000-0000-00000000005B', cat: CAT_DRINK, code: 'DRK-01', name: 'Trà sen vàng kem cheese', price: 40000, ks: KS_BAR, prep: 5, ings: [{ ing: ING[9].id, qty: 10 }, { ing: ING[8].id, qty: 20 }, { ing: ING[10].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-00000000005C', cat: CAT_DRINK, code: 'DRK-02', name: 'Trà đào cam sả thanh nhiệt', price: 35000, ks: KS_BAR, prep: 5, ings: [{ ing: ING[9].id, qty: 10 }] },
-  { id: '20000000-0000-0000-0000-00000000005D', cat: CAT_DRINK, code: 'DRK-03', name: 'Cà phê sữa đá Sài Gòn', price: 28000, ks: KS_BAR, prep: 5, ings: [{ ing: ING[10].id, qty: 40 }] },
-  { id: '20000000-0000-0000-0000-00000000005E', cat: CAT_DRINK, code: 'DRK-04', name: 'Nước ngọt Coca Cola lon', price: 18000, ks: KS_BAR, prep: 2, ings: [{ ing: ING[11].id, qty: 1 }] },
+  { id: '20000000-0000-0000-0000-000000000051', cat: CAT_APPETIZER, code: 'APP-01', name: 'Gỏi cuốn tôm thịt (3 cuốn)', price: 45000, ks: KS_COLD, chef: U_K1, prep: 10, ings: [{ ing: ING[4].id, qty: 60 }, { ing: ING[2].id, qty: 50 }, { ing: ING[6].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-000000000052', cat: CAT_APPETIZER, code: 'APP-02', name: 'Nem rán Hà Nội giòn rụm', price: 55000, ks: KS_HOT, chef: U_K1, prep: 15, ings: [{ ing: ING[2].id, qty: 80 }, { ing: ING[6].id, qty: 40 }] },
+  { id: '20000000-0000-0000-0000-000000000053', cat: CAT_MAIN,      code: 'PHO-01', name: 'Phở bò tái lăn đặc biệt', price: 65000, ks: KS_HOT, chef: U_K1, prep: 12, ings: [{ ing: ING[1].id, qty: 120 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 30 }] },
+  { id: '20000000-0000-0000-0000-000000000054', cat: CAT_MAIN,      code: 'BUN-01', name: 'Bún chả nướng than hoa', price: 60000, ks: KS_HOT, chef: U_K1, prep: 15, ings: [{ ing: ING[2].id, qty: 130 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-000000000055', cat: CAT_MAIN,      code: 'COM-01', name: 'Cơm sườn nướng mật ong', price: 55000, ks: KS_HOT, chef: U_K1, prep: 12, ings: [{ ing: ING[0].id, qty: 150 }, { ing: ING[2].id, qty: 140 }] },
+  { id: '20000000-0000-0000-0000-000000000056', cat: CAT_MAIN,      code: 'BO-01',  name: 'Bò lúc lắc khoai tây', price: 85000, ks: KS_HOT, chef: U_K1, prep: 15, ings: [{ ing: ING[1].id, qty: 150 }, { ing: ING[6].id, qty: 80 }] },
+  { id: '20000000-0000-0000-0000-000000000057', cat: CAT_HOTPOT,    code: 'LAU-01', name: 'Lẩu Thái hải sản chua cay', price: 299000, ks: KS_HOT, chef: U_K1, prep: 20, ings: [{ ing: ING[4].id, qty: 250 }, { ing: ING[1].id, qty: 150 }, { ing: ING[7].id, qty: 100 }, { ing: ING[5].id, qty: 250 }] },
+  { id: '20000000-0000-0000-0000-000000000058', cat: CAT_HOTPOT,    code: 'LAU-02', name: 'Lẩu gà lá é Tao Ngộ', price: 259000, ks: KS_HOT, chef: U_K1, prep: 20, ings: [{ ing: ING[3].id, qty: 500 }, { ing: ING[6].id, qty: 150 }, { ing: ING[5].id, qty: 250 }] },
+  { id: '20000000-0000-0000-0000-000000000059', cat: CAT_DESSERT,   code: 'DES-01', name: 'Chè hạt sen long nhãn', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[8].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-00000000005A', cat: CAT_DESSERT,   code: 'DES-02', name: 'Kem dừa Côn Đảo', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[10].id, qty: 80 }] },
+  { id: '20000000-0000-0000-0000-00000000005B', cat: CAT_DRINK,     code: 'DRK-01', name: 'Trà sen vàng kem cheese', price: 40000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[9].id, qty: 10 }, { ing: ING[8].id, qty: 20 }, { ing: ING[10].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-00000000005C', cat: CAT_DRINK,     code: 'DRK-02', name: 'Trà đào cam sả thanh nhiệt', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[9].id, qty: 10 }] },
+  { id: '20000000-0000-0000-0000-00000000005D', cat: CAT_DRINK,     code: 'DRK-03', name: 'Cà phê sữa đá Sài Gòn', price: 28000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[10].id, qty: 40 }] },
+  { id: '20000000-0000-0000-0000-00000000005E', cat: CAT_DRINK,     code: 'DRK-04', name: 'Nước ngọt Coca Cola lon', price: 18000, ks: KS_BAR, chef: U_K2, prep: 2, ings: [{ ing: ING[11].id, qty: 1 }] },
 ];
 
 // Option Groups & Options
@@ -185,150 +257,76 @@ const OG_SUGAR   = '20000000-0000-0000-0000-000000000072';
 const OG_ICE     = '20000000-0000-0000-0000-000000000073';
 
 const OPTIONS = [
-  { id: '20000000-0000-0000-0000-000000000081', og: OG_TOPPING, name: 'Thêm thịt bò tươi', price: 25000 },
-  { id: '20000000-0000-0000-0000-000000000082', og: OG_TOPPING, name: 'Thêm cơm trắng', price: 10000 },
-  { id: '20000000-0000-0000-0000-000000000083', og: OG_TOPPING, name: 'Thêm bún tươi', price: 10000 },
-  { id: '20000000-0000-0000-0000-000000000084', og: OG_TOPPING, name: 'Thêm trứng ốp la', price: 10000 },
-  { id: '20000000-0000-0000-0000-000000000085', og: OG_SUGAR,   name: '100% đường (chuẩn)', price: 0 },
-  { id: '20000000-0000-0000-0000-000000000086', og: OG_SUGAR,   name: '50% đường (ít ngọt)', price: 0 },
-  { id: '20000000-0000-0000-0000-000000000087', og: OG_SUGAR,   name: 'Không đường', price: 0 },
-  { id: '20000000-0000-0000-0000-000000000088', og: OG_ICE,     name: 'Bình thường (nhiều đá)', price: 0 },
-  { id: '20000000-0000-0000-0000-000000000089', og: OG_ICE,     name: 'Ít đá', price: 0 },
-  { id: '20000000-0000-0000-0000-00000000008A', og: OG_ICE,     name: 'Không đá', price: 0 },
+  { id: '20000000-0000-0000-0000-000000000081', og: OG_TOPPING, name: 'Thêm thịt bò tươi', price: 25000, ings: [{ ing: ING[1].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-000000000082', og: OG_TOPPING, name: 'Thêm cơm trắng',     price: 10000, ings: [{ ing: ING[0].id, qty: 120 }] },
+  { id: '20000000-0000-0000-0000-000000000083', og: OG_TOPPING, name: 'Thêm bún tươi',      price: 10000, ings: [{ ing: ING[5].id, qty: 120 }] },
+  { id: '20000000-0000-0000-0000-000000000084', og: OG_TOPPING, name: 'Thêm chả nướng',     price: 15000, ings: [{ ing: ING[2].id, qty: 60 }] },
+  { id: '20000000-0000-0000-0000-000000000085', og: OG_SUGAR,   name: '100% đường (chuẩn)', price: 0, ings: [] },
+  { id: '20000000-0000-0000-0000-000000000086', og: OG_SUGAR,   name: '50% đường (ít ngọt)', price: 0, ings: [] },
+  { id: '20000000-0000-0000-0000-000000000087', og: OG_SUGAR,   name: 'Không đường',        price: 0, ings: [] },
+  { id: '20000000-0000-0000-0000-000000000088', og: OG_ICE,     name: 'Bình thường (nhiều đá)', price: 0, ings: [] },
+  { id: '20000000-0000-0000-0000-000000000089', og: OG_ICE,     name: 'Ít đá',            price: 0, ings: [] },
+  { id: '20000000-0000-0000-0000-00000000008A', og: OG_ICE,     name: 'Không đá',         price: 0, ings: [] },
 ];
 
 // Billing Config
-const CASH_REG_ID = '40000000-0000-0000-0000-000000000001';
-const TAX_POLICY_ID = '40000000-0000-0000-0000-000000000002';
-const PROMO_1_ID = '40000000-0000-0000-0000-000000000011'; // Giảm 10%
-const PROMO_2_ID = '40000000-0000-0000-0000-000000000012'; // Giảm 20k
-const VOUCHER_1_ID = '40000000-0000-0000-0000-000000000021'; // SENVIET2026 (50k)
-const VOUCHER_2_ID = '40000000-0000-0000-0000-000000000022'; // VIPMEMBER (100k)
-const VOUCHER_3_ID = '40000000-0000-0000-0000-000000000023'; // FREESHIP (30k)
+const CASH_REG_ID    = '40000000-0000-0000-0000-000000000001';
+const R2_CASH_REG_ID = '40000000-0000-0000-0000-000000000901';
+const TAX_POLICY_ID  = '40000000-0000-0000-0000-000000000002';
+const R2_TAX_POLICY_ID = '40000000-0000-0000-0000-000000000902';
+const PROMO_1_ID     = '40000000-0000-0000-0000-000000000011'; // Giảm 10% đơn >= 200k
+const PROMO_2_ID     = '40000000-0000-0000-0000-000000000012'; // Giảm 20k cho món chính
+const VOUCHER_1_ID   = '40000000-0000-0000-0000-000000000021'; // SENVIET2026 (50k)
+const VOUCHER_2_ID   = '40000000-0000-0000-0000-000000000022'; // VIPMEMBER (100k)
+const VOUCHER_3_ID   = '40000000-0000-0000-0000-000000000023'; // FREESHIP (30k)
 
-console.log('Building datasets...');
-
-// ==========================================
-// 2. SIMULATION GENERATION: 30 DAYS (2026-10-25 to 2026-11-25)
-// ==========================================
-
-// Collections for all 7 databases
+// Database Collections
 const db_identity = {
-  Role: [],
-  User: [],
-  UserSession: [],
-  AuditLog: [],
-  Notification: [],
-  NotificationRecipient: [],
-  Announcement: [],
-  NotificationSetting: [],
-  StaffTransfer: []
+  Role: [], User: [], UserSession: [], AuditLog: [],
+  Notification: [], NotificationRecipient: [], Announcement: [],
+  NotificationSetting: [], StaffTransfer: []
 };
-
 const db_restaurant = {
-  Restaurant: [],
-  Area: [],
-  OpeningHour: [],
-  Table: [],
-  RestaurantStaff: [],
-  Qr: [],
-  Reservation: [],
-  ReservationTable: [],
-  TableSession: [],
-  SessionTable: [],
-  GuestAccess: [],
-  ServiceRequest: [],
-  StaffTransferReceipt: [],
-  TableTransferSession: [],
-  NotificationOutbox: []
+  Restaurant: [], Area: [], OpeningHour: [], Table: [],
+  RestaurantStaff: [], Qr: [], Reservation: [], ReservationTable: [],
+  TableSession: [], SessionTable: [], GuestAccess: [], ServiceRequest: [],
+  StaffTransferReceipt: [], TableTransferSession: [], RestaurantRegistration: [], NotificationOutbox: []
 };
-
 const db_catalog = {
-  Category: [],
-  Item: [],
-  Price: [],
-  OptionGroup: [],
-  Option: [],
-  ItemOptionGroup: [],
-  RecipeVersion: [],
-  RecipeIngredient: [],
-  RecipeMedia: []
+  Category: [], Item: [], Price: [], OptionGroup: [],
+  Option: [], ItemOptionGroup: [], RecipeVersion: [],
+  RecipeIngredient: [], RecipeMedia: []
 };
-
 const db_inventory = {
-  Unit: [],
-  Ingredient: [],
-  IngredientUnit: [],
-  GoodsReceipt: [],
-  GoodsReceiptItem: [],
-  StockIssue: [],
-  Stocktake: [],
-  StocktakeItem: [],
-  StockMovement: []
+  Unit: [], Ingredient: [], IngredientUnit: [],
+  GoodsReceipt: [], GoodsReceiptItem: [], StockIssue: [],
+  Stocktake: [], StocktakeItem: [], StockMovement: []
 };
-
 const db_ordering = {
-  KitchenStation: [],
-  KitchenAssignment: [],
-  Cart: [],
-  CartItem: [],
-  CartItemOption: [],
-  CheckoutLock: [],
-  Order: [],
-  OrderItem: [],
-  OrderItemOption: [],
-  KitchenTask: [],
-  Event: [],
-  ServiceRecord: [],
-  CancellationRequest: [],
-  TableTransfer: [],
-  NotificationOutbox: []
+  KitchenStation: [], KitchenAssignment: [],
+  Cart: [], CartItem: [], CartItemOption: [], CheckoutLock: [],
+  Order: [], OrderItem: [], OrderItemOption: [],
+  KitchenTask: [], Event: [], ServiceRecord: [],
+  CancellationRequest: [], TableTransfer: [], NotificationOutbox: []
 };
-
 const db_customer = {
-  LoyaltyTier: [],
-  LoyaltyPolicy: [],
-  Customer: [],
-  LoyaltyEntry: [],
-  PointReservation: [],
-  FeedbackAccess: [],
-  Feedback: [],
-  FeedbackItem: []
+  LoyaltyTier: [], LoyaltyPolicy: [], Customer: [],
+  LoyaltyEntry: [], PointReservation: [],
+  FeedbackAccess: [], Feedback: [], FeedbackItem: []
 };
-
 const db_billing = {
-  PaymentMethod: [],
-  PaymentProviderConfig: [],
-  DiscountLimit: [],
-  TaxFeePolicy: [],
-  Promotion: [],
-  PromotionTarget: [],
-  Voucher: [],
-  CashRegister: [],
-  CashShift: [],
-  ShiftReport: [],
-  Bill: [],
-  BillLine: [],
-  BillCheckout: [],
-  BillAdjustment: [],
-  Payment: [],
-  CashMovement: [],
-  CashHandover: [],
-  OnlinePayments: [],
-  PaymentWebhook: [],
-  ReceiptPrint: [],
-  ElectronicInvoice: [],
-  Refund: [],
-  RefundLine: [],
-  VoucherRedemption: [],
-  NotificationOutbox: []
+  PaymentMethod: [], PaymentProviderConfig: [], DiscountLimit: [],
+  TaxFeePolicy: [], Promotion: [], PromotionTarget: [], Voucher: [],
+  CashRegister: [], CashShift: [], ShiftReport: [],
+  Bill: [], BillLine: [], BillCheckout: [], BillAdjustment: [],
+  Payment: [], CashMovement: [], CashHandover: [],
+  OnlinePayments: [], PaymentWebhook: [], ReceiptPrint: [],
+  ElectronicInvoice: [], VoucherRedemption: [], NotificationOutbox: []
 };
 
 // ----------------------------------------------------
 // POPULATE STATIC MASTER DATA
 // ----------------------------------------------------
-
-// IdentityDb Roles
 [
   { RoleId: 'admin', RoleName: 'Quản trị viên', Description: 'Quản trị toàn quyền hệ thống' },
   { RoleId: 'manager', RoleName: 'Quản lý', Description: 'Quản lý vận hành nhà hàng' },
@@ -340,18 +338,17 @@ const db_billing = {
   { RoleId: 'platform_admin', RoleName: 'Quản trị nền tảng', Description: 'Quản trị hệ thống đa chi nhánh' }
 ].forEach(r => db_identity.Role.push(r));
 
-// IdentityDb Users
 [
   { UserId: U_ADMIN, RoleId: 'admin', UserName: 'admin', Email: 'admin@sen-viet.test', PhoneNumber: '0900000001', FullName: 'Nguyễn Văn Minh (Admin)', AvatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb', PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_MGR, RoleId: 'manager', UserName: 'manager', Email: 'manager@sen-viet.test', PhoneNumber: '0900000002', FullName: 'Trần Thị Thu (Quản lý)', AvatarUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2', PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_W1, RoleId: 'waiter', UserName: 'waiter1', Email: 'waiter1@sen-viet.test', PhoneNumber: '0900000003', FullName: 'Lê Hoàng Long (Phục vụ 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_W2, RoleId: 'waiter', UserName: 'waiter2', Email: 'waiter2@sen-viet.test', PhoneNumber: '0900000013', FullName: 'Vũ Quốc Bảo (Phục vụ 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_C1, RoleId: 'cashier', UserName: 'cashier1', Email: 'cashier1@sen-viet.test', PhoneNumber: '0900000004', FullName: 'Nguyễn Mai Anh (Thu ngân 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_C2, RoleId: 'cashier', UserName: 'cashier2', Email: 'cashier2@sen-viet.test', PhoneNumber: '0900000014', FullName: 'Đặng Thùy Linh (Thu ngân 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_K1, RoleId: 'kitchen', UserName: 'kitchen_hot', Email: 'kitchen1@sen-viet.test', PhoneNumber: '0900000005', FullName: 'Phạm Đức Thành (Bếp trưởng)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_K2, RoleId: 'kitchen', UserName: 'kitchen_bar', Email: 'kitchen2@sen-viet.test', PhoneNumber: '0900000015', FullName: 'Hoàng Kim Ngân (Pha chế)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_INV, RoleId: 'inventory', UserName: 'inventory', Email: 'inventory@sen-viet.test', PhoneNumber: '0900000006', FullName: 'Bùi Tuấn Kiệt (Thủ kho)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_PLT, RoleId: 'platform_admin', UserName: 'platform-admin', Email: 'platform-admin@sen-viet.test', PhoneNumber: '0900000007', FullName: 'Quản trị Nền tảng Sen Việt', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: null, ProvisioningPending: false }
+  { UserId: U_MGR,   RoleId: 'manager', UserName: 'manager', Email: 'manager@sen-viet.test', PhoneNumber: '0900000002', FullName: 'Trần Thị Thu (Quản lý)', AvatarUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2', PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_W1,    RoleId: 'waiter', UserName: 'waiter1', Email: 'waiter1@sen-viet.test', PhoneNumber: '0900000003', FullName: 'Lê Hoàng Long (Phục vụ 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_W2,    RoleId: 'waiter', UserName: 'waiter2', Email: 'waiter2@sen-viet.test', PhoneNumber: '0900000013', FullName: 'Vũ Quốc Bảo (Phục vụ 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_C1,    RoleId: 'cashier', UserName: 'cashier1', Email: 'cashier1@sen-viet.test', PhoneNumber: '0900000004', FullName: 'Nguyễn Mai Anh (Thu ngân 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_C2,    RoleId: 'cashier', UserName: 'cashier2', Email: 'cashier2@sen-viet.test', PhoneNumber: '0900000014', FullName: 'Đặng Thùy Linh (Thu ngân 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K1,    RoleId: 'kitchen', UserName: 'kitchen_hot', Email: 'kitchen1@sen-viet.test', PhoneNumber: '0900000005', FullName: 'Phạm Đức Thành (Bếp trưởng)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K2,    RoleId: 'kitchen', UserName: 'kitchen_bar', Email: 'kitchen2@sen-viet.test', PhoneNumber: '0900000015', FullName: 'Hoàng Kim Ngân (Pha chế)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_INV,   RoleId: 'inventory', UserName: 'inventory', Email: 'inventory@sen-viet.test', PhoneNumber: '0900000006', FullName: 'Bùi Tuấn Kiệt (Thủ kho)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_PLT,   RoleId: 'platform_admin', UserName: 'platform-admin', Email: 'platform-admin@sen-viet.test', PhoneNumber: '0900000007', FullName: 'Quản trị Nền tảng Sen Việt', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: null, ProvisioningPending: false }
 ].forEach(u => db_identity.User.push(u));
 
 U_CUST.forEach((c, idx) => {
@@ -372,25 +369,23 @@ U_CUST.forEach((c, idx) => {
   });
 });
 
-// Identity NotificationSettings
 ['OrderCreated', 'LowStockAlert', 'ShiftClosed', 'ServiceRequestCall', 'CancellationRequested'].forEach(t => {
   db_identity.NotificationSetting.push({ RestaurantId: R1_ID, Type: t, Enabled: true });
 });
 
-// RestaurantDb Restaurants
+// Restaurants
 db_restaurant.Restaurant.push(
   { RestaurantId: R1_ID, RestaurantName: 'Nhà hàng Sen Việt - Tràng Tiền', TaxCode: '0109876543', Address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', Hotline: '02439876543', LogoUrl: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4', TimeZone: 'Asia/Ho_Chi_Minh' },
   { RestaurantId: R2_ID, RestaurantName: 'Nhà hàng Sen Việt - Chi nhánh Cầu Giấy', TaxCode: '0109876543-001', Address: 'Số 102 Cầu Giấy, Quận Cầu Giấy, Hà Nội', Hotline: '02437654321', LogoUrl: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4', TimeZone: 'Asia/Ho_Chi_Minh' }
 );
 
-// RestaurantDb Areas
 db_restaurant.Area.push(
-  { AreaId: AREA_MAIN, RestaurantId: R1_ID, AreaCode: 'MAIN', AreaName: 'Tầng 1 - Sảnh chính', ServiceType: 'DineIn', SpaceType: 'Indoor', IsActive: true },
-  { AreaId: AREA_VIP, RestaurantId: R1_ID, AreaCode: 'VIP', AreaName: 'Tầng 2 - Phòng VIP', ServiceType: 'DineIn', SpaceType: 'Indoor', IsActive: true },
-  { AreaId: AREA_GARDEN, RestaurantId: R1_ID, AreaCode: 'GARDEN', AreaName: 'Sân vườn ngoài trời', ServiceType: 'DineIn', SpaceType: 'Outdoor', IsActive: true }
+  { AreaId: AREA_MAIN,   RestaurantId: R1_ID, AreaCode: 'MAIN',   AreaName: 'Tầng 1 - Sảnh chính',   ServiceType: 'DineIn', SpaceType: 'Indoor',  IsActive: true },
+  { AreaId: AREA_VIP,    RestaurantId: R1_ID, AreaCode: 'VIP',    AreaName: 'Tầng 2 - Phòng VIP',    ServiceType: 'DineIn', SpaceType: 'Indoor',  IsActive: true },
+  { AreaId: AREA_GARDEN, RestaurantId: R1_ID, AreaCode: 'GARDEN', AreaName: 'Sân vườn ngoài trời',   ServiceType: 'DineIn', SpaceType: 'Outdoor', IsActive: true },
+  { AreaId: R2_AREA,     RestaurantId: R2_ID, AreaCode: 'MAIN',   AreaName: 'Tầng 1 - Sảnh chính',   ServiceType: 'DineIn', SpaceType: 'Indoor',  IsActive: true }
 );
 
-// RestaurantDb Tables & QR
 TABLES.forEach((t, index) => {
   db_restaurant.Table.push({
     TableId: t.id,
@@ -402,22 +397,33 @@ TABLES.forEach((t, index) => {
     IsActive: true,
     CleaningStatus: 'Clean'
   });
+  const qrToken = `SEED_QR_${t.code}_SENVIET2026`;
   db_restaurant.Qr.push({
     QrId: uuid('20000000-0000-0000-0001-', index + 1),
     TableId: t.id,
-    TokenHash: crypto.createHash('sha256').update(`TABLE_${t.code}_SECRET`).digest('hex'),
+    TokenHash: sha256Hex(qrToken),
     CreatedAt: '2026-01-01 00:00:00',
     RevokedAt: null,
-    ImageUrl: `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=http://localhost:5173/menu?table=${t.id}`
+    ImageUrl: `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`http://localhost:5173/menu#qr=${qrToken}&table=${t.code}`)}`
   });
 });
 
-// RestaurantStaff
+// R2 starter table
+db_restaurant.Table.push({
+  TableId: '20000000-0000-0000-0000-000000000911',
+  AreaId: R2_AREA,
+  TableCode: 'CG01',
+  Capacity: 4,
+  PositionX: 10,
+  PositionY: 10,
+  IsActive: true,
+  CleaningStatus: 'Clean'
+});
+
 [U_ADMIN, U_MGR, U_W1, U_W2, U_C1, U_C2, U_K1, U_K2, U_INV].forEach(uid => {
   db_restaurant.RestaurantStaff.push({ RestaurantId: R1_ID, UserIdRef: uid, IsActive: true });
 });
 
-// OpeningHour for all 7 days (0..6)
 for (let d = 0; d <= 6; d++) {
   db_restaurant.OpeningHour.push({
     OpeningHourId: uuid('20000000-0000-0000-0002-', d + 1),
@@ -426,18 +432,25 @@ for (let d = 0; d <= 6; d++) {
     OpenAt: '08:00:00',
     CloseAt: '22:30:00'
   });
+  db_restaurant.OpeningHour.push({
+    OpeningHourId: uuid('20000000-0000-0000-0002-', d + 101),
+    RestaurantId: R2_ID,
+    DayOfWeek: d,
+    OpenAt: '08:00:00',
+    CloseAt: '22:30:00'
+  });
 }
 
-// Catalog Categories
+// Catalog Master
 db_catalog.Category.push(
-  { CategoryId: CAT_APPETIZER, CategoryCode: 'APPETIZER', CategoryName: 'Khai vị đặc sắc', IsActive: true, RestaurantId: R1_ID },
-  { CategoryId: CAT_MAIN, CategoryCode: 'MAIN', CategoryName: 'Món chính truyền thống', IsActive: true, RestaurantId: R1_ID },
-  { CategoryId: CAT_HOTPOT, CategoryCode: 'HOTPOT', CategoryName: 'Lẩu & Đặc sản Sen Việt', IsActive: true, RestaurantId: R1_ID },
-  { CategoryId: CAT_DESSERT, CategoryCode: 'DESSERT', CategoryName: 'Tráng miệng thanh tao', IsActive: true, RestaurantId: R1_ID },
-  { CategoryId: CAT_DRINK, CategoryCode: 'DRINK', CategoryName: 'Đồ uống & Trà hoa quả', IsActive: true, RestaurantId: R1_ID }
+  { CategoryId: CAT_APPETIZER, CategoryCode: 'APPETIZER', CategoryName: 'Khai vị đặc sắc',         IsActive: true, RestaurantId: R1_ID },
+  { CategoryId: CAT_MAIN,      CategoryCode: 'MAIN',      CategoryName: 'Món chính truyền thống',  IsActive: true, RestaurantId: R1_ID },
+  { CategoryId: CAT_HOTPOT,    CategoryCode: 'HOTPOT',    CategoryName: 'Lẩu & Đặc sản Sen Việt',  IsActive: true, RestaurantId: R1_ID },
+  { CategoryId: CAT_DESSERT,   CategoryCode: 'DESSERT',   CategoryName: 'Tráng miệng thanh tao',   IsActive: true, RestaurantId: R1_ID },
+  { CategoryId: CAT_DRINK,     CategoryCode: 'DRINK',     CategoryName: 'Đồ uống & Trà hoa quả',   IsActive: true, RestaurantId: R1_ID }
 );
 
-// Catalog Items, Prices, RecipeVersions, RecipeIngredients, RecipeMedia
+let recipeIngSeq = 1;
 ITEMS.forEach((it, idx) => {
   db_catalog.Item.push({
     ItemId: it.id,
@@ -476,12 +489,13 @@ ITEMS.forEach((it, idx) => {
     RestaurantId: R1_ID
   });
 
-  it.ings.forEach((ing, ingIdx) => {
+  it.ings.forEach(ing => {
+    const ingMaster = ING_BY_ID[ing.ing];
     db_catalog.RecipeIngredient.push({
-      RecipeIngredientId: uuid('20000000-0000-0000-0005-', idx * 10 + ingIdx + 1),
+      RecipeIngredientId: uuid('20000000-0000-0000-0005-', recipeIngSeq++),
       RecipeVersionId: recipeVerId,
       IngredientRef: ing.ing,
-      UnitRef: U_GRAM,
+      UnitRef: unitIdForCode(ingMaster.unit),
       Quantity: ing.qty,
       BaseQuantitySnapshot: ing.qty,
       ConversionFactorSnapshot: 1,
@@ -499,11 +513,10 @@ ITEMS.forEach((it, idx) => {
   });
 });
 
-// OptionGroups & Options
 db_catalog.OptionGroup.push(
   { OptionGroupId: OG_TOPPING, OptionGroupName: 'Món ăn kèm & Topping thêm', RestaurantId: R1_ID },
-  { OptionGroupId: OG_SUGAR, OptionGroupName: 'Độ ngọt (Mức đường)', RestaurantId: R1_ID },
-  { OptionGroupId: OG_ICE, OptionGroupName: 'Lượng đá lạnh', RestaurantId: R1_ID }
+  { OptionGroupId: OG_SUGAR,   OptionGroupName: 'Độ ngọt (Mức đường)',        RestaurantId: R1_ID },
+  { OptionGroupId: OG_ICE,     OptionGroupName: 'Lượng đá lạnh',              RestaurantId: R1_ID }
 );
 
 OPTIONS.forEach((opt, idx) => {
@@ -516,99 +529,84 @@ OPTIONS.forEach((opt, idx) => {
     RestaurantId: R1_ID
   });
 
-  // Recipe for options if needed
-  const rVerId = uuid('20000000-0000-0000-0007-', idx + 1);
-  db_catalog.RecipeVersion.push({
-    RecipeVersionId: rVerId,
-    ItemId: null,
-    OptionId: opt.id,
-    Version: 1,
-    EffectiveFrom: '2026-01-01 00:00:00',
-    EffectiveTo: null,
-    Instructions: `Chuẩn bị option: ${opt.name}`,
-    RestaurantId: R1_ID
-  });
+  if (opt.ings.length > 0) {
+    const rVerId = uuid('20000000-0000-0000-0007-', idx + 1);
+    db_catalog.RecipeVersion.push({
+      RecipeVersionId: rVerId,
+      ItemId: null,
+      OptionId: opt.id,
+      Version: 1,
+      EffectiveFrom: '2026-01-01 00:00:00',
+      EffectiveTo: null,
+      Instructions: `Chuẩn bị topping thêm: ${opt.name}`,
+      RestaurantId: R1_ID
+    });
+    opt.ings.forEach(ing => {
+      const ingMaster = ING_BY_ID[ing.ing];
+      db_catalog.RecipeIngredient.push({
+        RecipeIngredientId: uuid('20000000-0000-0000-0005-', recipeIngSeq++),
+        RecipeVersionId: rVerId,
+        IngredientRef: ing.ing,
+        UnitRef: unitIdForCode(ingMaster.unit),
+        Quantity: ing.qty,
+        BaseQuantitySnapshot: ing.qty,
+        ConversionFactorSnapshot: 1,
+        RestaurantId: R1_ID
+      });
+    });
+  }
 });
 
-// ItemOptionGroups: Main dishes get OG_TOPPING; Drinks get OG_SUGAR and OG_ICE
 ITEMS.forEach(it => {
   if (it.cat === CAT_MAIN) {
     db_catalog.ItemOptionGroup.push({
-      ItemId: it.id,
-      OptionGroupId: OG_TOPPING,
-      MinSelection: 0,
-      MaxSelection: 2,
-      RestaurantId: R1_ID
+      ItemId: it.id, OptionGroupId: OG_TOPPING, MinSelection: 0, MaxSelection: 2, RestaurantId: R1_ID
     });
   } else if (it.cat === CAT_DRINK && it.id !== ITEMS[13].id) {
     db_catalog.ItemOptionGroup.push(
       { ItemId: it.id, OptionGroupId: OG_SUGAR, MinSelection: 0, MaxSelection: 1, RestaurantId: R1_ID },
-      { ItemId: it.id, OptionGroupId: OG_ICE, MinSelection: 0, MaxSelection: 1, RestaurantId: R1_ID }
+      { ItemId: it.id, OptionGroupId: OG_ICE,   MinSelection: 0, MaxSelection: 1, RestaurantId: R1_ID }
     );
   }
 });
 
 // Inventory Units
 db_inventory.Unit.push(
-  { UnitId: U_GRAM, Code: 'g', Name: 'Gram', RestaurantId: R1_ID },
-  { UnitId: U_KG, Code: 'kg', Name: 'Kilogram', RestaurantId: R1_ID },
-  { UnitId: U_ML, Code: 'ml', Name: 'Milliliter', RestaurantId: R1_ID },
-  { UnitId: U_L, Code: 'l', Name: 'Lít', RestaurantId: R1_ID },
-  { UnitId: U_CAN, Code: 'lon', Name: 'Lon', RestaurantId: R1_ID },
-  { UnitId: U_PIECE, Code: 'qua', Name: 'Quả', RestaurantId: R1_ID }
+  { UnitId: U_GRAM,  Code: 'g',   Name: 'Gram',       RestaurantId: R1_ID },
+  { UnitId: U_KG,    Code: 'kg',  Name: 'Kilogram',   RestaurantId: R1_ID },
+  { UnitId: U_ML,    Code: 'ml',  Name: 'Milliliter', RestaurantId: R1_ID },
+  { UnitId: U_L,     Code: 'l',   Name: 'Lít',        RestaurantId: R1_ID },
+  { UnitId: U_CAN,   Code: 'lon', Name: 'Lon',        RestaurantId: R1_ID },
+  { UnitId: U_PIECE, Code: 'qua', Name: 'Quả',        RestaurantId: R1_ID }
 );
 
-// Inventory Ingredients & Conversions
 ING.forEach(ing => {
-  db_inventory.Ingredient.push({
-    IngredientId: ing.id,
-    IngredientCode: ing.code,
-    IngredientName: ing.name,
-    BaseUnit: ing.unit,
-    StockQuantity: ing.stock,
-    LowStockThreshold: ing.low,
-    IsActive: true,
-    RestaurantId: R1_ID
-  });
-
   if (ing.unit === 'g') {
-    db_inventory.IngredientUnit.push({
-      IngredientId: ing.id,
-      UnitId: U_KG,
-      ConversionFactor: 1000,
-      RestaurantId: R1_ID
-    });
+    db_inventory.IngredientUnit.push({ IngredientId: ing.id, UnitId: U_KG, ConversionFactor: 1000, RestaurantId: R1_ID });
   } else if (ing.unit === 'ml') {
-    db_inventory.IngredientUnit.push({
-      IngredientId: ing.id,
-      UnitId: U_L,
-      ConversionFactor: 1000,
-      RestaurantId: R1_ID
-    });
+    db_inventory.IngredientUnit.push({ IngredientId: ing.id, UnitId: U_L,  ConversionFactor: 1000, RestaurantId: R1_ID });
   }
 });
 
 // Ordering KitchenStations & Assignments
 db_ordering.KitchenStation.push(
-  { KitchenStationId: KS_HOT, KitchenStationCode: 'HOT', KitchenStationName: 'Bếp nóng & Lẩu chính', IsActive: true, RestaurantId: R1_ID },
-  { KitchenStationId: KS_BAR, KitchenStationCode: 'BAR', KitchenStationName: 'Quầy pha chế & Tráng miệng', IsActive: true, RestaurantId: R1_ID },
-  { KitchenStationId: KS_COLD, KitchenStationCode: 'COLD', KitchenStationName: 'Bếp nguội & Khai vị', IsActive: true, RestaurantId: R1_ID }
+  { KitchenStationId: KS_HOT,  KitchenStationCode: 'HOT',  KitchenStationName: 'Bếp nóng & Lẩu chính',       IsActive: true, RestaurantId: R1_ID },
+  { KitchenStationId: KS_BAR,  KitchenStationCode: 'BAR',  KitchenStationName: 'Quầy pha chế & Tráng miệng', IsActive: true, RestaurantId: R1_ID },
+  { KitchenStationId: KS_COLD, KitchenStationCode: 'COLD', KitchenStationName: 'Bếp nguội & Khai vị',        IsActive: true, RestaurantId: R1_ID }
 );
-
 db_ordering.KitchenAssignment.push(
-  { KitchenStationId: KS_HOT, UserRef: U_K1, RestaurantId: R1_ID },
-  { KitchenStationId: KS_BAR, UserRef: U_K2, RestaurantId: R1_ID },
+  { KitchenStationId: KS_HOT,  UserRef: U_K1, RestaurantId: R1_ID },
+  { KitchenStationId: KS_BAR,  UserRef: U_K2, RestaurantId: R1_ID },
   { KitchenStationId: KS_COLD, UserRef: U_K1, RestaurantId: R1_ID }
 );
 
-// CustomerDb Loyalty Tiers & Policy
+// Customer Master (Customers pushed AFTER calculating spend & assigning matching Tiers!)
 db_customer.LoyaltyTier.push(
-  { LoyaltyTierId: TIER_BRONZE, LoyaltyTierCode: 'BRONZE', LoyaltyTierName: 'Thành viên Đồng', RequiredSpend: 0, DiscountPercent: 0, RestaurantId: R1_ID },
-  { LoyaltyTierId: TIER_SILVER, LoyaltyTierCode: 'SILVER', LoyaltyTierName: 'Thành viên Bạc', RequiredSpend: 2000000, DiscountPercent: 5.0, RestaurantId: R1_ID },
-  { LoyaltyTierId: TIER_GOLD, LoyaltyTierCode: 'GOLD', LoyaltyTierName: 'Thành viên Vàng', RequiredSpend: 5000000, DiscountPercent: 10.0, RestaurantId: R1_ID },
+  { LoyaltyTierId: TIER_BRONZE,  LoyaltyTierCode: 'BRONZE',  LoyaltyTierName: 'Thành viên Đồng',      RequiredSpend: 0,        DiscountPercent: 0.0,  RestaurantId: R1_ID },
+  { LoyaltyTierId: TIER_SILVER,  LoyaltyTierCode: 'SILVER',  LoyaltyTierName: 'Thành viên Bạc',       RequiredSpend: 2000000,  DiscountPercent: 5.0,  RestaurantId: R1_ID },
+  { LoyaltyTierId: TIER_GOLD,    LoyaltyTierCode: 'GOLD',    LoyaltyTierName: 'Thành viên Vàng',      RequiredSpend: 5000000,  DiscountPercent: 10.0, RestaurantId: R1_ID },
   { LoyaltyTierId: TIER_DIAMOND, LoyaltyTierCode: 'DIAMOND', LoyaltyTierName: 'Thành viên Kim Cương', RequiredSpend: 10000000, DiscountPercent: 15.0, RestaurantId: R1_ID }
 );
-
 db_customer.LoyaltyPolicy.push({
   PolicyId: LOYALTY_POLICY_ID,
   Version: 1,
@@ -618,23 +616,11 @@ db_customer.LoyaltyPolicy.push({
   RestaurantId: R1_ID
 });
 
-// Customers
-CUSTOMERS.forEach(c => {
-  db_customer.Customer.push({
-    CustomerId: c.id,
-    NormalizedPhone: c.phone,
-    CustomerName: c.name,
-    LoyaltyTierId: c.tier,
-    RestaurantId: R1_ID
-  });
-});
-
-// Billing Master Data
+// Billing Master
 db_billing.PaymentMethod.push(
-  { MethodCode: 'Cash', IsEnabled: true },
-  { MethodCode: 'PayOS', IsEnabled: true }
+  { MethodCode: 'Cash',         IsEnabled: true },
+  { MethodCode: 'BankTransfer', IsEnabled: true }
 );
-
 db_billing.PaymentProviderConfig.push({
   PaymentProviderConfigId: uuid('40000000-0000-0000-0000-', 99),
   RestaurantId: R1_ID,
@@ -647,171 +633,34 @@ db_billing.PaymentProviderConfig.push({
   IsVerified: true,
   Enabled: true
 });
-
 db_billing.DiscountLimit.push(
   { DiscountLimitId: uuid('40000000-0000-0000-0001-', 1), RoleRef: null, UserRef: U_MGR, LimitType: 'Percentage', MaximumValue: 20, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID },
-  { DiscountLimitId: uuid('40000000-0000-0000-0001-', 2), RoleRef: null, UserRef: U_C1,  LimitType: 'Percentage', MaximumValue: 5,  EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID }
+  { DiscountLimitId: uuid('40000000-0000-0000-0001-', 2), RoleRef: null, UserRef: U_C1,  LimitType: 'Percentage', MaximumValue: 10, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID },
+  { DiscountLimitId: uuid('40000000-0000-0000-0001-', 3), RoleRef: null, UserRef: U_C2,  LimitType: 'Percentage', MaximumValue: 10, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID }
 );
-
-db_billing.TaxFeePolicy.push({
-  TaxFeePolicyId: TAX_POLICY_ID,
-  Version: 1,
-  VatRate: 0.08,
-  ServiceRate: 0.0,
-  ServiceEnabled: false,
-  EffectiveFrom: '2026-01-01 00:00:00',
-  RestaurantId: R1_ID
-});
-
+db_billing.TaxFeePolicy.push(
+  { TaxFeePolicyId: TAX_POLICY_ID,    Version: 1, VatRate: 0.08, ServiceRate: 0.0, ServiceEnabled: false, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID },
+  { TaxFeePolicyId: R2_TAX_POLICY_ID, Version: 1, VatRate: 0.08, ServiceRate: 0.0, ServiceEnabled: false, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R2_ID }
+);
 db_billing.Promotion.push(
-  { PromotionId: PROMO_1_ID, PromotionName: 'Khuyến mãi Thu Đông - Giảm 10% tổng hóa đơn', DiscountType: 'Percentage', Type: 'Order', DiscountValue: 10, UsageLimit: 500, MinimumSpend: 200000, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 23:59:59', IsActive: true, RestaurantId: R1_ID },
-  { PromotionId: PROMO_2_ID, PromotionName: 'Combo Trưa Vui Vẻ - Giảm 20.000đ', DiscountType: 'FixedAmount', Type: 'Order', DiscountValue: 20000, UsageLimit: 200, MinimumSpend: 100000, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 23:59:59', IsActive: true, RestaurantId: R1_ID }
+  { PromotionId: PROMO_1_ID, PromotionName: 'Khuyến mãi Thu Đông - Giảm 10% tổng hóa đơn', DiscountType: 'Percentage',  Type: 'Order', DiscountValue: 10,    UsageLimit: 500, MinimumSpend: 200000, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 16:59:59', IsActive: true, RestaurantId: R1_ID },
+  { PromotionId: PROMO_2_ID, PromotionName: 'Combo Trưa Vui Vẻ - Giảm 20.000đ',           DiscountType: 'FixedAmount', Type: 'Order', DiscountValue: 20000, UsageLimit: 200, MinimumSpend: 100000, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 16:59:59', IsActive: true, RestaurantId: R1_ID }
 );
-
 db_billing.PromotionTarget.push(
-  { PromotionTargetId: uuid('40000000-0000-0000-0002-', 1), PromotionId: PROMO_1_ID, ItemRef: null, CategoryRef: null, Role: 'AppliesTo', RequiredQuantity: 1, RestaurantId: R1_ID },
+  { PromotionTargetId: uuid('40000000-0000-0000-0002-', 1), PromotionId: PROMO_1_ID, ItemRef: null, CategoryRef: null,     Role: 'AppliesTo', RequiredQuantity: 1, RestaurantId: R1_ID },
   { PromotionTargetId: uuid('40000000-0000-0000-0002-', 2), PromotionId: PROMO_2_ID, ItemRef: null, CategoryRef: CAT_MAIN, Role: 'AppliesTo', RequiredQuantity: 1, RestaurantId: R1_ID }
 );
-
 db_billing.Voucher.push(
-  { VoucherId: VOUCHER_1_ID, NormalizedVoucherCode: 'SENVIET2026', DiscountType: 'FixedAmount', DiscountValue: 50000, MaximumDiscount: 50000, UsageLimit: 100, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 23:59:59', IsActive: true, RestaurantId: R1_ID },
-  { VoucherId: VOUCHER_2_ID, NormalizedVoucherCode: 'VIPMEMBER', DiscountType: 'FixedAmount', DiscountValue: 100000, MaximumDiscount: 100000, UsageLimit: 50, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 23:59:59', IsActive: true, RestaurantId: R1_ID },
-  { VoucherId: VOUCHER_3_ID, NormalizedVoucherCode: 'FREESHIP', DiscountType: 'FixedAmount', DiscountValue: 30000, MaximumDiscount: 30000, UsageLimit: 100, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 23:59:59', IsActive: true, RestaurantId: R1_ID }
+  { VoucherId: VOUCHER_1_ID, NormalizedVoucherCode: 'SENVIET2026', DiscountType: 'FixedAmount', DiscountValue: 50000,  MaximumDiscount: 50000,  UsageLimit: 100, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 16:59:59', IsActive: true, RestaurantId: R1_ID },
+  { VoucherId: VOUCHER_2_ID, NormalizedVoucherCode: 'VIPMEMBER',   DiscountType: 'FixedAmount', DiscountValue: 100000, MaximumDiscount: 100000, UsageLimit: 50,  StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 16:59:59', IsActive: true, RestaurantId: R1_ID },
+  { VoucherId: VOUCHER_3_ID, NormalizedVoucherCode: 'FREESHIP',    DiscountType: 'FixedAmount', DiscountValue: 30000,  MaximumDiscount: 30000,  UsageLimit: 100, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 16:59:59', IsActive: true, RestaurantId: R1_ID }
+);
+db_billing.CashRegister.push(
+  { CashRegisterId: CASH_REG_ID,    RestaurantId: R1_ID, Code: 'DEFAULT' },
+  { CashRegisterId: R2_CASH_REG_ID, RestaurantId: R2_ID, Code: 'DEFAULT' }
 );
 
-db_billing.CashRegister.push({
-  CashRegisterId: CASH_REG_ID,
-  RestaurantId: R1_ID,
-  Code: 'POS-01'
-});
-
-console.log('Master data created.');
-
-// ==========================================
-// 3. INVENTORY WEEKLY GOODS RECEIPTS & STOCKTAKES
-// ==========================================
-const receiptDates = ['2026-10-25 08:30:00', '2026-11-01 08:30:00', '2026-11-08 08:30:00', '2026-11-15 08:30:00', '2026-11-22 08:30:00'];
-receiptDates.forEach((rd, rIdx) => {
-  const grId = uuid('50000000-0000-0000-0001-', rIdx + 1);
-  db_inventory.GoodsReceipt.push({
-    GoodsReceiptId: grId,
-    ReceiptCode: `GR-202611${pad(rIdx + 1)}`,
-    Status: 'Confirmed',
-    CreatedByRef: U_INV,
-    CreatedAt: rd,
-    ConfirmAt: rd,
-    Note: `Nhập nguyên liệu định kỳ tuần ${rIdx + 1}`,
-    RestaurantId: R1_ID
-  });
-
-  ING.forEach((ing, iIdx) => {
-    const griId = uuid('50000000-0000-0000-0002-', rIdx * 20 + iIdx + 1);
-    const qty = ing.unit === 'g' ? 30000 : (ing.unit === 'ml' ? 20000 : 100);
-    db_inventory.GoodsReceiptItem.push({
-      GoodsReceiptItemId: griId,
-      GoodsReceiptId: grId,
-      IngredientId: ing.id,
-      ReceivedQuantity: qty,
-      ExpiryDate: '2026-12-31',
-      InputUnitId: ing.unit === 'g' ? U_KG : (ing.unit === 'ml' ? U_L : U_CAN),
-      InputQuantity: ing.unit === 'g' ? qty / 1000 : (ing.unit === 'ml' ? qty / 1000 : qty),
-      ConversionFactorSnapshot: ing.unit === 'g' || ing.unit === 'ml' ? 1000 : 1,
-      RestaurantId: R1_ID
-    });
-
-    db_inventory.StockMovement.push({
-      StockMovementId: uuid('50000000-0000-0000-0003-', rIdx * 20 + iIdx + 1),
-      IngredientId: ing.id,
-      GoodsReceiptItemId: griId,
-      StocktakeItemId: null,
-      MovementType: 'Receipt',
-      QuantityChange: qty,
-      CookingEventRef: null,
-      OrderItemRef: null,
-      PerformedByRef: U_INV,
-      Reason: `Nhập kho từ phiếu ${db_inventory.GoodsReceipt[rIdx].ReceiptCode}`,
-      CreatedAt: rd,
-      StockIssueId: null,
-      RestaurantId: R1_ID
-    });
-  });
-});
-
-// 2 Stocktakes
-['2026-10-31 22:45:00', '2026-11-20 22:45:00'].forEach((sd, sIdx) => {
-  const stkId = uuid('50000000-0000-0000-0004-', sIdx + 1);
-  db_inventory.Stocktake.push({
-    StocktakeId: stkId,
-    StocktakeCode: `STK-202611${pad(sIdx + 1)}`,
-    Status: 'Confirmed',
-    CreatedByRef: U_INV,
-    ApprovedByRef: U_MGR,
-    CreatedAt: sd,
-    ConfirmedAt: sd,
-    RestaurantId: R1_ID
-  });
-
-  ING.forEach((ing, iIdx) => {
-    const stkiId = uuid('50000000-0000-0000-0005-', sIdx * 20 + iIdx + 1);
-    db_inventory.StocktakeItem.push({
-      StocktakeItemId: stkiId,
-      StocktakeId: stkId,
-      IngredientId: ing.id,
-      SystemQuantity: ing.stock,
-      ActualQuantity: ing.stock - 50,
-      SnapshotVersion: '0x0000000000000001',
-      DiscrepancyReason: 'Hao hụt tự nhiên trong quá trình sơ chế bảo quản',
-      RestaurantId: R1_ID
-    });
-
-    db_inventory.StockMovement.push({
-      StockMovementId: uuid('50000000-0000-0000-0006-', sIdx * 20 + iIdx + 1),
-      IngredientId: ing.id,
-      GoodsReceiptItemId: null,
-      StocktakeItemId: stkiId,
-      MovementType: 'Adjustment',
-      QuantityChange: -50,
-      CookingEventRef: null,
-      OrderItemRef: null,
-      PerformedByRef: U_INV,
-      Reason: `Cân đối kho sau kiểm kê ${db_inventory.Stocktake[sIdx].StocktakeCode}`,
-      CreatedAt: sd,
-      StockIssueId: null,
-      RestaurantId: R1_ID
-    });
-  });
-});
-
-// 2 Stock Issues (Hao hụt/Hết hạn)
-['2026-11-05 16:00:00', '2026-11-18 16:00:00'].forEach((idate, iIdx) => {
-  const siId = uuid('50000000-0000-0000-0007-', iIdx + 1);
-  db_inventory.StockIssue.push({
-    StockIssueId: siId,
-    CreatedByRef: U_INV,
-    CreatedAt: idate,
-    Reason: 'Xuất hủy rau thơm dập nát và nguyên liệu cận date',
-    RequestHash: crypto.createHash('sha256').update(`STOCK_ISSUE_${iIdx}`).digest('hex'),
-    RestaurantId: R1_ID
-  });
-
-  db_inventory.StockMovement.push({
-    StockMovementId: uuid('50000000-0000-0000-0008-', iIdx + 1),
-    IngredientId: ING[6].id, // Rau củ
-    GoodsReceiptItemId: null,
-    StocktakeItemId: null,
-    MovementType: 'Issue',
-    QuantityChange: -2000,
-    CookingEventRef: null,
-    OrderItemRef: null,
-    PerformedByRef: U_INV,
-    Reason: 'Xuất hủy rau dập hỏng theo phiếu hủy',
-    CreatedAt: idate,
-    StockIssueId: siId,
-    RestaurantId: R1_ID
-  });
-});
-
-// Staff Transfer sample
+// Staff Transfer & Announcements
 const staffTransferId = uuid('10000000-0000-0000-0008-', 1);
 db_identity.StaffTransfer.push({
   StaffTransferId: staffTransferId,
@@ -820,12 +669,11 @@ db_identity.StaffTransfer.push({
   TargetRestaurantId: R1_ID,
   RequestedBy: U_MGR,
   WasActive: true,
-  CompletedAt: '2026-10-24 10:00:00',
+  CompletedAt: vnToUtc('2026-11-04', '10:00:00'),
   Status: 'Completed',
   Message: 'Điều chuyển nhân viên hỗ trợ tăng cường vận hành Sen Việt Tràng Tiền',
-  CreatedAt: '2026-10-24 08:00:00'
+  CreatedAt: vnToUtc('2026-11-04', '08:00:00')
 });
-
 db_restaurant.StaffTransferReceipt.push({
   StaffTransferReceiptId: staffTransferId,
   UserId: U_W2,
@@ -833,13 +681,31 @@ db_restaurant.StaffTransferReceipt.push({
   TargetRestaurantId: R1_ID,
   Status: 'Completed',
   Message: 'Đã tiếp nhận nhân sự vào chi nhánh Tràng Tiền',
-  CreatedAt: '2026-10-24 10:00:00'
+  CreatedAt: vnToUtc('2026-11-04', '10:00:00')
 });
-
-// Announcements
+db_restaurant.RestaurantRegistration.push({
+  RegistrationId: '20000000-0000-0000-0008-000000000001',
+  ApplicantUserRef: U_ADMIN,
+  NewAccount: false,
+  Email: 'admin@sen-viet.test',
+  RestaurantDetails: JSON.stringify({
+    restaurantName: 'Nhà hàng Sen Việt - Tràng Tiền',
+    taxCode: '0109876543',
+    address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội',
+    hotline: '02439876543',
+    timeZone: 'Asia/Ho_Chi_Minh'
+  }),
+  BusinessCertificateAssetId: 'senviet/certs/business-0109876543',
+  FoodSafetyCertificateAssetId: 'senviet/certs/food-safety-0109876543',
+  Status: 'Approved',
+  SubmittedAt: '2026-01-01 00:00:00',
+  ReviewedAt: '2026-01-01 01:00:00',
+  ReviewedByRef: U_PLT,
+  RestaurantId: R1_ID
+});
 [
-  { id: uuid('10000000-0000-0000-0009-', 1), title: 'Kế hoạch vệ sinh an toàn thực phẩm tháng 11', msg: 'Yêu cầu toàn bộ các bộ phận bếp, kho và sảnh kiểm tra kỹ hạn sử dụng và lưu mẫu thực phẩm đúng quy trình.', date: '2026-11-01 09:00:00' },
-  { id: uuid('10000000-0000-0000-0009-', 2), title: 'Triển khai chương trình tri ân thành viên Sen Việt', msg: 'Nhân viên thu ngân và phục vụ hướng dẫn khách hàng quét mã tích điểm và áp dụng voucher khi thanh toán.', date: '2026-11-10 09:00:00' }
+  { id: uuid('10000000-0000-0000-0009-', 1), title: 'Kế hoạch vệ sinh an toàn thực phẩm tháng 11', msg: 'Yêu cầu toàn bộ các bộ phận bếp, kho và sảnh kiểm tra kỹ hạn sử dụng và lưu mẫu thực phẩm đúng quy trình.', day: '2026-11-06', ver: 1 },
+  { id: uuid('10000000-0000-0000-0009-', 2), title: 'Triển khai chương trình tri ân thành viên Sen Việt tháng 12', msg: 'Nhân viên thu ngân và phục vụ hướng dẫn khách hàng quét mã tích điểm và áp dụng voucher khi thanh toán.', day: '2026-12-01', ver: 2 }
 ].forEach(a => {
   db_identity.Announcement.push({
     AnnouncementId: a.id,
@@ -849,254 +715,479 @@ db_restaurant.StaffTransferReceipt.push({
     Message: a.msg,
     AllStaff: true,
     RecipientRoles: 'waiter,cashier,kitchen,inventory',
-    Version: uuid('10000000-0000-0000-000A-', 1),
-    CreatedAt: a.date,
-    SentAt: a.date,
+    Version: uuid('10000000-0000-0000-000A-', a.ver),
+    CreatedAt: vnToUtc(a.day, '09:00:00'),
+    SentAt: vnToUtc(a.day, '09:00:00'),
     NotificationId: null
   });
 });
 
 // ==========================================
-// 4. DAILY SIMULATION: 30 DAYS SHIFTS, ORDERS & BILLS
+// 2. INVENTORY FIFO LOT ENGINE
 // ==========================================
+const activeLots = {}; // ingredientId -> array of lot objects in FIFO order
+ING.forEach(i => { activeLots[i.id] = []; });
+
+let stockMovementSeq = 1;
+let stockIssueSeq = 1;
+
+function getIngredientBalance(ingId) {
+  return round6(activeLots[ingId].reduce((acc, lot) => acc + lot.remaining, 0));
+}
+
+function receiveLot(ing, qty, expiryDate, createdUtc, grItemId, receiptCode, priceMultiplier = 1) {
+  const unitPrice = round2(ing.unitCost * priceMultiplier);
+  const purchaseAmount = round2(qty * unitPrice);
+  const inputUnitId = ing.unit === 'g' ? U_KG : (ing.unit === 'ml' ? U_L : U_CAN);
+  const factor = (ing.unit === 'g' || ing.unit === 'ml') ? 1000 : 1;
+  db_inventory.GoodsReceiptItem.push({
+    GoodsReceiptItemId: grItemId,
+    GoodsReceiptId: currentGrId,
+    IngredientId: ing.id,
+    ReceivedQuantity: qty,
+    ExpiryDate: expiryDate,
+    InputUnitId: inputUnitId,
+    InputQuantity: round6(qty / factor),
+    ConversionFactorSnapshot: factor,
+    PurchaseAmount: purchaseAmount,
+    RestaurantId: R1_ID
+  });
+  db_inventory.StockMovement.push({
+    StockMovementId: uuid('50000000-0000-0000-0003-', stockMovementSeq++),
+    IngredientId: ing.id,
+    GoodsReceiptItemId: grItemId,
+    StocktakeItemId: null,
+    MovementType: 'Receipt',
+    QuantityChange: qty,
+    CookingEventRef: null,
+    KitchenTaskRef: null,
+    CookingCostSnapshot: null,
+    OrderItemRef: null,
+    PerformedByRef: U_INV,
+    Reason: receiptCode,
+    CreatedAt: createdUtc,
+    StockIssueId: null,
+    RestaurantId: R1_ID
+  });
+  activeLots[ing.id].push({
+    id: grItemId,
+    ingredientId: ing.id,
+    received: qty,
+    remaining: qty,
+    purchaseAmount
+  });
+}
+
+// Allocate FIFO deductions from lots for cooking; returns exact total cost (decimal(18,2))
+function deductCookingFifo(cookingEventId, createdUtc, taskId, orderItemId, dishName, chefUserId, reqIngredients) {
+  let taskCost = 0;
+  for (const req of reqIngredients) {
+    let rem = req.qty;
+    const lots = activeLots[req.ing];
+    for (const lot of lots) {
+      if (lot.remaining <= 0) continue;
+      const take = round6(Math.min(rem, lot.remaining));
+      if (take <= 0) continue;
+      const allocCost = round8(lot.purchaseAmount * (take / lot.received));
+      lot.remaining = round6(lot.remaining - take);
+      rem = round6(rem - take);
+      taskCost = round8(taskCost + allocCost);
+      db_inventory.StockMovement.push({
+        StockMovementId: uuid('50000000-0000-0000-0003-', stockMovementSeq++),
+        IngredientId: req.ing,
+        GoodsReceiptItemId: lot.id,
+        StocktakeItemId: null,
+        MovementType: 'Cooking',
+        QuantityChange: -take,
+        CookingEventRef: cookingEventId,
+        KitchenTaskRef: taskId,
+        CookingCostSnapshot: allocCost,
+        OrderItemRef: orderItemId,
+        PerformedByRef: chefUserId,
+        Reason: `Chế biến món: ${dishName} (Vé: ${taskId})`,
+        CreatedAt: createdUtc,
+        StockIssueId: cookingEventId,
+        RestaurantId: R1_ID
+      });
+      if (rem <= 0) break;
+    }
+    if (rem > 0.000001) {
+      throw new Error(`Insufficient stock for ingredient ${req.ing} at ${createdUtc}, shortage=${rem}`);
+    }
+  }
+  return round2(taskCost);
+}
+
+// Allocate FIFO deduction for Adjustment (stocktake) or Disposal/Issue
+function deductNonCookingFifo(ingId, qtyToDeduct, movementType, createdUtc, actorRef, reason, extra = {}) {
+  let rem = qtyToDeduct;
+  const lots = activeLots[ingId];
+  for (const lot of lots) {
+    if (lot.remaining <= 0) continue;
+    const take = round6(Math.min(rem, lot.remaining));
+    lot.remaining = round6(lot.remaining - take);
+    rem = round6(rem - take);
+    db_inventory.StockMovement.push({
+      StockMovementId: uuid('50000000-0000-0000-0003-', stockMovementSeq++),
+      IngredientId: ingId,
+      GoodsReceiptItemId: lot.id,
+      StocktakeItemId: extra.stocktakeItemId || null,
+      MovementType: movementType,
+      QuantityChange: -take,
+      CookingEventRef: null,
+      KitchenTaskRef: null,
+      CookingCostSnapshot: null,
+      OrderItemRef: null,
+      PerformedByRef: actorRef,
+      Reason: reason,
+      CreatedAt: createdUtc,
+      StockIssueId: extra.stockIssueId || null,
+      RestaurantId: R1_ID
+    });
+    if (rem <= 0) break;
+  }
+  if (rem > 0.000001) {
+    throw new Error(`Insufficient stock for ${movementType} on ${ingId}: shortage=${rem}`);
+  }
+}
+
+// Track current GoodsReceipt ID helper
+let currentGrId = null;
+
+// ==========================================
+// 3. 31-DAY OPERATIONAL SIMULATION (2026-11-05 .. 2026-12-05 VN)
+// ==========================================
+const START_DATE_VN = new Date('2026-11-05T00:00:00Z');
+const TOTAL_DAYS = 31; // Day 0 = 2026-11-05, Day 30 = 2026-12-05 (Today)
+
+const RECEIPT_DAY_OFFSETS = [0, 7, 14, 21, 28]; // Nov 05, Nov 12, Nov 19, Nov 26, Dec 03
+const STOCKTAKE_OFFSETS   = [13, 26];           // Nov 18, Dec 01
+const DISPOSAL_OFFSETS    = [9, 23];            // Nov 14, Nov 28
+
 let orderGlobalIndex = 1;
 let billGlobalIndex = 1;
 let sessionGlobalIndex = 1;
 let feedbackGlobalIndex = 1;
 let taskGlobalIndex = 1;
+let eventGlobalIndex = 1;
+let reservationGlobalIndex = 1;
+let onlineOrderCodeSeq = 26120000001;
+let dineInOrderCodeSeq = 26110000001;
 
-const startDate = new Date('2026-10-25T00:00:00Z');
+// Hold references for a clean mid-month split TableTransfer on Day 4 morning
+let splitSourceSessionId = null;
 
-for (let dayOffset = 0; dayOffset < 31; dayOffset++) {
-  const curDay = new Date(startDate.getTime() + dayOffset * 86400000);
+for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
+  const curDay = new Date(START_DATE_VN.getTime() + dayOffset * 86400000);
   const dayStr = fmtDateOnly(curDay);
+  const compactDay = dayStr.replace(/-/g, '');
+  const isLastDay = dayOffset === TOTAL_DAYS - 1; // 2026-12-05
 
-  // -------------------------
-  // 4.1. Shifts (Morning & Evening)
-  // -------------------------
-  // Morning Shift (08:00 - 15:30) Cashier 1
+  // 3.1. Goods Receipt at 08:15 VN on scheduled receipt days
+  const receiptIdx = RECEIPT_DAY_OFFSETS.indexOf(dayOffset);
+  if (receiptIdx !== -1) {
+    const grUtc = vnToUtc(dayStr, '08:15:00');
+    currentGrId = uuid('50000000-0000-0000-0001-', receiptIdx + 1);
+    const receiptCode = `GR-${compactDay}-0${receiptIdx + 1}`;
+    db_inventory.GoodsReceipt.push({
+      GoodsReceiptId: currentGrId,
+      ReceiptCode: receiptCode,
+      Status: 'Confirmed',
+      CreatedByRef: U_INV,
+      CreatedAt: grUtc,
+      ConfirmAt: grUtc,
+      Note: `Nhập nguyên liệu định kỳ đợt ${receiptIdx + 1} (${dayStr})`,
+      RestaurantId: R1_ID
+    });
+
+    // Slight realistic batch price fluctuation (+/- 3%), and staggered expiry dates (>= 2026-12-05)
+    const expiryDate = receiptIdx === 0
+      ? '2026-12-10' // oldest remaining lots expire soon within 5 days (ExpiringSoon)
+      : receiptIdx <= 2 ? '2027-01-31' : '2027-03-31';
+
+    ING.forEach((ing, iIdx) => {
+      const lotId = uuid('50000000-0000-0000-0002-', receiptIdx * 20 + iIdx + 1);
+      // On last receipt for TEA_LEAF, keep small batch so TEA_LEAF ends slightly below threshold (LowStock demo)
+      const qty = (receiptIdx === 4 && ing.code === 'TEA_LEAF') ? 100 : ing.weeklyQty;
+      const mult = receiptIdx % 2 === 0 ? 1 : 1.03;
+      receiveLot(ing, qty, expiryDate, grUtc, lotId, receiptCode, mult);
+    });
+  }
+
+  // 3.2. Shifts (Morning: Closed; Evening: Closed on days 0..29, Active on day 30)
   const mShiftId = uuid('60000000-0000-0000-0001-', dayOffset * 2 + 1);
-  const mOpenAt = `${dayStr} 08:00:00`;
-  const mCloseAt = `${dayStr} 15:30:00`;
-  
+  const mOpenUtc  = vnToUtc(dayStr, '08:00:00');
+  const mCloseUtc = vnToUtc(dayStr, '15:30:00');
   db_billing.CashShift.push({
     CashShiftId: mShiftId,
     CashRegisterId: CASH_REG_ID,
     CashierUserRef: U_C1,
     OpeningCash: 1000000,
-    OpenedAt: mOpenAt,
-    ClosedAt: mCloseAt,
+    OpenedAt: mOpenUtc,
+    ClosedAt: mCloseUtc,
     Status: 'Closed',
     RestaurantId: R1_ID
   });
 
-  db_billing.CashMovement.push({
-    CashMovementId: uuid('60000000-0000-0000-0002-', dayOffset * 4 + 1),
-    CashShiftId: mShiftId,
-    PaymentId: null,
-    Type: 'OpeningFloat',
-    SignedAmount: 1000000,
-    Reason: 'Tiền mặt đầu ca sáng',
-    PostedAt: mOpenAt,
-    IdempotencyKey: `OPEN_${dayStr}_MORN`,
-    RestaurantId: R1_ID
-  });
-
-  // Evening Shift (15:30 - 22:30) Cashier 2
   const eShiftId = uuid('60000000-0000-0000-0001-', dayOffset * 2 + 2);
-  const eOpenAt = `${dayStr} 15:30:00`;
-  const isLastDay = dayOffset === 30;
-  const eCloseAt = isLastDay ? null : `${dayStr} 22:30:00`;
-
+  const eOpenUtc  = vnToUtc(dayStr, '15:30:00');
+  const eCloseUtc = isLastDay ? null : vnToUtc(dayStr, '22:30:00');
   db_billing.CashShift.push({
     CashShiftId: eShiftId,
     CashRegisterId: CASH_REG_ID,
     CashierUserRef: U_C2,
     OpeningCash: 1500000,
-    OpenedAt: eOpenAt,
-    ClosedAt: eCloseAt,
-    Status: isLastDay ? 'Open' : 'Closed',
+    OpenedAt: eOpenUtc,
+    ClosedAt: eCloseUtc,
+    Status: isLastDay ? 'Active' : 'Closed',
     RestaurantId: R1_ID
   });
 
-  db_billing.CashMovement.push({
-    CashMovementId: uuid('60000000-0000-0000-0002-', dayOffset * 4 + 2),
-    CashShiftId: eShiftId,
-    PaymentId: null,
-    Type: 'OpeningFloat',
-    SignedAmount: 1500000,
-    Reason: 'Tiền mặt đầu ca tối',
-    PostedAt: eOpenAt,
-    IdempotencyKey: `OPEN_${dayStr}_EVE`,
-    RestaurantId: R1_ID
-  });
+  let morningCashSales = 0;
+  let morningCashInOut = 0;
+  let eveningCashSales = 0;
+  let eveningCashInOut = 0;
 
-  // -------------------------
-  // 4.2. Daily TableSessions, Orders & Bills
-  // -------------------------
-  // Generate 2 orders per day (1 in morning, 1 in evening)
-  const dayOrders = [
-    { time: `${dayStr} 11:45:00`, closeTime: `${dayStr} 12:45:00`, shiftId: mShiftId, cashier: U_C1, table: TABLES[dayOffset % 6], channel: 'DineIn' },
-    { time: `${dayStr} 18:30:00`, closeTime: `${dayStr} 20:00:00`, shiftId: eShiftId, cashier: U_C2, table: TABLES[(dayOffset + 1) % 10], channel: dayOffset % 5 === 0 ? 'Takeaway' : 'DineIn' }
+  // Periodic realistic CashOut (buying ice/gas/herbs petty cash) on Mondays (dayOffset % 7 === 3)
+  if (dayOffset % 7 === 3) {
+    const pettyAmt = -50000;
+    morningCashInOut += pettyAmt;
+    db_billing.CashMovement.push({
+      CashMovementId: uuid('60000000-0000-0000-0002-', dayOffset * 4 + 1),
+      CashShiftId: mShiftId,
+      PaymentId: null,
+      Type: 'CashOut',
+      SignedAmount: pettyAmt,
+      Reason: 'Chi tiền mặt mua đá viên và rau gia vị phát sinh ca sáng',
+      PostedAt: vnToUtc(dayStr, '10:30:00'),
+      IdempotencyKey: `ManualCash:PETTY_${compactDay}`,
+      RestaurantId: R1_ID
+    });
+  }
+
+  // 3.3. Build DineIn + Takeaway operations for the day
+  // Morning: 1-2 DineIn sessions (all Cash or mixed)
+  // Evening: 1-2 DineIn sessions + occasional Takeaway order
+  const dineInSlots = [
+    {
+      openTime: '11:30:00', cookTime: '11:35:00', serveTime: '11:55:00', payTime: '12:30:00',
+      shiftId: mShiftId, cashier: U_C1, waiter: U_W1,
+      table: TABLES[dayOffset % 6],
+      payMethod: (dayOffset % 2 === 0) ? 'Cash' : 'BankTransfer',
+      withPromo: (dayOffset % 4 === 0),
+      withRedeemPoints: (dayOffset % 10 === 5)
+    },
+    {
+      openTime: '18:30:00', cookTime: '18:35:00', serveTime: '18:55:00', payTime: '19:45:00',
+      shiftId: eShiftId, cashier: U_C2, waiter: U_W2,
+      table: TABLES[(dayOffset + 3) % 10],
+      payMethod: (dayOffset % 2 === 1) ? 'Cash' : 'BankTransfer',
+      withPromo: (dayOffset % 5 === 1),
+      withRedeemPoints: false
+    }
   ];
 
-  let morningCashTotal = 1000000;
-  let eveningCashTotal = 1500000;
+  // On Today (isLastDay = Dec 05), keep evening slot at 16:00 VN (Cash) & 17:15 VN (PayOS) so both are inside active evening shift
+  if (isLastDay) {
+    dineInSlots[1].openTime  = '16:00:00';
+    dineInSlots[1].cookTime  = '16:05:00';
+    dineInSlots[1].serveTime = '16:25:00';
+    dineInSlots[1].payTime   = '17:00:00';
+    dineInSlots[1].payMethod = 'Cash';
+    dineInSlots.push({
+      openTime: '17:10:00', cookTime: '17:15:00', serveTime: '17:35:00', payTime: '18:05:00',
+      shiftId: eShiftId, cashier: U_C2, waiter: U_W1,
+      table: TABLES[6], // VIP01
+      payMethod: 'BankTransfer',
+      withPromo: true,
+      withRedeemPoints: false
+    });
+  }
 
-  dayOrders.forEach((oInfo, orderIdxInDay) => {
+  dineInSlots.forEach((slot, slotIdx) => {
     const sId = uuid('70000000-0000-0000-0001-', sessionGlobalIndex);
     const ordId = uuid('70000000-0000-0000-0002-', orderGlobalIndex);
     const billId = uuid('70000000-0000-0000-0003-', billGlobalIndex);
-    const cust = CUSTOMERS[(sessionGlobalIndex - 1) % CUSTOMERS.length];
+    const cust = (dayOffset === 15 && slotIdx === 1)
+      ? CUSTOMERS[0]
+      : (dayOffset === 18 && slotIdx === 1)
+        ? CUSTOMERS[1]
+        : ((sessionGlobalIndex % 5 === 0) ? null : CUSTOMER_POOL[(sessionGlobalIndex - 1) % CUSTOMER_POOL.length]);
 
-    // Reservation for some sessions
+    const openUtc  = vnToUtc(dayStr, slot.openTime);
+    const cookUtc  = vnToUtc(dayStr, slot.cookTime);
+    const serveUtc = vnToUtc(dayStr, slot.serveTime);
+    const payUtc   = vnToUtc(dayStr, slot.payTime);
+    const handoverCollectUtc = fmtUtcDate(new Date(vnToMs(dayStr, slot.payTime) - 60000));
+
+    // Optional Reservation -> CheckedIn
     let resId = null;
-    if (dayOffset % 3 === 0 && orderIdxInDay === 1) {
-      resId = uuid('70000000-0000-0000-0004-', sessionGlobalIndex);
+    if (dayOffset % 3 === 0 && slotIdx === 1 && !isLastDay) {
+      resId = uuid('70000000-0000-0000-0004-', reservationGlobalIndex++);
       db_restaurant.Reservation.push({
         ReservationId: resId,
         RestaurantId: R1_ID,
-        RequestedAreaId: oInfo.table.area,
-        ContactName: cust.name,
-        Phone: cust.phone,
-        PartySize: oInfo.table.cap,
-        StartAt: `${dayStr} 18:00:00`,
-        EndAt: `${dayStr} 20:30:00`,
-        HoldUntil: `${dayStr} 18:30:00`,
-        Status: 'Completed',
+        RequestedAreaId: slot.table.area,
+        ContactName: cust ? cust.name : 'Khách đặt bàn',
+        Phone: cust ? cust.phone : '0989112233',
+        PartySize: slot.table.cap,
+        StartAt: vnToUtc(dayStr, '18:15:00'),
+        EndAt: vnToUtc(dayStr, '20:30:00'),
+        HoldUntil: vnToUtc(dayStr, '18:45:00'),
+        Status: 'CheckedIn',
         ApprovedByRef: U_MGR,
-        ConfirmedAt: `${dayStr} 10:00:00`,
+        ConfirmedAt: vnToUtc(dayStr, '10:00:00'),
         CancelledAt: null,
-        CancelledByRef: null
+        CancelledByRef: null,
+        CustomerUserRef: cust ? cust.userRef : null
       });
-
-      db_restaurant.ReservationTable.push({
-        ReservationId: resId,
-        TableId: oInfo.table.id
-      });
+      db_restaurant.ReservationTable.push({ ReservationId: resId, TableId: slot.table.id });
     }
 
-    // TableSession
+    // TableSession (DineIn)
     db_restaurant.TableSession.push({
       TableSessionId: sId,
       ReservationId: resId,
-      PartySize: oInfo.table.cap,
+      PartySize: Math.min(slot.table.cap, 4),
       Status: 'Closed',
-      OpenedAt: oInfo.time,
-      ClosedAt: oInfo.closeTime,
-      OpenedByRef: U_W1,
-      JoinCodeHash: crypto.createHash('sha256').update(`SESSION_${sId}`).digest('hex'),
-      JoinCodeSetAt: oInfo.time,
-      LoyaltyCustomerRef: cust.id,
-      PrebillPrintedAt: oInfo.closeTime
+      OpenedAt: openUtc,
+      ClosedAt: payUtc,
+      OpenedByRef: slot.waiter,
+      JoinCodeHash: sha256Hex(`SESSION_${sId}`),
+      JoinCodeSetAt: openUtc,
+      LoyaltyCustomerRef: cust ? cust.id : null,
+      PrebillPrintedAt: payUtc
     });
 
-    db_restaurant.SessionTable.push({
-      SessionTableId: uuid('70000000-0000-0000-0005-', sessionGlobalIndex),
-      TableSessionId: sId,
-      TableId: oInfo.table.id,
-      AssignedAt: oInfo.time,
-      ReleasedAt: oInfo.closeTime,
-      ChangedByRef: null,
-      MoveReason: null
-    });
+    // Demonstrate a realistic Split TableTransfer on Day 4 morning session
+    if (dayOffset === 4 && slotIdx === 0) {
+      splitSourceSessionId = sId;
+    }
+    const isSplitTargetDemo = (dayOffset === 4 && slotIdx === 1 && splitSourceSessionId !== null);
+    if (isSplitTargetDemo) {
+      const opId = uuid('70000000-0000-0000-0030-', 1);
+      db_restaurant.SessionTable.push({
+        SessionTableId: uuid('70000000-0000-0000-0005-', sessionGlobalIndex),
+        TableSessionId: sId,
+        TableId: slot.table.id,
+        AssignedAt: openUtc,
+        ReleasedAt: payUtc,
+        ChangedByRef: slot.waiter,
+        MoveReason: 'Tách món sang bàn mới theo yêu cầu khách'
+      });
+      db_restaurant.TableTransferSession.push({
+        OperationId: opId,
+        SourceSessionId: splitSourceSessionId,
+        TargetSessionId: sId,
+        TargetTableId: slot.table.id,
+        ActorId: slot.waiter,
+        RestaurantId: R1_ID,
+        RequestHash: sha256Hex(`SPLIT_${opId}`),
+        Mode: 'Split',
+        Reason: 'Tách hóa đơn cho nhóm khách ngồi bàn riêng',
+        Status: 'Completed',
+        CreatedAt: openUtc,
+        TargetCreated: true
+      });
+      db_ordering.TableTransfer.push({
+        OperationId: opId,
+        SourceSessionId: splitSourceSessionId,
+        TargetSessionId: sId,
+        TargetTableId: slot.table.id,
+        ActorId: slot.waiter,
+        RestaurantId: R1_ID,
+        RequestHash: sha256Hex(`SPLIT_${opId}`),
+        Mode: 'Split',
+        Reason: 'Tách hóa đơn cho nhóm khách ngồi bàn riêng',
+        Status: 'Applied',
+        CreatedAt: openUtc
+      });
+    } else {
+      db_restaurant.SessionTable.push({
+        SessionTableId: uuid('70000000-0000-0000-0005-', sessionGlobalIndex),
+        TableSessionId: sId,
+        TableId: slot.table.id,
+        AssignedAt: openUtc,
+        ReleasedAt: payUtc,
+        ChangedByRef: null,
+        MoveReason: null
+      });
+    }
 
-    // GuestAccess
+    const guestAccessId = uuid('70000000-0000-0000-0006-', sessionGlobalIndex);
     db_restaurant.GuestAccess.push({
-      GuestAccessId: uuid('70000000-0000-0000-0006-', sessionGlobalIndex),
+      GuestAccessId: guestAccessId,
       TableSessionId: sId,
-      TokenHash: crypto.createHash('sha256').update(`GUEST_${sId}`).digest('hex'),
-      CreatedAt: oInfo.time,
-      ExpiredAt: oInfo.closeTime,
+      TokenHash: sha256Hex(`GUEST_${sId}`),
+      CreatedAt: openUtc,
+      ExpiredAt: payUtc,
       RevokedAt: null
     });
 
-    // ServiceRequest
     db_restaurant.ServiceRequest.push({
       ServiceRequestId: uuid('70000000-0000-0000-0007-', sessionGlobalIndex),
       TableSessionId: sId,
-      Type: 'WaterIce',
+      Type: 'Payment',
       Status: 'Completed',
-      RequestedAt: oInfo.time,
-      AcknowledgedAt: oInfo.time,
-      CompletedAt: oInfo.time,
-      HandledByRef: U_W1
+      RequestedAt: handoverCollectUtc,
+      AcknowledgedAt: handoverCollectUtc,
+      CompletedAt: payUtc,
+      HandledByRef: slot.waiter
     });
 
-    // Cart sample
-    const cartId = uuid('70000000-0000-0000-0008-', sessionGlobalIndex);
+    // Empty Cart after guest placed order
     db_ordering.Cart.push({
-      CartId: cartId,
+      CartId: uuid('70000000-0000-0000-0008-', sessionGlobalIndex),
       TableSessionRef: sId,
-      GuestAccessRef: db_restaurant.GuestAccess[db_restaurant.GuestAccess.length - 1].GuestAccessId,
-      ExpiredAt: oInfo.closeTime,
-      CustomerUserRef: cust.userRef,
+      GuestAccessRef: guestAccessId,
+      ExpiredAt: payUtc,
+      CustomerUserRef: null,
       RestaurantRef: R1_ID
     });
 
-    // Pick 2-3 items for this order
-    const item1 = ITEMS[(orderGlobalIndex * 3) % ITEMS.length];
-    const item2 = ITEMS[(orderGlobalIndex * 3 + 1) % ITEMS.length];
-    const item3 = ITEMS[(orderGlobalIndex * 3 + 2) % ITEMS.length];
+    // Pick 3 dishes; give VIP01 dinners (table VIP01 / dayOffset 15) larger party quantities so Diamond/Gold tiers occur naturally
+    const foodPool = ITEMS.filter(x => x.cat !== CAT_DRINK);
+    const drinkPool = ITEMS.filter(x => x.cat === CAT_DRINK);
+    const item1 = (dayOffset === 15 && slotIdx === 1) ? ITEMS[6] : foodPool[(orderGlobalIndex * 2) % foodPool.length];
+    const item2 = (dayOffset === 15 && slotIdx === 1) ? ITEMS[7] : foodPool[(orderGlobalIndex * 2 + 3) % foodPool.length];
+    const item3 = drinkPool[orderGlobalIndex % drinkPool.length];
+    const qtyMult = (dayOffset === 15 && slotIdx === 1) ? 4 : (dayOffset === 18 && slotIdx === 1) ? 4 : 1;
 
     const selItems = [
-      { it: item1, qty: 2, opt: (item1.cat === CAT_MAIN ? OPTIONS[0] : null) },
-      { it: item2, qty: 1, opt: (item2.cat === CAT_DRINK ? OPTIONS[8] : null) },
-      { it: item3, qty: 2, opt: null }
+      { it: item1, qty: 2 * qtyMult, cancelledQty: 0, opt: (item1.cat === CAT_MAIN ? OPTIONS[0] : null) },
+      { it: item2, qty: (dayOffset === 6 && slotIdx === 0) ? 2 : 1 * qtyMult, cancelledQty: (dayOffset === 6 && slotIdx === 0) ? 1 : 0, opt: null },
+      { it: item3, qty: 2 * qtyMult, cancelledQty: 0, opt: (item3.id !== ITEMS[13].id ? OPTIONS[8] : null) }
     ];
 
-    let subTotal = 0;
-    selItems.forEach(si => {
-      subTotal += si.it.price * si.qty;
-      if (si.opt) subTotal += si.opt.price * si.qty;
-    });
+    const orderNum = `ORD-${compactDay}-${pad(orderGlobalIndex)}`;
+    const reqHash = sha256Hex(`DINEIN_${ordId}`);
 
-    // Discounts
-    let discountAmount = 0;
-    let promoRef = null;
-    let voucherRef = null;
-
-    if (orderGlobalIndex % 5 === 0) {
-      promoRef = PROMO_1_ID;
-      discountAmount = Math.round(subTotal * 0.1);
-    } else if (orderGlobalIndex % 7 === 0) {
-      voucherRef = VOUCHER_1_ID;
-      discountAmount = 50000;
-    }
-
-    const vatAmount = Math.round((subTotal - discountAmount) * 0.08);
-    const totalAmount = subTotal - discountAmount + vatAmount;
-
-    const isPayOS = (orderGlobalIndex % 2 === 0);
-    const payMethod = isPayOS ? 'PayOS' : 'Cash';
-
-    // Ordering: Order
     db_ordering.Order.push({
       OrderId: ordId,
-      OrderNumber: `ORD-${dayStr.replace(/-/g, '')}-${pad(orderGlobalIndex)}`,
+      OrderNumber: orderNum,
       TableSessionRef: sId,
-      CustomerRef: cust.id,
-      Channel: oInfo.channel,
-      CreatedByRef: U_W1,
-      IdempotencyKey: `ORD_IDEM_${ordId}`,
-      RequestHash: crypto.createHash('sha256').update(ordId).digest('hex'),
-      CreatedAt: oInfo.time,
-      Status: 'Completed',
-      ConfirmedAt: oInfo.time,
-      ConfirmedByRef: U_W1,
+      CustomerRef: cust ? cust.id : null,
+      Channel: 'DineIn',
+      CreatedByRef: slot.waiter,
+      IdempotencyKey: `DINEIN_${ordId}`,
+      RequestHash: reqHash,
+      CreatedAt: openUtc,
+      Status: 'Served',
+      ConfirmedAt: openUtc,
+      ConfirmedByRef: slot.waiter,
       RestaurantRef: R1_ID,
-      CustomerUserRef: cust.userRef,
-      PickupName: oInfo.channel === 'Takeaway' ? cust.name : null,
-      PickupPhone: oInfo.channel === 'Takeaway' ? cust.phone : null,
-      PickupAt: oInfo.channel === 'Takeaway' ? oInfo.closeTime : null,
-      PickupCode: oInfo.channel === 'Takeaway' ? `PK-${pad(orderGlobalIndex)}` : null,
-      PaymentStatus: 'PAID',
-      CheckoutUrl: isPayOS ? 'https://pay.payos.vn/web/demo' : null,
+      CustomerUserRef: null,
+      PickupName: null,
+      PickupPhone: null,
+      PickupAt: null,
+      PickupCode: null,
+      PaymentStatus: null,
+      CheckoutUrl: null,
       CancellationRequested: false,
       RejectionRequested: false,
       CancellationReason: null,
-      ReadyForPickupAt: oInfo.closeTime,
-      CompletedAt: oInfo.closeTime,
+      ReadyForPickupAt: null,
+      CompletedAt: null,
       RefundedAt: null,
       RefundBankName: null,
       RefundAccountNumber: null,
@@ -1104,56 +1195,48 @@ for (let dayOffset = 0; dayOffset < 31; dayOffset++) {
       RefundReference: null
     });
 
-    // CheckoutLock
     db_ordering.CheckoutLock.push({
       CheckoutId: uuid('70000000-0000-0000-0009-', orderGlobalIndex),
       BillIdRef: billId,
       TableSessionRef: sId,
-      SourceHash: crypto.createHash('sha256').update(`LOCK_${sId}`).digest('hex'),
+      SourceHash: sha256Hex(`LOCK_${sId}`),
       Status: 'Released',
-      CreatedAt: oInfo.time,
-      ReleasedAt: oInfo.closeTime,
+      CreatedAt: handoverCollectUtc,
+      ReleasedAt: payUtc,
       RestaurantId: R1_ID
     });
 
-    // OrderItems & BillLines
+    // Cooking event for this order's FIFO StockIssue
+    const cookingIssueId = uuid('50000000-0000-0000-0009-', orderGlobalIndex);
+    db_inventory.StockIssue.push({
+      StockIssueId: cookingIssueId,
+      CreatedByRef: U_K1,
+      CreatedAt: cookUtc,
+      Reason: `Chế biến đơn tại bàn ${orderNum}`,
+      RequestHash: sha256Hex(`COOK_${cookingIssueId}`),
+      RestaurantId: R1_ID
+    });
+
+    const billLinesForThisBill = [];
+    let billSubTotal = 0;
+
     selItems.forEach((si, siIdx) => {
       const orderItemId = uuid('70000000-0000-0000-000A-', orderGlobalIndex * 10 + siIdx);
-      const billLineId = uuid('70000000-0000-0000-000B-', orderGlobalIndex * 10 + siIdx);
-
-      // CartItem
-      const cartItemId = uuid('70000000-0000-0000-000C-', orderGlobalIndex * 10 + siIdx);
-      db_ordering.CartItem.push({
-        CartItemId: cartItemId,
-        CartId: cartId,
-        ItemRef: si.it.id,
-        Quantity: si.qty,
-        Note: 'Phục vụ nóng hổi',
-        RestaurantId: R1_ID
-      });
-
-      if (si.opt) {
-        db_ordering.CartItemOption.push({
-          CartItemOptionId: uuid('70000000-0000-0000-001C-', orderGlobalIndex * 10 + siIdx),
-          CartItemId: cartItemId,
-          OptionRef: si.opt.id,
-          Quantity: 1,
-          RestaurantId: R1_ID
-        });
-      }
+      const effectiveQty = si.qty - si.cancelledQty;
+      const itemIdx = ITEMS.indexOf(si.it);
 
       db_ordering.OrderItem.push({
         OrderItemId: orderItemId,
         OrderId: ordId,
         ItemRef: si.it.id,
-        RecipeVersionRef: uuid('20000000-0000-0000-0004-', ITEMS.indexOf(si.it) + 1),
-        OriginalTableRef: oInfo.table.id,
+        RecipeVersionRef: uuid('20000000-0000-0000-0004-', itemIdx + 1),
+        OriginalTableRef: slot.table.id,
         ComboGroupId: null,
         NameSnapshot: si.it.name,
         UnitPriceSnapshot: si.it.price,
         Quantity: si.qty,
-        CancelledQuantity: 0,
-        Note: 'Không cay',
+        CancelledQuantity: si.cancelledQty,
+        Note: siIdx === 2 ? 'Ít đá' : null,
         Status: 'Served',
         RestaurantId: R1_ID
       });
@@ -1170,231 +1253,311 @@ for (let dayOffset = 0; dayOffset < 31; dayOffset++) {
         });
       }
 
-      // KitchenTask
+      // Partial CancellationRequest example (approved BEFORE cooking)
+      if (si.cancelledQty > 0) {
+        db_ordering.CancellationRequest.push({
+          CancellationRequestId: uuid('70000000-0000-0000-001A-', 1),
+          OrderItemId: orderItemId,
+          Quantity: si.cancelledQty,
+          Reason: 'Khách báo giảm bớt số lượng phần trước khi bếp nấu',
+          Source: 'Customer',
+          RequestedByRef: slot.waiter,
+          DecidedByRef: U_MGR,
+          DecidedAt: openUtc,
+          DecisionReason: 'Đồng ý giảm số lượng trước khi chế biến',
+          Status: 'Approved',
+          RequestedAt: openUtc,
+          RestaurantId: R1_ID
+        });
+      }
+
+      // Compute ingredients for effectiveQty (dish + optional topping)
+      const combinedIngsMap = {};
+      si.it.ings.forEach(x => {
+        combinedIngsMap[x.ing] = (combinedIngsMap[x.ing] || 0) + x.qty * effectiveQty;
+      });
+      if (si.opt && si.opt.ings.length > 0) {
+        si.opt.ings.forEach(x => {
+          combinedIngsMap[x.ing] = (combinedIngsMap[x.ing] || 0) + x.qty * effectiveQty;
+        });
+      }
+      const reqIngs = Object.entries(combinedIngsMap).map(([ing, qty]) => ({ ing, qty: round6(qty) }));
+
       const taskId = uuid('70000000-0000-0000-000E-', taskGlobalIndex++);
+      const itemCogs = deductCookingFifo(cookingIssueId, cookUtc, taskId, orderItemId, si.it.name, si.it.chef, reqIngs);
+
       db_ordering.KitchenTask.push({
         KitchenTaskId: taskId,
         KitchenStationId: si.it.ks,
         OrderItemId: orderItemId,
         BatchNumber: 1,
-        Quantity: si.qty,
-        Status: 'Completed',
+        Quantity: effectiveQty,
+        Status: 'Served',
         Priority: 1,
         EstimatedMinutes: si.it.prep,
-        QueuedAt: oInfo.time,
-        CookingAt: oInfo.time,
-        ReadyAt: oInfo.closeTime,
+        QueuedAt: openUtc,
+        CookingAt: cookUtc,
+        CookingCostSnapshot: itemCogs,
+        ReadyAt: serveUtc,
         RestaurantId: R1_ID
       });
 
       db_ordering.Event.push(
-        { EventId: uuid('70000000-0000-0000-000F-', taskGlobalIndex * 2 + 1), KitchenTaskId: taskId, FromStatus: 'Queued', ToStatus: 'Cooking', ActorUserRef: U_K1, OccurredAt: oInfo.time, RestaurantId: R1_ID },
-        { EventId: uuid('70000000-0000-0000-000F-', taskGlobalIndex * 2 + 2), KitchenTaskId: taskId, FromStatus: 'Cooking', ToStatus: 'Completed', ActorUserRef: U_K1, OccurredAt: oInfo.closeTime, RestaurantId: R1_ID }
+        { EventId: uuid('70000000-0000-0000-000F-', eventGlobalIndex++), KitchenTaskId: taskId, FromStatus: 'Pending', ToStatus: 'Cooking', ActorUserRef: si.it.chef, OccurredAt: cookUtc,   RestaurantId: R1_ID },
+        { EventId: uuid('70000000-0000-0000-000F-', eventGlobalIndex++), KitchenTaskId: taskId, FromStatus: 'Cooking', ToStatus: 'Ready',   ActorUserRef: si.it.chef, OccurredAt: serveUtc,  RestaurantId: R1_ID },
+        { EventId: uuid('70000000-0000-0000-000F-', eventGlobalIndex++), KitchenTaskId: taskId, FromStatus: 'Ready',   ToStatus: 'Served',  ActorUserRef: slot.waiter, OccurredAt: serveUtc, RestaurantId: R1_ID }
       );
 
-      // ServiceRecord
       db_ordering.ServiceRecord.push({
         ServiceRecordId: uuid('70000000-0000-0000-0010-', orderGlobalIndex * 10 + siIdx),
         OrderItemId: orderItemId,
-        QuantityServed: si.qty,
-        WaiterUserRef: U_W1,
-        ServedAt: oInfo.closeTime,
+        QuantityServed: effectiveQty,
+        WaiterUserRef: slot.waiter,
+        ServedAt: serveUtc,
         IdempotencyKey: `SRV_${orderItemId}`,
         RestaurantId: R1_ID
       });
 
-      // StockMovement for consumed ingredient
-      si.it.ings.forEach((ing, ingIdx) => {
-        db_inventory.StockMovement.push({
-          StockMovementId: uuid('70000000-0000-0000-0011-', (orderGlobalIndex * 10 + siIdx) * 10 + ingIdx),
-          IngredientId: ing.ing,
-          GoodsReceiptItemId: null,
-          StocktakeItemId: null,
-          MovementType: 'Cooking',
-          QuantityChange: - (ing.qty * si.qty),
-          CookingEventRef: null,
-          OrderItemRef: orderItemId,
-          PerformedByRef: U_K1,
-          Reason: `Chế biến ${si.it.name}`,
-          CreatedAt: oInfo.time,
-          StockIssueId: null,
-          RestaurantId: R1_ID
-        });
-      });
+      const unitPriceWithOpt = round2(si.it.price + (si.opt ? si.opt.price : 0));
+      billSubTotal = round2(billSubTotal + round2(unitPriceWithOpt * effectiveQty));
 
-      // BillLine
-      const lineTotal = si.it.price * si.qty;
-      const lineDisc = subTotal > 0 ? Math.round((lineTotal / subTotal) * discountAmount) : 0;
-      const lineVat = Math.round((lineTotal - lineDisc) * 0.08);
+      const snapshotObj = {
+        SourceFingerprint: sha256Hex(`FP_${ordId}`),
+        OrderId: ordId,
+        ItemId: si.it.id,
+        Name: si.it.name,
+        Status: 'Served',
+        BaseUnitPrice: si.it.price,
+        Options: si.opt ? [{ OptionId: si.opt.id, Name: si.opt.name, Quantity: 1, ExtraPrice: si.opt.price }] : []
+      };
 
-      db_billing.BillLine.push({
-        BillLineId: billLineId,
+      billLinesForThisBill.push({
+        BillLineId: uuid('70000000-0000-0000-000B-', orderGlobalIndex * 10 + siIdx),
         BillId: billId,
         OrderItemRef: orderItemId,
         TableSessionRef: sId,
-        OriginalTableRef: oInfo.table.id,
+        OriginalTableRef: slot.table.id,
         ComboGroupRef: null,
-        ItemSnapshot: JSON.stringify({ name: si.it.name, code: si.it.code, option: si.opt ? si.opt.name : null }),
-        Quantity: si.qty,
-        UnitPriceSnapshot: si.it.price,
-        DiscountAllocated: lineDisc,
-        VatAllocated: lineVat,
+        ItemSnapshot: JSON.stringify(snapshotObj),
+        Quantity: effectiveQty,
+        UnitPriceSnapshot: unitPriceWithOpt,
+        DiscountAllocated: 0,
+        VatAllocated: 0,
         ServiceAllocated: 0,
-        CogsSnapshot: Math.round(si.it.price * 0.4),
+        CogsSnapshot: itemCogs,
         RestaurantId: R1_ID
       });
     });
 
-    // Bill
-    db_billing.Bill.push({
-      BillId: billId,
-      RestaurantId: R1_ID,
-      BillNumber: `HD-${dayStr.replace(/-/g, '')}-${pad(billGlobalIndex)}`,
-      CustomerRef: cust.id,
-      Status: 'Paid',
-      SubTotal: subTotal,
-      DiscountAmount: discountAmount,
-      VatRateSnapshot: 0.08,
-      ServiceRateSnapshot: 0.0,
-      VatAmount: vatAmount,
-      ServiceAmount: 0.0,
-      TotalAmount: totalAmount,
-      Currency: 'VND',
-      PrebillPrintedAt: oInfo.closeTime,
-      PaidAt: oInfo.closeTime
-    });
-
-    // BillCheckout
-    db_billing.BillCheckout.push({
-      CheckoutId: uuid('70000000-0000-0000-0012-', billGlobalIndex),
-      BillId: billId,
-      TableSessionRef: sId,
-      SourceHash: crypto.createHash('sha256').update(`CHECKOUT_${billId}`).digest('hex'),
-      Status: 'Completed',
-      CreatedAt: oInfo.time,
-      ReleasedAt: oInfo.closeTime,
-      RestaurantId: R1_ID,
-      CashRegisterId: CASH_REG_ID,
-      SubmittedAt: oInfo.closeTime,
-      PreparedByRef: oInfo.cashier,
-      PreparedAt: oInfo.closeTime,
-      PresentedAt: oInfo.closeTime
-    });
-
-    // Adjustments
-    if (promoRef) {
+    // Bill Adjustments & Totals
+    let discountAmount = 0;
+    if (slot.withPromo && billSubTotal >= 200000) {
+      const promoDiscount = Math.round(billSubTotal * 0.1);
+      discountAmount += promoDiscount;
       db_billing.BillAdjustment.push({
-        BillAdjustmentId: uuid('70000000-0000-0000-0013-', billGlobalIndex),
+        BillAdjustmentId: uuid('70000000-0000-0000-0013-', billGlobalIndex * 2),
         BillId: billId,
         VoucherId: null,
-        PromotionId: promoRef,
+        PromotionId: PROMO_1_ID,
         Type: 'Promotion',
-        Amount: discountAmount,
-        RuleSnapshot: 'Giảm giá 10% mùa thu',
-        ActorUserRef: oInfo.cashier,
-        Reason: 'Khuyến mãi mùa thu áp dụng tự động',
+        Amount: promoDiscount,
+        RuleSnapshot: JSON.stringify({ PromotionId: PROMO_1_ID, DiscountType: 'Percentage', DiscountValue: 10 }),
+        ActorUserRef: slot.cashier,
+        Reason: 'Khuyến mãi Thu Đông - Giảm 10% tổng hóa đơn',
         RestaurantId: R1_ID
       });
-    } else if (voucherRef) {
+    } else if (dayOffset % 7 === 4 && slotIdx === 0 && billSubTotal >= 150000) {
+      const vAmt = 50000;
+      discountAmount += vAmt;
       db_billing.BillAdjustment.push({
-        BillAdjustmentId: uuid('70000000-0000-0000-0013-', billGlobalIndex),
+        BillAdjustmentId: uuid('70000000-0000-0000-0013-', billGlobalIndex * 2),
         BillId: billId,
-        VoucherId: voucherRef,
+        VoucherId: VOUCHER_1_ID,
         PromotionId: null,
         Type: 'Voucher',
-        Amount: discountAmount,
-        RuleSnapshot: 'Voucher 50.000đ',
-        ActorUserRef: oInfo.cashier,
-        Reason: 'Khách hàng áp dụng mã voucher SENVIET2026',
+        Amount: vAmt,
+        RuleSnapshot: JSON.stringify({ VoucherId: VOUCHER_1_ID, Code: 'SENVIET2026', DiscountValue: 50000 }),
+        ActorUserRef: slot.cashier,
+        Reason: 'Áp dụng mã voucher SENVIET2026',
         RestaurantId: R1_ID
       });
-
       db_billing.VoucherRedemption.push({
         VoucherRedemptionId: uuid('70000000-0000-0000-0014-', billGlobalIndex),
-        VoucherId: voucherRef,
+        VoucherId: VOUCHER_1_ID,
         BillId: billId,
         Status: 'Committed',
-        ReservedUntil: oInfo.closeTime,
-        CommittedAt: oInfo.closeTime,
+        ReservedUntil: payUtc,
+        CommittedAt: payUtc,
         RestaurantId: R1_ID
       });
     }
 
-    // Payment
-    const paymentId = uuid('70000000-0000-0000-0015-', billGlobalIndex);
-    const providerOrderCode = 26100000000 + billGlobalIndex;
-    const transRef = `TX202611${pad(billGlobalIndex)}`;
+    // Redeem 100 points (= 10,000đ) for loyal customer on a couple bills (only if customer already earned > 100 pts!)
+    if (slot.withRedeemPoints && cust && cust.earnedPts >= 150 && discountAmount + 10000 <= billSubTotal) {
+      const redeemPts = 100;
+      const redeemMoney = redeemPts * 100;
+      discountAmount += redeemMoney;
+      const pointResId = uuid('80000000-0000-0000-0002-', billGlobalIndex);
+      db_customer.PointReservation.push({
+        PointReservationId: pointResId,
+        CustomerId: cust.id,
+        BillRef: billId,
+        Point: redeemPts,
+        Status: 'Committed',
+        ExpiredAt: payUtc,
+        RestaurantId: R1_ID
+      });
+      db_customer.LoyaltyEntry.push({
+        LoyaltyEntryId: uuid('80000000-0000-0000-0006-', billGlobalIndex),
+        CustomerId: cust.id,
+        BillRef: billId,
+        RefundRef: null,
+        PolicyId: LOYALTY_POLICY_ID,
+        Type: 'Redeem',
+        SignedPoint: -redeemPts,
+        EligibleSpend: 0,
+        SourceEventId: `REDEEM-${billId.replace(/-/g, '')}`,
+        PostedAt: payUtc,
+        RestaurantId: R1_ID
+      });
+      db_billing.BillAdjustment.push({
+        BillAdjustmentId: uuid('70000000-0000-0000-0013-', billGlobalIndex * 2 + 1),
+        BillId: billId,
+        VoucherId: null,
+        PromotionId: null,
+        Type: 'LoyaltyPoints',
+        Amount: redeemMoney,
+        RuleSnapshot: JSON.stringify({ CustomerId: cust.id, PointReservationId: pointResId, ReservedPoints: redeemPts, DiscountAmount: redeemMoney }),
+        ActorUserRef: slot.cashier,
+        Reason: `Đổi ${redeemPts} điểm tích lũy`,
+        RestaurantId: R1_ID
+      });
+    }
 
-    db_billing.Payment.push({
-      PaymentId: paymentId,
+    const discountedSubTotal = Math.max(0, round2(billSubTotal - discountAmount));
+    const serviceAmount = 0;
+    const vatAmount = round2(discountedSubTotal * 0.08);
+    const totalAmount = Math.round(discountedSubTotal + serviceAmount + vatAmount);
+
+    allocateAcrossLines(billLinesForThisBill, billSubTotal, discountAmount, (l, v) => { l.DiscountAllocated = v; });
+    allocateAcrossLines(billLinesForThisBill, billSubTotal, serviceAmount,  (l, v) => { l.ServiceAllocated = v; });
+    allocateAcrossLines(billLinesForThisBill, billSubTotal, vatAmount,      (l, v) => { l.VatAllocated = v; });
+    billLinesForThisBill.forEach(l => db_billing.BillLine.push(l));
+
+    const billNumber = `HD-${compactDay}-${pad(billGlobalIndex)}`;
+    db_billing.Bill.push({
       BillId: billId,
-      CashShiftId: oInfo.shiftId,
-      MethodCode: payMethod,
+      RestaurantId: R1_ID,
+      BillNumber: billNumber,
+      CustomerRef: cust ? cust.id : null,
       Status: 'Paid',
-      Amount: totalAmount,
-      CashReceived: payMethod === 'Cash' ? Math.ceil(totalAmount / 10000) * 10000 : null,
-      ChangeAmount: payMethod === 'Cash' ? (Math.ceil(totalAmount / 10000) * 10000) - totalAmount : null,
-      ProviderPaymentLinkId: isPayOS ? `LINK_${billGlobalIndex}` : null,
-      ProviderCheckoutUrl: isPayOS ? 'https://pay.payos.vn/web/demo' : null,
-      ProviderQrCode: isPayOS ? `00020101021238540010A0000007270124${billGlobalIndex}` : null,
-      ProviderOrderCode: isPayOS ? providerOrderCode.toString() : null,
-      ProviderTransactionId: isPayOS ? transRef : null,
-      IdempotencyKey: `PAY_IDEM_${paymentId}`,
-      ExpiredAt: isPayOS ? oInfo.closeTime : null,
-      PaidAt: oInfo.closeTime,
-      VerificationSource: isPayOS ? 'Webhook' : 'CashRegister',
-      ConfirmedByRef: oInfo.cashier,
-      EvidenceUrl: null,
-      RestaurantId: R1_ID
+      SubTotal: billSubTotal,
+      DiscountAmount: discountAmount,
+      VatRateSnapshot: 0.08,
+      ServiceRateSnapshot: 0.0,
+      VatAmount: vatAmount,
+      ServiceAmount: serviceAmount,
+      TotalAmount: totalAmount,
+      Currency: 'VND',
+      PrebillPrintedAt: handoverCollectUtc,
+      PaidAt: payUtc
     });
 
-    if (payMethod === 'Cash') {
-      if (orderIdxInDay === 0) morningCashTotal += totalAmount;
-      else eveningCashTotal += totalAmount;
+    const billSnapshotJson = JSON.stringify({ BillId: billId, BillNumber: billNumber, TotalAmount: totalAmount });
+    db_billing.BillCheckout.push({
+      CheckoutId: uuid('70000000-0000-0000-0012-', billGlobalIndex),
+      BillId: billId,
+      TableSessionRef: sId,
+      SourceHash: sha256Hex(billSnapshotJson),
+      Status: 'Paid',
+      CreatedAt: handoverCollectUtc,
+      ReleasedAt: payUtc,
+      RestaurantId: R1_ID,
+      CashRegisterId: CASH_REG_ID,
+      SubmittedAt: handoverCollectUtc,
+      PreparedByRef: slot.cashier,
+      PreparedAt: handoverCollectUtc,
+      PresentedAt: handoverCollectUtc
+    });
 
-      // CashMovement for bill payment
-      db_billing.CashMovement.push({
-        CashMovementId: uuid('70000000-0000-0000-0016-', billGlobalIndex),
-        CashShiftId: oInfo.shiftId,
+    const paymentId = uuid('70000000-0000-0000-0015-', billGlobalIndex);
+    const isCash = slot.payMethod === 'Cash';
+
+    if (isCash) {
+      const cashReceived = Math.ceil(totalAmount / 10000) * 10000;
+      const changeAmount = cashReceived - totalAmount;
+      db_billing.Payment.push({
         PaymentId: paymentId,
-        Type: 'PaymentCash',
-        SignedAmount: totalAmount,
-        Reason: `Thu tiền mặt hóa đơn ${db_billing.Bill[billGlobalIndex - 1].BillNumber}`,
-        PostedAt: oInfo.closeTime,
-        IdempotencyKey: `CASH_MOV_${paymentId}`,
+        BillId: billId,
+        CashShiftId: slot.shiftId,
+        MethodCode: 'Cash',
+        Status: 'Paid',
+        Amount: totalAmount,
+        CashReceived: cashReceived,
+        ChangeAmount: changeAmount,
+        ProviderPaymentLinkId: null,
+        ProviderCheckoutUrl: null,
+        ProviderQrCode: null,
+        ProviderOrderCode: null,
+        ProviderTransactionId: null,
+        IdempotencyKey: `Cash:${billId}`,
+        ExpiredAt: null,
+        PaidAt: payUtc,
+        VerificationSource: 'Cashier',
+        ConfirmedByRef: slot.cashier,
+        EvidenceUrl: null,
         RestaurantId: R1_ID
       });
 
-      // CashHandover
+      db_billing.CashMovement.push({
+        CashMovementId: uuid('70000000-0000-0000-0016-', billGlobalIndex),
+        CashShiftId: slot.shiftId,
+        PaymentId: paymentId,
+        Type: 'Sale',
+        SignedAmount: totalAmount,
+        Reason: `Thu tiền mặt hóa đơn ${billNumber}`,
+        PostedAt: payUtc,
+        IdempotencyKey: `Sale:${paymentId}`,
+        RestaurantId: R1_ID
+      });
+
       db_billing.CashHandover.push({
         PaymentId: paymentId,
-        WaiterUserRef: U_W1,
-        CashierUserRef: oInfo.cashier,
-        CollectedAt: oInfo.closeTime,
-        ConfirmedAt: oInfo.closeTime,
-        ConfirmedAmount: totalAmount,
+        WaiterUserRef: slot.waiter,
+        CashierUserRef: slot.cashier,
+        CollectedAt: handoverCollectUtc,
+        ConfirmedAt: payUtc,
+        ConfirmedAmount: cashReceived,
         Status: 'Confirmed',
         RestaurantId: R1_ID
       });
+
+      if (slot.shiftId === mShiftId) morningCashSales += totalAmount;
+      else eveningCashSales += totalAmount;
     } else {
-      // OnlinePayments & PaymentWebhook
-      db_billing.OnlinePayments.push({
-        OrderId: ordId,
-        RestaurantId: R1_ID,
-        CustomerUserId: cust.userRef || U_CUST[0].id,
-        ProviderOrderCode: providerOrderCode,
+      const provCode = (dineInOrderCodeSeq++).toString();
+      const txRef = `TX-DINEIN-${compactDay}-${pad(billGlobalIndex)}`;
+      db_billing.Payment.push({
+        PaymentId: paymentId,
+        BillId: billId,
+        CashShiftId: slot.shiftId,
+        MethodCode: 'BankTransfer',
+        Status: 'Paid',
         Amount: totalAmount,
-        Status: 'PAID',
-        LinkId: `LINK_${billGlobalIndex}`,
-        CheckoutUrl: 'https://pay.payos.vn/web/demo',
-        ExpiresAt: oInfo.closeTime,
-        PaidAt: oInfo.closeTime,
-        TransactionReference: transRef,
-        RefundReason: null,
-        RefundReference: null,
-        RefundEvidence: null,
-        RefundVerifiedBy: null,
-        RefundedAt: null
+        CashReceived: null,
+        ChangeAmount: null,
+        ProviderPaymentLinkId: `LINK_DI_${billGlobalIndex}`,
+        ProviderCheckoutUrl: `https://pay.payos.vn/web/senviet-di-${billGlobalIndex}`,
+        ProviderQrCode: `00020101021238540010A0000007270124${provCode}`,
+        ProviderOrderCode: provCode,
+        ProviderTransactionId: txRef,
+        IdempotencyKey: `PayOS:${billId}`,
+        ExpiredAt: payUtc,
+        PaidAt: payUtc,
+        VerificationSource: 'PayOSQuery',
+        ConfirmedByRef: null,
+        EvidenceUrl: null,
+        RestaurantId: R1_ID
       });
 
       db_billing.PaymentWebhook.push({
@@ -1402,27 +1565,25 @@ for (let dayOffset = 0; dayOffset < 31; dayOffset++) {
         PaymentId: paymentId,
         Provider: 'PayOS',
         DedupeKey: `WH_DEDUPE_${paymentId}`,
-        PayloadHash: crypto.createHash('sha256').update(`WEBHOOK_${paymentId}`).digest('hex'),
+        PayloadHash: sha256Hex(`WEBHOOK_${paymentId}`),
         SignatureValid: true,
-        ReceivedAt: oInfo.closeTime,
-        ProcessedAt: oInfo.closeTime,
+        ReceivedAt: payUtc,
+        ProcessedAt: payUtc,
         ProcessingStatus: 'Processed',
         RestaurantId: R1_ID
       });
     }
 
-    // ReceiptPrint
     db_billing.ReceiptPrint.push({
       ReceiptPrintId: uuid('70000000-0000-0000-0018-', billGlobalIndex),
       BillId: billId,
       Type: 'Receipt',
       CopyNumber: 1,
-      PrintedByRef: oInfo.cashier,
-      PrintedAt: oInfo.closeTime,
+      PrintedByRef: slot.cashier,
+      PrintedAt: payUtc,
       RestaurantId: R1_ID
     });
 
-    // 4 Electronic Invoices across the month
     if (billGlobalIndex % 15 === 3) {
       db_billing.ElectronicInvoice.push({
         ElectronicInvoiceId: uuid('70000000-0000-0000-0019-', billGlobalIndex),
@@ -1431,114 +1592,396 @@ for (let dayOffset = 0; dayOffset < 31; dayOffset++) {
         TaxCode: '0108998877',
         Address: 'Tầng 12, Tòa nhà Landmark 72, Nam Từ Liêm, Hà Nội',
         Email: 'ketoan@senvangtech.vn',
-        ProviderReference: `HDDT-202611-${pad(billGlobalIndex)}`,
+        ProviderReference: `HDDT-${compactDay}-${pad(billGlobalIndex)}`,
         Status: 'Issued',
-        IssuedAt: oInfo.closeTime,
+        IssuedAt: payUtc,
         RestaurantId: R1_ID
       });
     }
 
-    // Customer Loyalty Points: 1000đ = 1 point
-    const earnedPoints = Math.floor(totalAmount / 1000);
-    db_customer.LoyaltyEntry.push({
-      LoyaltyEntryId: uuid('80000000-0000-0000-0001-', billGlobalIndex),
-      CustomerId: cust.id,
-      BillRef: billId,
-      RefundRef: null,
-      PolicyId: LOYALTY_POLICY_ID,
-      Type: 'Earn',
-      SignedPoint: earnedPoints,
-      EligibleSpend: totalAmount,
-      SourceEventId: `BILL_PAID_${billId}`,
-      PostedAt: oInfo.closeTime,
-      RestaurantId: R1_ID
-    });
+    // Customer Loyalty Earn + Feedback
+    if (cust) {
+      const earnedPoints = Math.floor(totalAmount / 1000);
+      cust.spend += totalAmount;
+      cust.earnedPts = (cust.earnedPts || 0) + earnedPoints;
+      db_customer.LoyaltyEntry.push({
+        LoyaltyEntryId: uuid('80000000-0000-0000-0001-', billGlobalIndex),
+        CustomerId: cust.id,
+        BillRef: billId,
+        RefundRef: null,
+        PolicyId: LOYALTY_POLICY_ID,
+        Type: 'Earn',
+        SignedPoint: earnedPoints,
+        EligibleSpend: totalAmount,
+        SourceEventId: `BILL-${billId.replace(/-/g, '')}`,
+        PostedAt: payUtc,
+        RestaurantId: R1_ID
+      });
+    }
 
-    db_customer.PointReservation.push({
-      PointReservationId: uuid('80000000-0000-0000-0002-', billGlobalIndex),
-      CustomerId: cust.id,
-      BillRef: billId,
-      Point: earnedPoints,
-      Status: 'Committed',
-      ExpiredAt: oInfo.closeTime,
-      RestaurantId: R1_ID
-    });
+    // Customer Feedback on ~50% of bills
+    if (billGlobalIndex % 2 === 1) {
+      const fbAccessId = uuid('80000000-0000-0000-0003-', feedbackGlobalIndex);
+      const fbId = uuid('80000000-0000-0000-0004-', feedbackGlobalIndex);
+      db_customer.FeedbackAccess.push({
+        FeedbackAccessId: fbAccessId,
+        OrderRef: ordId,
+        TokenHash: sha256Hex(`FB_TOKEN_${ordId}`),
+        ExpiredAt: vnToUtc(dayStr, '23:59:59'),
+        UsedAt: payUtc,
+        RestaurantId: R1_ID
+      });
+      db_customer.Feedback.push({
+        FeedbackId: fbId,
+        AccessId: fbAccessId,
+        OrderRef: ordId,
+        CustomerId: cust ? cust.id : null,
+        Star: 5,
+        Comment: 'Món ăn rất tươi ngon đậm vị, không gian sang trọng và phục vụ chu đáo!',
+        SubmittedAt: payUtc,
+        RestaurantId: R1_ID
+      });
+      db_customer.FeedbackItem.push({
+        FeedbackItemId: uuid('80000000-0000-0000-0005-', feedbackGlobalIndex),
+        FeedbackId: fbId,
+        OrderItemRef: billLinesForThisBill[0].OrderItemRef,
+        Star: 5,
+        Comment: 'Món làm rất vừa miệng, trình bày bắt mắt.',
+        RestaurantId: R1_ID
+      });
+      feedbackGlobalIndex++;
+    }
 
-    // Customer Feedback
-    const fbAccessId = uuid('80000000-0000-0000-0003-', feedbackGlobalIndex);
-    const fbId = uuid('80000000-0000-0000-0004-', feedbackGlobalIndex);
-
-    db_customer.FeedbackAccess.push({
-      FeedbackAccessId: fbAccessId,
-      OrderRef: ordId,
-      TokenHash: crypto.createHash('sha256').update(`FB_TOKEN_${ordId}`).digest('hex'),
-      ExpiredAt: `${dayStr} 23:59:59`,
-      UsedAt: oInfo.closeTime,
-      RestaurantId: R1_ID
-    });
-
-    db_customer.Feedback.push({
-      FeedbackId: fbId,
-      AccessId: fbAccessId,
-      OrderRef: ordId,
-      CustomerId: cust.id,
-      Star: 5,
-      Comment: 'Món ăn rất tươi ngon đậm vị, không gian sang trọng và phục vụ chu đáo!',
-      SubmittedAt: oInfo.closeTime,
-      RestaurantId: R1_ID
-    });
-
-    db_customer.FeedbackItem.push({
-      FeedbackItemId: uuid('80000000-0000-0000-0005-', feedbackGlobalIndex),
-      FeedbackId: fbId,
-      OrderItemRef: db_ordering.OrderItem[db_ordering.OrderItem.length - 1].OrderItemId,
-      Star: 5,
-      Comment: 'Món làm rất vừa miệng, trình bày bắt mắt.',
-      RestaurantId: R1_ID
-    });
-
-    feedbackGlobalIndex++;
     orderGlobalIndex++;
     billGlobalIndex++;
     sessionGlobalIndex++;
   });
 
-  // End of ShiftReports for the day
+  // 3.4. Takeaway Orders (every 3rd day + Today; NO TableSession, NO Bill/Payment!)
+  if (dayOffset % 3 === 1 || isLastDay) {
+    const cust = CUSTOMERS[dayOffset % 5]; // Must have userRef!
+    const taOrdId = uuid('70000000-0000-0000-0002-', orderGlobalIndex);
+    const taCreatedUtc = vnToUtc(dayStr, isLastDay ? '17:30:00' : '14:00:00');
+    const taPaidUtc    = vnToUtc(dayStr, isLastDay ? '17:32:00' : '14:02:00');
+    const taCookUtc    = vnToUtc(dayStr, isLastDay ? '17:35:00' : '14:05:00');
+    const taReadyUtc   = vnToUtc(dayStr, isLastDay ? '17:50:00' : '14:20:00');
+    const taDoneUtc    = vnToUtc(dayStr, isLastDay ? '17:55:00' : '14:30:00');
+
+    const taItems = [
+      { it: ITEMS[2], qty: 2, opt: OPTIONS[0] }, // Phở bò tái + thịt bò
+      { it: ITEMS[10], qty: 2, opt: OPTIONS[8] } // Trà sen vàng + ít đá
+    ];
+
+    let taTotal = 0;
+    taItems.forEach(ti => {
+      taTotal += ti.qty * (ti.it.price + (ti.opt ? ti.opt.price : 0));
+    });
+
+    const taCodeNum = onlineOrderCodeSeq++;
+    const taOrderNumber = `TA-${compactDay.slice(2)}${pad(orderGlobalIndex)}`;
+    const isPendingConfirmationToday = isLastDay; // Today has 1 live PendingConfirmation (Paid) takeaway order!
+
+    db_ordering.Order.push({
+      OrderId: taOrdId,
+      OrderNumber: taOrderNumber,
+      TableSessionRef: null,
+      CustomerRef: null,
+      Channel: 'Takeaway',
+      CreatedByRef: null,
+      IdempotencyKey: `online:${cust.userRef.replace(/-/g, '')}:${R1_ID.replace(/-/g, '')}:${sha256Hex(taOrdId)}`,
+      RequestHash: sha256Hex(`TA_${taOrdId}`),
+      CreatedAt: taCreatedUtc,
+      Status: isPendingConfirmationToday ? 'PendingConfirmation' : 'Completed',
+      ConfirmedAt: isPendingConfirmationToday ? null : taCookUtc,
+      ConfirmedByRef: isPendingConfirmationToday ? null : U_C2,
+      RestaurantRef: R1_ID,
+      CustomerUserRef: cust.userRef,
+      PickupName: cust.name,
+      PickupPhone: cust.phone,
+      PickupAt: isPendingConfirmationToday ? null : taDoneUtc,
+      PickupCode: `${1000 + (orderGlobalIndex % 9000)}`,
+      PaymentStatus: 'Paid',
+      CheckoutUrl: `https://pay.payos.vn/web/senviet-ta-${taCodeNum}`,
+      CancellationRequested: false,
+      RejectionRequested: false,
+      CancellationReason: null,
+      ReadyForPickupAt: isPendingConfirmationToday ? null : taReadyUtc,
+      CompletedAt: isPendingConfirmationToday ? null : taDoneUtc,
+      RefundedAt: null,
+      RefundBankName: null,
+      RefundAccountNumber: null,
+      RefundAccountHolder: null,
+      RefundReference: null
+    });
+
+    const taCookingIssueId = isPendingConfirmationToday ? null : uuid('50000000-0000-0000-0009-', orderGlobalIndex);
+    if (taCookingIssueId) {
+      db_inventory.StockIssue.push({
+        StockIssueId: taCookingIssueId,
+        CreatedByRef: U_K1,
+        CreatedAt: taCookUtc,
+        Reason: `Chế biến đơn mang đi ${taOrderNumber}`,
+        RequestHash: sha256Hex(`COOK_${taCookingIssueId}`),
+        RestaurantId: R1_ID
+      });
+    }
+
+    taItems.forEach((ti, tiIdx) => {
+      const oiId = uuid('70000000-0000-0000-000A-', orderGlobalIndex * 10 + tiIdx);
+      const itemIdx = ITEMS.indexOf(ti.it);
+
+      db_ordering.OrderItem.push({
+        OrderItemId: oiId,
+        OrderId: taOrdId,
+        ItemRef: ti.it.id,
+        RecipeVersionRef: uuid('20000000-0000-0000-0004-', itemIdx + 1),
+        OriginalTableRef: null,
+        ComboGroupId: null,
+        NameSnapshot: ti.it.name,
+        UnitPriceSnapshot: ti.it.price,
+        Quantity: ti.qty,
+        CancelledQuantity: 0,
+        Note: 'Đóng hộp mang về cẩn thận',
+        Status: isPendingConfirmationToday ? 'PendingConfirmation' : 'Served',
+        RestaurantId: R1_ID
+      });
+
+      if (ti.opt) {
+        db_ordering.OrderItemOption.push({
+          Id: uuid('70000000-0000-0000-000D-', orderGlobalIndex * 10 + tiIdx),
+          OrderItemId: oiId,
+          OptionRef: ti.opt.id,
+          NameSnapshot: ti.opt.name,
+          ExtraPriceSnapshot: ti.opt.price,
+          Quantity: 1,
+          RestaurantId: R1_ID
+        });
+      }
+
+      if (!isPendingConfirmationToday) {
+        const map = {};
+        ti.it.ings.forEach(x => { map[x.ing] = (map[x.ing] || 0) + x.qty * ti.qty; });
+        if (ti.opt && ti.opt.ings.length > 0) {
+          ti.opt.ings.forEach(x => { map[x.ing] = (map[x.ing] || 0) + x.qty * ti.qty; });
+        }
+        const reqIngs = Object.entries(map).map(([ing, qty]) => ({ ing, qty: round6(qty) }));
+        const taskId = uuid('70000000-0000-0000-000E-', taskGlobalIndex++);
+        const taCogs = deductCookingFifo(taCookingIssueId, taCookUtc, taskId, oiId, ti.it.name, ti.it.chef, reqIngs);
+
+        db_ordering.KitchenTask.push({
+          KitchenTaskId: taskId,
+          KitchenStationId: ti.it.ks,
+          OrderItemId: oiId,
+          BatchNumber: 1,
+          Quantity: ti.qty,
+          Status: 'Served',
+          Priority: 50,
+          EstimatedMinutes: ti.it.prep,
+          QueuedAt: taCookUtc,
+          CookingAt: taCookUtc,
+          CookingCostSnapshot: taCogs,
+          ReadyAt: taReadyUtc,
+          RestaurantId: R1_ID
+        });
+
+        db_ordering.Event.push(
+          { EventId: uuid('70000000-0000-0000-000F-', eventGlobalIndex++), KitchenTaskId: taskId, FromStatus: 'Pending', ToStatus: 'Cooking', ActorUserRef: ti.it.chef, OccurredAt: taCookUtc,  RestaurantId: R1_ID },
+          { EventId: uuid('70000000-0000-0000-000F-', eventGlobalIndex++), KitchenTaskId: taskId, FromStatus: 'Cooking', ToStatus: 'Ready',   ActorUserRef: ti.it.chef, OccurredAt: taReadyUtc, RestaurantId: R1_ID },
+          { EventId: uuid('70000000-0000-0000-000F-', eventGlobalIndex++), KitchenTaskId: taskId, FromStatus: 'Ready',   ToStatus: 'Served',  ActorUserRef: U_C2,       OccurredAt: taDoneUtc,  RestaurantId: R1_ID }
+        );
+      }
+    });
+
+    db_billing.OnlinePayments.push({
+      OrderId: taOrdId,
+      RestaurantId: R1_ID,
+      CustomerUserId: cust.userRef,
+      ProviderOrderCode: taCodeNum,
+      Amount: taTotal,
+      Status: 'Paid',
+      LinkId: `LINK_TA_${taCodeNum}`,
+      CheckoutUrl: `https://pay.payos.vn/web/senviet-ta-${taCodeNum}`,
+      ExpiresAt: vnToUtc(dayStr, isLastDay ? '17:45:00' : '14:15:00'),
+      PaidAt: taPaidUtc,
+      TransactionReference: `TX-ONLINE-${taCodeNum}`,
+      RefundReason: null,
+      RefundReference: null,
+      RefundEvidence: null,
+      RefundVerifiedBy: null,
+      RefundedAt: null
+    });
+
+    orderGlobalIndex++;
+  }
+
+  // Add 1 cleanly refunded Takeaway order on Day 20 (Nov 25) for refund reporting & testing
+  if (dayOffset === 20) {
+    const cust = CUSTOMERS[2];
+    const refOrdId = uuid('70000000-0000-0000-0002-', orderGlobalIndex);
+    const refCodeNum = onlineOrderCodeSeq++;
+    const refItem = ITEMS[6]; // Lẩu Thái 299,000
+    const refCreatedUtc = vnToUtc(dayStr, '13:00:00');
+    const refPaidUtc    = vnToUtc(dayStr, '13:02:00');
+    const refDoneUtc    = vnToUtc(dayStr, '13:20:00');
+    db_ordering.Order.push({
+      OrderId: refOrdId,
+      OrderNumber: `TA-REF-${pad(orderGlobalIndex)}`,
+      TableSessionRef: null,
+      CustomerRef: null,
+      Channel: 'Takeaway',
+      CreatedByRef: null,
+      IdempotencyKey: `online:${cust.userRef.replace(/-/g, '')}:${R1_ID.replace(/-/g, '')}:${sha256Hex(refOrdId)}`,
+      RequestHash: sha256Hex(`TA_REF_${refOrdId}`),
+      CreatedAt: refCreatedUtc,
+      Status: 'Cancelled',
+      ConfirmedAt: null,
+      ConfirmedByRef: null,
+      RestaurantRef: R1_ID,
+      CustomerUserRef: cust.userRef,
+      PickupName: cust.name,
+      PickupPhone: cust.phone,
+      PickupAt: null,
+      PickupCode: '4829',
+      PaymentStatus: 'Refunded',
+      CheckoutUrl: `https://pay.payos.vn/web/senviet-ta-${refCodeNum}`,
+      CancellationRequested: true,
+      RejectionRequested: false,
+      CancellationReason: 'Khách đổi kế hoạch và hủy trước khi bếp xác nhận',
+      ReadyForPickupAt: null,
+      CompletedAt: null,
+      RefundedAt: refDoneUtc,
+      RefundBankName: 'Vietcombank',
+      RefundAccountNumber: '1029384756',
+      RefundAccountHolder: 'LE HOANG CUONG',
+      RefundReference: `REF-${refCodeNum}`
+    });
+    db_ordering.OrderItem.push({
+      OrderItemId: uuid('70000000-0000-0000-000A-', orderGlobalIndex * 10),
+      OrderId: refOrdId,
+      ItemRef: refItem.id,
+      RecipeVersionRef: uuid('20000000-0000-0000-0004-', ITEMS.indexOf(refItem) + 1),
+      OriginalTableRef: null,
+      ComboGroupId: null,
+      NameSnapshot: refItem.name,
+      UnitPriceSnapshot: refItem.price,
+      Quantity: 1,
+      CancelledQuantity: 1,
+      Note: null,
+      Status: 'Cancelled',
+      RestaurantId: R1_ID
+    });
+    db_billing.OnlinePayments.push({
+      OrderId: refOrdId,
+      RestaurantId: R1_ID,
+      CustomerUserId: cust.userRef,
+      ProviderOrderCode: refCodeNum,
+      Amount: refItem.price,
+      Status: 'Refunded',
+      LinkId: `LINK_TA_${refCodeNum}`,
+      CheckoutUrl: `https://pay.payos.vn/web/senviet-ta-${refCodeNum}`,
+      ExpiresAt: vnToUtc(dayStr, '13:15:00'),
+      PaidAt: refPaidUtc,
+      TransactionReference: `TX-ONLINE-${refCodeNum}`,
+      RefundReason: 'Khách đổi kế hoạch và hủy trước khi bếp xác nhận',
+      RefundReference: `REF-${refCodeNum}`,
+      RefundEvidence: 'https://res.cloudinary.com/senviet/image/upload/v1/takeaway/refunds/sample-receipt.png',
+      RefundVerifiedBy: U_C1,
+      RefundedAt: refDoneUtc
+    });
+    orderGlobalIndex++;
+  }
+
+  // 3.5. Disposals (end of day, before close)
+  const dispIdx = DISPOSAL_OFFSETS.indexOf(dayOffset);
+  if (dispIdx !== -1) {
+    const dispUtc = vnToUtc(dayStr, '21:15:00');
+    const siId = uuid('50000000-0000-0000-0007-', dispIdx + 1);
+    const reason = 'Xuất hủy rau củ dập hỏng cuối ngày theo kiểm tra chất lượng';
+    db_inventory.StockIssue.push({
+      StockIssueId: siId,
+      CreatedByRef: U_INV,
+      CreatedAt: dispUtc,
+      Reason: reason,
+      RequestHash: sha256Hex(`DISPOSAL_${siId}`),
+      RestaurantId: R1_ID
+    });
+    deductNonCookingFifo(ING[6].id, 1500, 'Disposal', dispUtc, U_INV, reason, { stockIssueId: siId });
+  }
+
+  // 3.6. Periodic Stocktakes at 22:15 VN (exact running balance -> SystemQuantity, minor shrinkage -> Adjustment)
+  const stkIdx = STOCKTAKE_OFFSETS.indexOf(dayOffset);
+  if (stkIdx !== -1) {
+    const stkUtc = vnToUtc(dayStr, '22:15:00');
+    const stkId = uuid('50000000-0000-0000-0004-', stkIdx + 1);
+    const stkCode = `STK-${compactDay}-0${stkIdx + 1}`;
+    db_inventory.Stocktake.push({
+      StocktakeId: stkId,
+      StocktakeCode: stkCode,
+      Status: 'Confirmed',
+      CreatedByRef: U_INV,
+      ApprovedByRef: U_MGR,
+      CreatedAt: stkUtc,
+      ConfirmedAt: stkUtc,
+      RestaurantId: R1_ID
+    });
+
+    ING.forEach((ing, iIdx) => {
+      const sysQty = getIngredientBalance(ing.id);
+      const shrinkage = ing.unit === 'lon' ? 1 : (ing.unit === 'ml' ? 100 : 50);
+      const diff = sysQty > shrinkage ? shrinkage : 0;
+      const stkiId = uuid('50000000-0000-0000-0005-', stkIdx * 20 + iIdx + 1);
+      db_inventory.StocktakeItem.push({
+        StocktakeItemId: stkiId,
+        StocktakeId: stkId,
+        IngredientId: ing.id,
+        SystemQuantity: sysQty,
+        ActualQuantity: round6(sysQty - diff),
+        SnapshotVersion: '0x0000000000000001',
+        DiscrepancyReason: diff > 0 ? 'Hao hụt tự nhiên trong quá trình sơ chế bảo quản' : 'Khớp số dư kho thực tế',
+        RestaurantId: R1_ID
+      });
+      if (diff > 0) {
+        deductNonCookingFifo(ing.id, diff, 'Adjustment', stkUtc, U_INV, `Cân đối kho sau kiểm kê ${stkCode}`, { stocktakeItemId: stkiId });
+      }
+    });
+  }
+
+  // 3.7. ShiftReports (for Closed shifts: morning always, evening days 0..29)
+  const mExpected = 1000000 + morningCashSales + morningCashInOut;
   db_billing.ShiftReport.push({
     ShiftReportId: uuid('60000000-0000-0000-0003-', dayOffset * 2 + 1),
     CashShiftId: mShiftId,
-    ExpectedCash: morningCashTotal,
-    ActualCash: morningCashTotal,
-    CashHandleOver: morningCashTotal,
-    DifferenceReason: 'Khớp tiền 100% không chênh lệch',
-    ClosedAt: mCloseAt,
+    ExpectedCash: mExpected,
+    ActualCash: mExpected,
+    CashHandleOver: mExpected,
+    DifferenceReason: null,
+    ClosedAt: mCloseUtc,
     RestaurantId: R1_ID
   });
 
   if (!isLastDay) {
+    const eExpected = 1500000 + eveningCashSales + eveningCashInOut;
     db_billing.ShiftReport.push({
       ShiftReportId: uuid('60000000-0000-0000-0003-', dayOffset * 2 + 2),
       CashShiftId: eShiftId,
-      ExpectedCash: eveningCashTotal,
-      ActualCash: eveningCashTotal,
-      CashHandleOver: eveningCashTotal,
-      DifferenceReason: 'Khớp tiền 100% không chênh lệch',
-      ClosedAt: eCloseAt,
+      ExpectedCash: eExpected,
+      ActualCash: eExpected,
+      CashHandleOver: eExpected,
+      DifferenceReason: null,
+      ClosedAt: eCloseUtc,
       RestaurantId: R1_ID
     });
   }
 
-  // -------------------------
-  // 4.3. AuditLogs, UserSessions, Notifications
-  // -------------------------
+  // 3.8. Identity AuditLogs, UserSessions, Notifications
   db_identity.UserSession.push(
-    { UserSessionId: uuid('10000000-0000-0000-000B-', dayOffset * 2 + 1), UserId: U_C1, IpAddress: '192.168.1.101', UserAgent: 'SenViet POS Windows App v2.4', DeviceType: 'POS Terminal', RefreshTokenHash: crypto.createHash('sha256').update(`TOK_C1_${dayOffset}`).digest('hex'), LoggedInAt: mOpenAt, ExpiresAt: `${dayStr} 23:59:59`, RevokedAt: null },
-    { UserSessionId: uuid('10000000-0000-0000-000B-', dayOffset * 2 + 2), UserId: U_C2, IpAddress: '192.168.1.102', UserAgent: 'SenViet POS Windows App v2.4', DeviceType: 'POS Terminal', RefreshTokenHash: crypto.createHash('sha256').update(`TOK_C2_${dayOffset}`).digest('hex'), LoggedInAt: eOpenAt, ExpiresAt: `${dayStr} 23:59:59`, RevokedAt: null }
+    { UserSessionId: uuid('10000000-0000-0000-000B-', dayOffset * 2 + 1), UserId: U_C1, IpAddress: '192.168.1.101', UserAgent: 'SenViet POS Windows App v2.4', DeviceType: 'POS Terminal', RefreshTokenHash: sha256Hex(`TOK_C1_${dayOffset}`), LoggedInAt: mOpenUtc, ExpiresAt: vnToUtc(dayStr, '23:59:59'), RevokedAt: null },
+    { UserSessionId: uuid('10000000-0000-0000-000B-', dayOffset * 2 + 2), UserId: U_C2, IpAddress: '192.168.1.102', UserAgent: 'SenViet POS Windows App v2.4', DeviceType: 'POS Terminal', RefreshTokenHash: sha256Hex(`TOK_C2_${dayOffset}`), LoggedInAt: eOpenUtc, ExpiresAt: vnToUtc(dayStr, '23:59:59'), RevokedAt: null }
   );
 
   db_identity.AuditLog.push(
-    { AuditLogId: uuid('10000000-0000-0000-000C-', dayOffset * 2 + 1), UserId: U_C1, Action: 'OPEN_SHIFT', EntityName: 'CashShift', EntityId: mShiftId, OldValue: null, NewValue: JSON.stringify({ openingCash: 1000000 }), IpAddress: '192.168.1.101', CreatedAt: mOpenAt },
-    { AuditLogId: uuid('10000000-0000-0000-000C-', dayOffset * 2 + 2), UserId: U_C1, Action: 'CLOSE_SHIFT', EntityName: 'CashShift', EntityId: mShiftId, OldValue: JSON.stringify({ status: 'Open' }), NewValue: JSON.stringify({ status: 'Closed', totalCash: morningCashTotal }), IpAddress: '192.168.1.101', CreatedAt: mCloseAt }
+    { AuditLogId: uuid('10000000-0000-0000-000C-', dayOffset * 2 + 1), UserId: U_C1, Action: 'OPEN_SHIFT',  EntityName: 'CashShift', EntityId: mShiftId, OldValue: null, NewValue: JSON.stringify({ openingCash: 1000000 }), IpAddress: '192.168.1.101', CreatedAt: mOpenUtc },
+    { AuditLogId: uuid('10000000-0000-0000-000C-', dayOffset * 2 + 2), UserId: U_C1, Action: 'CLOSE_SHIFT', EntityName: 'CashShift', EntityId: mShiftId, OldValue: JSON.stringify({ status: 'Active' }), NewValue: JSON.stringify({ status: 'Closed', expectedCash: mExpected }), IpAddress: '192.168.1.101', CreatedAt: mCloseUtc }
   );
 
   const notifId = uuid('10000000-0000-0000-000D-', dayOffset + 1);
@@ -1551,127 +1994,243 @@ for (let dayOffset = 0; dayOffset < 31; dayOffset++) {
     Message: `Đã hoàn thành các ca vận hành và chốt sổ quỹ ngày ${dayStr}.`,
     EntityType: 'CashShift',
     EntityId: mShiftId,
-    CreatedAt: mCloseAt,
+    CreatedAt: mCloseUtc,
     Suppressed: false
   });
-
   db_identity.NotificationRecipient.push({
     NotificationId: notifId,
     UserId: U_MGR,
     IsCustomer: false,
-    ReadAt: mCloseAt
+    ReadAt: isLastDay ? null : mCloseUtc
   });
 }
 
-// ----------------------------------------------------
-// 5. SPECIAL FLOWS: CANCELLATION & REFUND, TABLE TRANSFERS, OUTBOXES
-// ----------------------------------------------------
-// Sample CancellationRequest & Refund
-const cancelOrderItem = db_ordering.OrderItem[5];
-const cancelBillLine = db_billing.BillLine[5];
-const cancelPayment = db_billing.Payment.find(p => p.BillId === cancelBillLine.BillId);
+// ==========================================
+// 4. LIVE DATA ON TODAY (2026-12-05) FOR DEMO & WORKFLOWS
+// ==========================================
+// 4.1. One active Open DineIn TableSession on T03 (unbilled, ready/cooking on KDS & Waiter)
+{
+  const liveDay = '2026-12-05';
+  const liveSessionId = uuid('70000000-0000-0000-0001-', 9001);
+  const liveOrdId     = uuid('70000000-0000-0000-0002-', 9001);
+  const liveTable     = TABLES[2]; // T03
+  const liveOpenUtc   = vnToUtc(liveDay, '18:20:00');
+  const liveCookUtc   = vnToUtc(liveDay, '18:25:00');
+  const liveExpireUtc = vnToUtc(liveDay, '23:30:00');
+  const liveCust      = CUSTOMERS[0];
 
-const cancelReqId = uuid('70000000-0000-0000-001A-', 1);
-db_ordering.CancellationRequest.push({
-  CancellationRequestId: cancelReqId,
-  OrderItemId: cancelOrderItem.OrderItemId,
-  Quantity: 1,
-  Reason: 'Khách đổi món sang phở bò tái',
-  Source: 'Customer',
-  RequestedByRef: U_W1,
-  DecidedByRef: U_MGR,
-  DecidedAt: '2026-10-27 12:30:00',
-  DecisionReason: 'Đồng ý cho khách đổi món do bếp chưa chế biến xong',
-  Status: 'Approved',
-  RequestedAt: '2026-10-27 12:25:00',
-  RestaurantId: R1_ID
+  db_restaurant.TableSession.push({
+    TableSessionId: liveSessionId,
+    ReservationId: null,
+    PartySize: 4,
+    Status: 'Open',
+    OpenedAt: liveOpenUtc,
+    ClosedAt: null,
+    OpenedByRef: U_W1,
+    JoinCodeHash: sha256Hex('JOIN_T03_LIVE'),
+    JoinCodeSetAt: liveOpenUtc,
+    LoyaltyCustomerRef: liveCust.id,
+    PrebillPrintedAt: null
+  });
+  db_restaurant.SessionTable.push({
+    SessionTableId: uuid('70000000-0000-0000-0005-', 9001),
+    TableSessionId: liveSessionId,
+    TableId: liveTable.id,
+    AssignedAt: liveOpenUtc,
+    ReleasedAt: null,
+    ChangedByRef: null,
+    MoveReason: null
+  });
+  const liveGuestAccessId = uuid('70000000-0000-0000-0006-', 9001);
+  db_restaurant.GuestAccess.push({
+    GuestAccessId: liveGuestAccessId,
+    TableSessionId: liveSessionId,
+    TokenHash: sha256Hex(`GUEST_${liveSessionId}`),
+    CreatedAt: liveOpenUtc,
+    ExpiredAt: liveExpireUtc,
+    RevokedAt: null
+  });
+  db_restaurant.ServiceRequest.push({
+    ServiceRequestId: uuid('70000000-0000-0000-0007-', 9001),
+    TableSessionId: liveSessionId,
+    Type: 'WaterIce',
+    Status: 'Requested',
+    RequestedAt: liveCookUtc,
+    AcknowledgedAt: null,
+    CompletedAt: null,
+    HandledByRef: null
+  });
+  db_ordering.Cart.push({
+    CartId: uuid('70000000-0000-0000-0008-', 9001),
+    TableSessionRef: liveSessionId,
+    GuestAccessRef: liveGuestAccessId,
+    ExpiredAt: liveExpireUtc,
+    CustomerUserRef: null,
+    RestaurantRef: R1_ID
+  });
+  db_ordering.Order.push({
+    OrderId: liveOrdId,
+    OrderNumber: 'ORD-20261205-LIVE1',
+    TableSessionRef: liveSessionId,
+    CustomerRef: liveCust.id,
+    Channel: 'DineIn',
+    CreatedByRef: U_W1,
+    IdempotencyKey: `DINEIN_${liveOrdId}`,
+    RequestHash: sha256Hex(`DINEIN_${liveOrdId}`),
+    CreatedAt: liveOpenUtc,
+    Status: 'Confirmed',
+    ConfirmedAt: liveOpenUtc,
+    ConfirmedByRef: U_W1,
+    RestaurantRef: R1_ID,
+    CustomerUserRef: null,
+    PickupName: null, PickupPhone: null, PickupAt: null, PickupCode: null,
+    PaymentStatus: null, CheckoutUrl: null,
+    CancellationRequested: false, RejectionRequested: false, CancellationReason: null,
+    ReadyForPickupAt: null, CompletedAt: null, RefundedAt: null,
+    RefundBankName: null, RefundAccountNumber: null, RefundAccountHolder: null, RefundReference: null
+  });
+
+  const liveCookIssueId = uuid('50000000-0000-0000-0009-', 9001);
+  db_inventory.StockIssue.push({
+    StockIssueId: liveCookIssueId,
+    CreatedByRef: U_K1,
+    CreatedAt: liveCookUtc,
+    Reason: 'Chế biến đơn đang phục vụ bàn T03',
+    RequestHash: sha256Hex(`COOK_${liveCookIssueId}`),
+    RestaurantId: R1_ID
+  });
+
+  // Item 1: Cooking (already deducted FIFO!)
+  const liveOi1 = uuid('70000000-0000-0000-000A-', 90011);
+  const liveDish1 = ITEMS[6]; // Lẩu Thái
+  const liveTask1 = uuid('70000000-0000-0000-000E-', 90011);
+  const liveCogs1 = deductCookingFifo(liveCookIssueId, liveCookUtc, liveTask1, liveOi1, liveDish1.name, liveDish1.chef, liveDish1.ings);
+  db_ordering.OrderItem.push({
+    OrderItemId: liveOi1, OrderId: liveOrdId, ItemRef: liveDish1.id,
+    RecipeVersionRef: uuid('20000000-0000-0000-0004-', ITEMS.indexOf(liveDish1) + 1),
+    OriginalTableRef: liveTable.id, ComboGroupId: null,
+    NameSnapshot: liveDish1.name, UnitPriceSnapshot: liveDish1.price,
+    Quantity: 1, CancelledQuantity: 0, Note: 'Ít cay', Status: 'Cooking', RestaurantId: R1_ID
+  });
+  db_ordering.KitchenTask.push({
+    KitchenTaskId: liveTask1, KitchenStationId: liveDish1.ks, OrderItemId: liveOi1,
+    BatchNumber: 1, Quantity: 1, Status: 'Cooking', Priority: 1, EstimatedMinutes: liveDish1.prep,
+    QueuedAt: liveOpenUtc, CookingAt: liveCookUtc, CookingCostSnapshot: liveCogs1, ReadyAt: null, RestaurantId: R1_ID
+  });
+  db_ordering.Event.push({
+    EventId: uuid('70000000-0000-0000-000F-', eventGlobalIndex++),
+    KitchenTaskId: liveTask1, FromStatus: 'Pending', ToStatus: 'Cooking', ActorUserRef: liveDish1.chef, OccurredAt: liveCookUtc, RestaurantId: R1_ID
+  });
+
+  // Item 2: Pending in bar queue (not yet started cooking -> no stock deduction yet)
+  const liveOi2 = uuid('70000000-0000-0000-000A-', 90012);
+  const liveDish2 = ITEMS[10]; // Trà sen vàng
+  const liveTask2 = uuid('70000000-0000-0000-000E-', 90012);
+  db_ordering.OrderItem.push({
+    OrderItemId: liveOi2, OrderId: liveOrdId, ItemRef: liveDish2.id,
+    RecipeVersionRef: uuid('20000000-0000-0000-0004-', ITEMS.indexOf(liveDish2) + 1),
+    OriginalTableRef: liveTable.id, ComboGroupId: null,
+    NameSnapshot: liveDish2.name, UnitPriceSnapshot: liveDish2.price,
+    Quantity: 2, CancelledQuantity: 0, Note: null, Status: 'Pending', RestaurantId: R1_ID
+  });
+  db_ordering.KitchenTask.push({
+    KitchenTaskId: liveTask2, KitchenStationId: liveDish2.ks, OrderItemId: liveOi2,
+    BatchNumber: 1, Quantity: 2, Status: 'Pending', Priority: 1, EstimatedMinutes: liveDish2.prep,
+    QueuedAt: liveOpenUtc, CookingAt: null, CookingCostSnapshot: null, ReadyAt: null, RestaurantId: R1_ID
+  });
+}
+
+// 4.2. Upcoming Reservations (1 Confirmed tonight, 1 Pending tomorrow)
+{
+  const rConfId = uuid('70000000-0000-0000-0004-', 9001);
+  db_restaurant.Reservation.push({
+    ReservationId: rConfId,
+    RestaurantId: R1_ID,
+    RequestedAreaId: AREA_VIP,
+    ContactName: CUSTOMERS[1].name,
+    Phone: CUSTOMERS[1].phone,
+    PartySize: 8,
+    StartAt: vnToUtc('2026-12-05', '19:30:00'),
+    EndAt: vnToUtc('2026-12-05', '21:30:00'),
+    HoldUntil: vnToUtc('2026-12-05', '20:00:00'),
+    Status: 'Confirmed',
+    ApprovedByRef: U_MGR,
+    ConfirmedAt: vnToUtc('2026-12-05', '11:00:00'),
+    CancelledAt: null, CancelledByRef: null,
+    CustomerUserRef: CUSTOMERS[1].userRef
+  });
+  db_restaurant.ReservationTable.push({ ReservationId: rConfId, TableId: TABLES[7].id }); // VIP02
+
+  const rPendId = uuid('70000000-0000-0000-0004-', 9002);
+  db_restaurant.Reservation.push({
+    ReservationId: rPendId,
+    RestaurantId: R1_ID,
+    RequestedAreaId: AREA_GARDEN,
+    ContactName: CUSTOMERS[3].name,
+    Phone: CUSTOMERS[3].phone,
+    PartySize: 4,
+    StartAt: vnToUtc('2026-12-06', '18:30:00'),
+    EndAt: vnToUtc('2026-12-06', '20:30:00'),
+    HoldUntil: vnToUtc('2026-12-06', '19:00:00'),
+    Status: 'Pending',
+    ApprovedByRef: null, ConfirmedAt: null, CancelledAt: null, CancelledByRef: null,
+    CustomerUserRef: CUSTOMERS[3].userRef
+  });
+}
+
+// 4.3. Finalize Ingredient StockQuantity from exact FIFO lot balances (= SUM(StockMovement.QuantityChange))
+ING.forEach(ing => {
+  const finalBalance = getIngredientBalance(ing.id);
+  db_inventory.Ingredient.push({
+    IngredientId: ing.id,
+    IngredientCode: ing.code,
+    IngredientName: ing.name,
+    BaseUnit: ing.unit,
+    StockQuantity: finalBalance,
+    LowStockThreshold: ing.low,
+    IsActive: true,
+    RestaurantId: R1_ID
+  });
 });
 
-const refundId = uuid('40000000-0000-0000-0020-', 1);
-db_billing.Refund.push({
-  RefundId: refundId,
-  PaymentId: cancelPayment.PaymentId,
-  Amount: cancelBillLine.UnitPriceSnapshot,
-  Status: 'Completed',
-  Reason: 'Hoàn tiền do khách hủy món theo yêu cầu',
-  IdempotencyKey: `REFUND_${refundId}`,
-  CompletedAt: '2026-10-27 12:35:00',
-  RestaurantId: R1_ID
+// 4.4. Finalize Customer LoyaltyTierId from actual cumulative EligibleSpend!
+CUSTOMERS.forEach(c => {
+  const matchedTier = LOYALTY_TIERS.find(t => c.spend >= t.requiredSpend) || LOYALTY_TIERS[LOYALTY_TIERS.length - 1];
+  db_customer.Customer.push({
+    CustomerId: c.id,
+    NormalizedPhone: c.phone,
+    CustomerName: c.name,
+    LoyaltyTierId: matchedTier.id,
+    RestaurantId: R1_ID
+  });
 });
 
-db_billing.RefundLine.push({
-  RefundLineId: uuid('40000000-0000-0000-0021-', 1),
-  BillLineId: cancelBillLine.BillLineId,
-  RefundId: refundId,
-  Amount: cancelBillLine.UnitPriceSnapshot,
-  Quantity: 1,
-  RestaurantId: R1_ID
-});
-
-// Table Transfers (Chuyển bàn)
-const transferOpId = uuid('70000000-0000-0000-0030-', 1);
-const sourceSess = db_restaurant.TableSession[0].TableSessionId;
-const targetSess = db_restaurant.TableSession[1].TableSessionId;
-const targetTable = TABLES[6].id; // VIP01
-
-db_restaurant.TableTransferSession.push({
-  OperationId: transferOpId,
-  SourceSessionId: sourceSess,
-  TargetSessionId: targetSess,
-  TargetTableId: targetTable,
-  ActorId: U_W1,
-  RestaurantId: R1_ID,
-  RequestHash: crypto.createHash('sha256').update('TRANSFER_1').digest('hex'),
-  Mode: 'Transfer',
-  Reason: 'Khách muốn chuyển sang phòng VIP để tiếp khách đối tác',
-  Status: 'Completed',
-  CreatedAt: '2026-10-25 12:00:00',
-  TargetCreated: true
-});
-
-db_ordering.TableTransfer.push({
-  OperationId: transferOpId,
-  SourceSessionId: sourceSess,
-  TargetSessionId: targetSess,
-  TargetTableId: targetTable,
-  ActorId: U_W1,
-  RestaurantId: R1_ID,
-  RequestHash: crypto.createHash('sha256').update('TRANSFER_1').digest('hex'),
-  Mode: 'Transfer',
-  Reason: 'Khách muốn chuyển sang phòng VIP để tiếp khách đối tác',
-  Status: 'Completed',
-  CreatedAt: '2026-10-25 12:00:00'
-});
-
-// Notification Outbox for RestaurantDb, OrderingDb, BillingDb
+// 4.5. Notification Outboxes
 [
-  { db: db_restaurant, key: 'EVT_TABLE_SESSION_OPENED', payload: JSON.stringify({ event: 'SessionOpened', table: 'T01' }) },
-  { db: db_ordering, key: 'EVT_ORDER_CREATED_ORD001', payload: JSON.stringify({ event: 'OrderCreated', orderNumber: 'ORD-20261025-01' }) },
-  { db: db_billing, key: 'EVT_BILL_PAID_HD001', payload: JSON.stringify({ event: 'BillPaid', billNumber: 'HD-20261025-01' }) }
+  { db: db_restaurant, key: 'EVT_TABLE_SESSION_OPENED',   payload: JSON.stringify({ event: 'SessionOpened', table: 'T01' }) },
+  { db: db_ordering,   key: 'EVT_ORDER_CREATED_ORD001',   payload: JSON.stringify({ event: 'OrderCreated', orderNumber: 'ORD-20261105-01' }) },
+  { db: db_billing,    key: 'EVT_BILL_PAID_HD001',        payload: JSON.stringify({ event: 'BillPaid', billNumber: 'HD-20261105-01' }) }
 ].forEach((item, idx) => {
   item.db.NotificationOutbox.push({
     NotificationOutboxId: uuid('90000000-0000-0000-0001-', idx + 1),
     RestaurantId: R1_ID,
     EventKey: item.key,
     Payload: item.payload,
-    CreatedAt: '2026-10-25 12:00:00',
-    NextAttemptAt: '2026-10-25 12:05:00',
-    ProcessedAt: '2026-10-25 12:01:00',
+    CreatedAt: vnToUtc('2026-11-05', '12:00:00'),
+    NextAttemptAt: vnToUtc('2026-11-05', '12:05:00'),
+    ProcessedAt: vnToUtc('2026-11-05', '12:01:00'),
     Attempts: 1,
     LastError: null
   });
 });
 
-console.log('Writing seed files...');
-
 // ==========================================
 // 5. WRITE SEED SQL FILES
 // ==========================================
-
 function writeSeedFile(fileName, dbData) {
   const filePath = path.join(SEED_DIR, fileName);
   let sql = `-- Seed data for ${fileName.replace('.sql', '')}\n`;
-  sql += `-- Auto-generated 1-month comprehensive operational dataset\n\n`;
+  sql += `-- Auto-generated fully reconciled operational dataset (2026-11-05 to 2026-12-05 VN / UTC)\n\n`;
 
   for (const [table, rows] of Object.entries(dbData)) {
     if (rows && rows.length > 0) {
@@ -1693,4 +2252,13 @@ writeSeedFile('OrderingDb.sql', db_ordering);
 writeSeedFile('CustomerDb.sql', db_customer);
 writeSeedFile('BillingDb.sql', db_billing);
 
-console.log('ALL 7 DATABASE SEED FILES GENERATED SUCCESSFULLY!');
+console.log('\nCustomer Loyalty Summary:');
+CUSTOMERS.forEach(c => {
+  const tier = LOYALTY_TIERS.find(t => c.spend >= t.requiredSpend);
+  console.log(`  ${c.name}: spend=${c.spend.toLocaleString()} VND -> ${tier.code}`);
+});
+console.log('\nInventory Ending Balances:');
+ING.forEach(ing => {
+  console.log(`  ${ing.code} (${ing.unit}): ${getIngredientBalance(ing.id)} (threshold: ${ing.low})`);
+});
+console.log('\nALL 7 DATABASE SEED FILES GENERATED SUCCESSFULLY!');
