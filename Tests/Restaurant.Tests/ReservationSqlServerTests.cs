@@ -245,7 +245,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         Assert.Equal("Confirmed", confirmed.Status);
         Assert.Equal(_users["waiter"], confirmed.ApprovedByRef);
         Assert.Equal(pending.EndAt, confirmed.EndAt);
-        Assert.Equal(confirmed.StartAt.AddMinutes(30), confirmed.HoldUntil);
+        Assert.Equal(confirmed.StartAt.AddMinutes(15), confirmed.HoldUntil);
         Assert.Empty(confirmed.AssignedTableIds);
         var read = await Read<ReservationDto>(await Send(HttpMethod.Get, $"/api/reservations/{pending.ReservationId}", "waiter"));
         Assert.Equal("Confirmed", read.Status);

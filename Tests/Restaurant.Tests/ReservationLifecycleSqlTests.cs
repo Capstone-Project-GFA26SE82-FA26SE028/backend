@@ -123,7 +123,7 @@ public sealed partial class ReservationSqlServerTests
         Assert.Equal("Confirmed", updated.Status);
         Assert.Equal(reservation.ApprovedByRef, updated.ApprovedByRef);
         Assert.Equal(updated.StartAt.AddMinutes(90), updated.EndAt);
-        Assert.Equal(updated.StartAt.AddMinutes(30), updated.HoldUntil);
+        Assert.Equal(updated.StartAt.AddMinutes(15), updated.HoldUntil);
         Assert.Equal(location.TableId, Assert.Single(updated.AssignedTableIds));
         var conflicting = await LegacyConfirmed(location, updated.StartAt.AddHours(3));
         Assert.Equal(HttpStatusCode.Conflict,
@@ -278,7 +278,7 @@ public sealed partial class ReservationSqlServerTests
         var current = await ReadReservation(reservation.ReservationId);
         Assert.Equal("Confirmed", current.Status);
         Assert.Equal(newStart, current.StartAt);
-        Assert.Equal(newStart.AddMinutes(30), current.HoldUntil);
+        Assert.Equal(newStart.AddMinutes(15), current.HoldUntil);
     }
 
     [SqlServerFact]

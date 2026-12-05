@@ -391,9 +391,13 @@ public sealed class ClientContractTests
     {
         var context = new AssistantTestContext();
         var settings = ModelSettings();
-        settings.RequestTimeoutSeconds = 2;
+        // Leave enough headroom for the retry to start while other test projects are running.
+        settings.RequestTimeoutSeconds = 5;
         settings.RetryDelayMilliseconds = 1000;
         var tokens = new List<CancellationToken>();
+        var watch = Stopwatch.StartNew();
+        TimeSpan? retryStartedAt = null;
+        TimeSpan? retryCancelledAt = null;
         using var capacity = new ModelCapacity(Options.Create(context.Settings));
         using var http = Http(new Handler(async (_, ct) =>
         {
@@ -404,18 +408,26 @@ public sealed class ClientContractTests
                 return Response("private", HttpStatusCode.ServiceUnavailable);
             }
 
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            retryStartedAt = watch.Elapsed;
+            var cancellationObserved = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = ct.Register(() => cancellationObserved.TrySetResult(watch.Elapsed));
+            retryCancelledAt = await cancellationObserved.Task;
+            ct.ThrowIfCancellationRequested();
             return Completed("{}");
         }));
         var client = new GeminiModelClient(http, capacity, Options.Create(settings), Options.Create(context.Settings), NullLogger<GeminiModelClient>.Instance);
 
-        var watch = Stopwatch.StartNew();
         var error = await Assert.ThrowsAsync<AIException>(() => client.ChatAsync(new ChatModelRequestDTO("Hello", [], []), default)
-            .WaitAsync(TimeSpan.FromSeconds(4)));
+            .WaitAsync(TimeSpan.FromSeconds(10)));
 
         Assert.Equal(504, error.StatusCode);
         Assert.Equal(2, tokens.Count);
-        Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(3));
+        // HttpClient links a separate token per send; assert the retry receives only the remaining budget.
+        Assert.True(tokens[1].IsCancellationRequested);
+        Assert.NotNull(retryStartedAt);
+        Assert.NotNull(retryCancelledAt);
+        Assert.InRange((retryCancelledAt.Value - retryStartedAt.Value).TotalSeconds, 0, 4.8);
+        Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(4.5), TimeSpan.FromSeconds(8));
         Assert.True(capacity.TryEnter(default));
         capacity.Exit();
     }

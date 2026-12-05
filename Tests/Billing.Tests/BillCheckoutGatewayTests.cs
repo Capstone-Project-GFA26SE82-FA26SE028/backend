@@ -126,6 +126,8 @@ public sealed class BillCheckoutGatewayTests
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.Services.AddSignalR();
+        builder.Services.AddSingleton<Gateway::ApiGateway.Realtime.ITableSessionRealtimePublisher, Gateway::ApiGateway.Realtime.TableSessionRealtimePublisher>();
         builder.Services.AddControllers().AddApplicationPart(typeof(Gateway::ApiGateway.ApiAssembly).Assembly);
         builder.Services.Configure<Gateway::ApiGateway.Settings.OrderingClientSettings>(settings => settings.TimeoutSeconds = 15);
         builder.Services.Configure<Gateway::ApiGateway.Settings.BillingClientSettings>(settings => settings.TimeoutSeconds = 15);

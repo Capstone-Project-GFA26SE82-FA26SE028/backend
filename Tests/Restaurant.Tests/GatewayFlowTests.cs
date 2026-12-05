@@ -124,7 +124,7 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         Assert.False(settings.ExpirationEnabled);
         Assert.Equal(120, settings.DefaultDurationMinutes);
         Assert.Equal(30, settings.HoldBeforeMinutes);
-        Assert.Equal(30, settings.HoldAfterMinutes);
+        Assert.Equal(15, settings.HoldAfterMinutes);
     }
 
     [Fact]
