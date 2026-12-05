@@ -38,6 +38,10 @@ public interface ILoyaltyRepository
 
     Task<LoyaltyEntry?> GetRedeemEntryByBillAsync(Guid billId, CancellationToken ct);
 
+    Task LockCustomerAsync(Guid customerId, CancellationToken ct);
+
+    Task LockBillAsync(Guid billId, CancellationToken ct);
+
     void CreateEntry(LoyaltyEntry entry);
 
     void CreateReservation(PointReservation reservation);

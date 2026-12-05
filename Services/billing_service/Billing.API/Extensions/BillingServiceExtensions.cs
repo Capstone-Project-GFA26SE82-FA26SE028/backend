@@ -121,6 +121,8 @@ public static class BillingServiceExtensions
         });
         services.AddScoped<IBillingStaffProfileClient, IdentityStaffProfileClient>();
         services.AddScoped<ICustomerLoyaltyClient, CustomerLoyaltyClient>();
+        services.AddScoped<ILoyaltySettlementService, LoyaltySettlementService>();
+        services.AddHostedService<LoyaltySettlementWorker>();
         services.AddScoped<IGuestFeedbackClient, GuestFeedbackClient>();
         services.AddScoped<IGuestReceiptService, GuestReceiptService>();
         services.AddGrpcClient<Backend.Contracts.Ordering.BillingOrderGrpc.BillingOrderGrpcClient>(options =>
