@@ -128,7 +128,7 @@ fs.readdirSync(schemaDir).forEach(file => {
   const schemaContent = fs.readFileSync(path.join(schemaDir, file), 'utf-8');
 
   const tableBodies = {};
-  const regex = /CREATE TABLE\s+(?:\[?dbo\]?\.)?\[?(\w+)\]?\s*\(([\s\S]*?)\n\)/gi;
+  const regex = /CREATE TABLE\s+(?:\[?dbo\]?\.)?\[?(\w+)\]?\s*\(([\s\S]*?)\n\s*\)/gi;
   let match;
   while ((match = regex.exec(schemaContent)) !== null) {
     const tbl = match[1];
@@ -195,6 +195,13 @@ const bill = parsedDbs.BillingDb;
 const cust = parsedDbs.CustomerDb;
 const rest = parsedDbs.RestaurantDb;
 const cat = parsedDbs.CatalogDb;
+const manifest = JSON.parse(fs.readFileSync(path.join(seedDir, 'demo-manifest.json'), 'utf-8'));
+for (const [database, tables] of Object.entries(manifest.counts)) {
+  for (const [table, expected] of Object.entries(tables)) {
+    const actual = (parsedDbs[database][table] || []).length;
+    if (actual !== expected) fail(`${database}.${table}: manifest count ${expected}, seed count ${actual}`);
+  }
+}
 
 // 2.1 Inventory: Ingredient.StockQuantity === SUM(StockMovement.QuantityChange) === SUM(Lot Remaining)
 const moveSumByIng = {};
@@ -396,8 +403,78 @@ for (const t of rest.TableTransferSession) {
   }
 }
 
+// Cross-service references cannot be protected by SQL foreign keys.
+const identity = parsedDbs.IdentityDb;
+function references(rows, field, parents, key, description) {
+  if (rows.length > 0 && !Object.hasOwn(rows[0], field)) {
+    fail(`${description}: unknown source field ${field}`);
+    return;
+  }
+  const keys = new Set(parents.map(row => row[key]));
+  for (const row of rows) {
+    if (row[field] !== null && row[field] !== undefined && !keys.has(row[field])) {
+      fail(`${description}: orphan ${field}=${row[field]}`);
+    }
+  }
+}
+references(rest.RestaurantStaff, 'UserIdRef', identity.User, 'UserId', 'Restaurant staff');
+references(rest.TableSession, 'LoyaltyCustomerRef', cust.Customer, 'CustomerId', 'Session loyalty');
+references(rest.TableSession, 'OpenedByRef', identity.User, 'UserId', 'Session opener');
+references(ord.Order, 'TableSessionRef', rest.TableSession, 'TableSessionId', 'Order session');
+references(ord.Order, 'CustomerUserRef', identity.User, 'UserId', 'Online customer');
+references(ord.Order, 'CreatedByRef', identity.User, 'UserId', 'Order creator');
+references(ord.OrderItem, 'ItemRef', cat.Item, 'ItemId', 'Order menu item');
+references(ord.OrderItem, 'RecipeVersionRef', cat.RecipeVersion, 'RecipeVersionId', 'Order recipe');
+references(ord.OrderItem, 'OriginalTableRef', rest.Table, 'TableId', 'Order table');
+references(ord.OrderItemOption, 'OptionRef', cat.Option, 'OptionId', 'Order option');
+references(ord.KitchenAssignment, 'UserRef', identity.User, 'UserId', 'Kitchen assignment');
+references(bill.Bill, 'CustomerRef', cust.Customer, 'CustomerId', 'Bill customer');
+references(bill.BillLine, 'OrderItemRef', ord.OrderItem, 'OrderItemId', 'Bill order item');
+references(bill.BillLine, 'TableSessionRef', rest.TableSession, 'TableSessionId', 'Bill session');
+references(bill.BillAdjustment, 'ActorUserRef', identity.User, 'UserId', 'Bill adjustment actor');
+references(bill.CashShift, 'CashierUserRef', identity.User, 'UserId', 'Shift cashier');
+references(inv.GoodsReceipt, 'CreatedByRef', identity.User, 'UserId', 'Receipt creator');
+references(inv.StockMovement, 'PerformedByRef', identity.User, 'UserId', 'Stock actor');
+references(inv.StockMovement, 'KitchenTaskRef', ord.KitchenTask, 'KitchenTaskId', 'Cooking task');
+references(inv.StockMovement, 'OrderItemRef', ord.OrderItem, 'OrderItemId', 'Cooking order item');
+references(inv.StockMovement, 'StockIssueId', inv.StockIssue, 'StockIssueId', 'Stock issue');
+references(cat.RecipeIngredient, 'IngredientRef', inv.Ingredient, 'IngredientId', 'Recipe ingredient');
+references(cat.RecipeIngredient, 'UnitRef', inv.Unit, 'UnitId', 'Recipe unit');
+references(cust.LoyaltyEntry, 'BillRef', bill.Bill, 'BillId', 'Loyalty bill');
+references(cust.Feedback, 'OrderRef', ord.Order, 'OrderId', 'Feedback order');
+references(cust.FeedbackItem, 'OrderItemRef', ord.OrderItem, 'OrderItemId', 'Feedback item');
+
+const restaurantId = '20000000-0000-0000-0000-000000000001';
+if (rest.Restaurant.length !== 1 || rest.Restaurant[0].RestaurantName !== 'Sen Việt') {
+  fail('The demo must contain only Sen Việt.');
+}
+for (const [db, tables] of Object.entries(parsedDbs)) {
+  for (const [table, rows] of Object.entries(tables)) {
+    for (const row of rows) {
+      for (const field of ['RestaurantId', 'RestaurantRef']) {
+        if (row[field] != null && row[field] !== restaurantId) fail(`${db}.${table}: wrong restaurant scope`);
+      }
+      for (const field of ['ImageUrl', 'LogoUrl', 'AvatarUrl']) {
+        if (row[field] != null) fail(`${db}.${table}: image must be left empty`);
+      }
+    }
+  }
+}
+for (const payment of bill.OnlinePayments) {
+  const snapshot = JSON.parse(payment.ReportSnapshot || 'null');
+  if (!snapshot || snapshot.Version !== 1 || snapshot.OrderId !== payment.OrderId || snapshot.RestaurantId !== restaurantId
+    || snapshot.TotalAmount !== payment.Amount || snapshot.SubTotal - snapshot.DiscountAmount + snapshot.VatAmount + snapshot.ServiceAmount !== payment.Amount) {
+    fail(`Missing or inconsistent takeaway financial snapshot ${payment.OrderId}`);
+  }
+}
+for (const session of rest.TableSession) {
+  if (session.JoinCodeHash && !/^[A-Za-z0-9+/]{22}==:[A-Za-z0-9+/]{43}=$/.test(session.JoinCodeHash)) {
+    fail(`Invalid PBKDF2 join-code format ${session.TableSessionId}`);
+  }
+}
+
 if (allOk) {
-  console.log('\nSUCCESS: All 7 DB schemas AND all cross-DB mathematical & business-rule invariants verified cleanly!');
+  console.log('\nSUCCESS: Static seed checks passed. Run Test-DemoSeed.ps1 for real SQL constraints and API checks.');
 } else {
   process.exit(1);
 }

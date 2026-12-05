@@ -2,6 +2,12 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const dateArgument = process.argv.find(value => value.startsWith('--date='));
+const DEMO_DATE = dateArgument ? dateArgument.slice(7) : '2026-12-07';
+if (!/^\d{4}-\d{2}-\d{2}$/.test(DEMO_DATE) || new Date(DEMO_DATE).toISOString().slice(0, 10) !== DEMO_DATE) {
+  throw new Error('Use --date=YYYY-MM-DD with a valid demo date.');
+}
+
 const SEED_DIR = path.resolve(__dirname, '..', 'docker', 'sql', 'seed');
 if (!fs.existsSync(SEED_DIR)) {
   fs.mkdirSync(SEED_DIR, { recursive: true });
@@ -46,6 +52,13 @@ function uuid(prefix, num) {
 
 function sha256Hex(text) {
   return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+
+// Demo-only deterministic code hashes. The backend uses the identical PBKDF2 format.
+function joinCodeHash(code, sessionId) {
+  const salt = crypto.createHash('sha256').update(`demo-salt:${sessionId}`).digest().subarray(0, 16);
+  return `${salt.toString('base64')}:${crypto.pbkdf2Sync(code, salt, 100000, 32, 'sha256').toString('base64')}`;
 }
 
 function pad(n) { return n < 10 ? '0' + n : n.toString(); }
@@ -103,13 +116,12 @@ function allocateAcrossLines(lines, subTotal, totalAmountToAllocate, setter) {
   }
 }
 
-console.log('Generating fully reconciled cross-DB seed data...');
+console.log('Generating synthetic Sen Việt demo seed; verify SQL and APIs before deployment.');
 
 // ==========================================
 // 1. BASE IDENTIFIERS (Preserving static IDs required by scripts & tests)
 // ==========================================
-const R1_ID = '20000000-0000-0000-0000-000000000001'; // Nhà hàng Sen Việt - Tràng Tiền
-const R2_ID = '20000000-0000-0000-0000-000000000009'; // Nhà hàng Sen Việt - Chi nhánh Cầu Giấy
+const R1_ID = '20000000-0000-0000-0000-000000000001'; // Nhà hàng Sen Việt
 
 // Staff Users
 const U_ADMIN = '10000000-0000-0000-0000-000000000001';
@@ -169,7 +181,6 @@ CUSTOMERS.forEach(c => {
 const AREA_MAIN   = '20000000-0000-0000-0000-000000000002'; // Tầng 1 - Sảnh chính
 const AREA_VIP    = '20000000-0000-0000-0000-000000000003'; // Tầng 2 - Phòng VIP
 const AREA_GARDEN = '20000000-0000-0000-0000-000000000004'; // Sân vườn ngoài trời
-const R2_AREA     = '20000000-0000-0000-0000-000000000902'; // R2 Sảnh chính
 
 const TABLES = [
   { id: '20000000-0000-0000-0000-000000000011', area: AREA_MAIN,   code: 'T01',   cap: 4,  x: 10, y: 10 },
@@ -271,9 +282,7 @@ const OPTIONS = [
 
 // Billing Config
 const CASH_REG_ID    = '40000000-0000-0000-0000-000000000001';
-const R2_CASH_REG_ID = '40000000-0000-0000-0000-000000000901';
 const TAX_POLICY_ID  = '40000000-0000-0000-0000-000000000002';
-const R2_TAX_POLICY_ID = '40000000-0000-0000-0000-000000000902';
 const PROMO_1_ID     = '40000000-0000-0000-0000-000000000011'; // Giảm 10% đơn >= 200k
 const PROMO_2_ID     = '40000000-0000-0000-0000-000000000012'; // Giảm 20k cho món chính
 const VOUCHER_1_ID   = '40000000-0000-0000-0000-000000000021'; // SENVIET2026 (50k)
@@ -339,8 +348,8 @@ const db_billing = {
 ].forEach(r => db_identity.Role.push(r));
 
 [
-  { UserId: U_ADMIN, RoleId: 'admin', UserName: 'admin', Email: 'admin@sen-viet.test', PhoneNumber: '0900000001', FullName: 'Nguyễn Văn Minh (Admin)', AvatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb', PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_MGR,   RoleId: 'manager', UserName: 'manager', Email: 'manager@sen-viet.test', PhoneNumber: '0900000002', FullName: 'Trần Thị Thu (Quản lý)', AvatarUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2', PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_ADMIN, RoleId: 'admin', UserName: 'admin', Email: 'admin@sen-viet.test', PhoneNumber: '0900000001', FullName: 'Nguyễn Văn Minh (Admin)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_MGR,   RoleId: 'manager', UserName: 'manager', Email: 'manager@sen-viet.test', PhoneNumber: '0900000002', FullName: 'Trần Thị Thu (Quản lý)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_W1,    RoleId: 'waiter', UserName: 'waiter1', Email: 'waiter1@sen-viet.test', PhoneNumber: '0900000003', FullName: 'Lê Hoàng Long (Phục vụ 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_W2,    RoleId: 'waiter', UserName: 'waiter2', Email: 'waiter2@sen-viet.test', PhoneNumber: '0900000013', FullName: 'Vũ Quốc Bảo (Phục vụ 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_C1,    RoleId: 'cashier', UserName: 'cashier1', Email: 'cashier1@sen-viet.test', PhoneNumber: '0900000004', FullName: 'Nguyễn Mai Anh (Thu ngân 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
@@ -375,15 +384,13 @@ U_CUST.forEach((c, idx) => {
 
 // Restaurants
 db_restaurant.Restaurant.push(
-  { RestaurantId: R1_ID, RestaurantName: 'Nhà hàng Sen Việt - Tràng Tiền', TaxCode: '0109876543', Address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', Hotline: '02439876543', LogoUrl: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4', TimeZone: 'Asia/Ho_Chi_Minh' },
-  { RestaurantId: R2_ID, RestaurantName: 'Nhà hàng Sen Việt - Chi nhánh Cầu Giấy', TaxCode: '0109876543-001', Address: 'Số 102 Cầu Giấy, Quận Cầu Giấy, Hà Nội', Hotline: '02437654321', LogoUrl: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4', TimeZone: 'Asia/Ho_Chi_Minh' }
+  { RestaurantId: R1_ID, RestaurantName: 'Sen Việt', TaxCode: '0109876543', Address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', Hotline: '02439876543', LogoUrl: null, TimeZone: 'Asia/Ho_Chi_Minh' },
 );
 
 db_restaurant.Area.push(
   { AreaId: AREA_MAIN,   RestaurantId: R1_ID, AreaCode: 'MAIN',   AreaName: 'Tầng 1 - Sảnh chính',   ServiceType: 'DineIn', SpaceType: 'Indoor',  IsActive: true },
   { AreaId: AREA_VIP,    RestaurantId: R1_ID, AreaCode: 'VIP',    AreaName: 'Tầng 2 - Phòng VIP',    ServiceType: 'DineIn', SpaceType: 'Indoor',  IsActive: true },
   { AreaId: AREA_GARDEN, RestaurantId: R1_ID, AreaCode: 'GARDEN', AreaName: 'Sân vườn ngoài trời',   ServiceType: 'DineIn', SpaceType: 'Outdoor', IsActive: true },
-  { AreaId: R2_AREA,     RestaurantId: R2_ID, AreaCode: 'MAIN',   AreaName: 'Tầng 1 - Sảnh chính',   ServiceType: 'DineIn', SpaceType: 'Indoor',  IsActive: true }
 );
 
 TABLES.forEach((t, index) => {
@@ -397,27 +404,15 @@ TABLES.forEach((t, index) => {
     IsActive: true,
     CleaningStatus: 'Clean'
   });
-  const qrToken = `SEED_QR_${t.code}_SENVIET2026`;
+  const qrToken = sha256Hex(`SENVIET_DEMO_QR_${t.code}`).toUpperCase();
   db_restaurant.Qr.push({
     QrId: uuid('20000000-0000-0000-0001-', index + 1),
     TableId: t.id,
     TokenHash: sha256Hex(qrToken),
     CreatedAt: '2026-01-01 00:00:00',
     RevokedAt: null,
-    ImageUrl: `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`http://localhost:5173/menu#qr=${qrToken}&table=${t.code}`)}`
+    ImageUrl: null
   });
-});
-
-// R2 starter table
-db_restaurant.Table.push({
-  TableId: '20000000-0000-0000-0000-000000000911',
-  AreaId: R2_AREA,
-  TableCode: 'CG01',
-  Capacity: 4,
-  PositionX: 10,
-  PositionY: 10,
-  IsActive: true,
-  CleaningStatus: 'Clean'
 });
 
 [U_ADMIN, U_MGR, U_W1, U_W2, U_C1, U_C2, U_K1, U_K2, U_INV].forEach(uid => {
@@ -432,13 +427,7 @@ for (let d = 0; d <= 6; d++) {
     OpenAt: '08:00:00',
     CloseAt: '22:30:00'
   });
-  db_restaurant.OpeningHour.push({
-    OpeningHourId: uuid('20000000-0000-0000-0002-', d + 101),
-    RestaurantId: R2_ID,
-    DayOfWeek: d,
-    OpenAt: '08:00:00',
-    CloseAt: '22:30:00'
-  });
+
 }
 
 // Catalog Master
@@ -458,7 +447,7 @@ ITEMS.forEach((it, idx) => {
     ItemCode: it.code,
     ItemName: it.name,
     Description: `Món ngon tinh hoa ẩm thực Sen Việt - ${it.name}`,
-    ImageUrl: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c',
+    ImageUrl: null,
     Availability: 'Available',
     KitchenStationRef: it.ks,
     PreparationTimeMinutes: it.prep,
@@ -503,14 +492,7 @@ ITEMS.forEach((it, idx) => {
     });
   });
 
-  db_catalog.RecipeMedia.push({
-    RecipeMediaId: uuid('20000000-0000-0000-0006-', idx + 1),
-    RecipeVersionId: recipeVerId,
-    MediaType: 'image',
-    Url: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c',
-    DisplayOrder: 1,
-    RestaurantId: R1_ID
-  });
+
 });
 
 db_catalog.OptionGroup.push(
@@ -621,18 +603,7 @@ db_billing.PaymentMethod.push(
   { MethodCode: 'Cash',         IsEnabled: true },
   { MethodCode: 'BankTransfer', IsEnabled: true }
 );
-db_billing.PaymentProviderConfig.push({
-  PaymentProviderConfigId: uuid('40000000-0000-0000-0000-', 99),
-  RestaurantId: R1_ID,
-  Provider: 'PayOS',
-  ClientId: 'e5222e10-1b40-41dd-8d7f-dded6f5b7a3b',
-  SecretReference: 'payos_secret_key_ref',
-  ReturnUrl: 'http://localhost:5173/payment/success',
-  CancelUrl: 'http://localhost:5173/payment/cancel',
-  WebhookUrl: 'http://localhost:5000/api/billing/webhook/payos',
-  IsVerified: true,
-  Enabled: true
-});
+
 db_billing.DiscountLimit.push(
   { DiscountLimitId: uuid('40000000-0000-0000-0001-', 1), RoleRef: null, UserRef: U_MGR, LimitType: 'Percentage', MaximumValue: 20, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID },
   { DiscountLimitId: uuid('40000000-0000-0000-0001-', 2), RoleRef: null, UserRef: U_C1,  LimitType: 'Percentage', MaximumValue: 10, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID },
@@ -640,7 +611,6 @@ db_billing.DiscountLimit.push(
 );
 db_billing.TaxFeePolicy.push(
   { TaxFeePolicyId: TAX_POLICY_ID,    Version: 1, VatRate: 0.08, ServiceRate: 0.0, ServiceEnabled: false, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R1_ID },
-  { TaxFeePolicyId: R2_TAX_POLICY_ID, Version: 1, VatRate: 0.08, ServiceRate: 0.0, ServiceEnabled: false, EffectiveFrom: '2026-01-01 00:00:00', RestaurantId: R2_ID }
 );
 db_billing.Promotion.push(
   { PromotionId: PROMO_1_ID, PromotionName: 'Khuyến mãi Thu Đông - Giảm 10% tổng hóa đơn', DiscountType: 'Percentage',  Type: 'Order', DiscountValue: 10,    UsageLimit: 500, MinimumSpend: 200000, StartAt: '2026-10-01 00:00:00', EndAt: '2026-12-31 16:59:59', IsActive: true, RestaurantId: R1_ID },
@@ -657,52 +627,9 @@ db_billing.Voucher.push(
 );
 db_billing.CashRegister.push(
   { CashRegisterId: CASH_REG_ID,    RestaurantId: R1_ID, Code: 'DEFAULT' },
-  { CashRegisterId: R2_CASH_REG_ID, RestaurantId: R2_ID, Code: 'DEFAULT' }
 );
 
-// Staff Transfer & Announcements
-const staffTransferId = uuid('10000000-0000-0000-0008-', 1);
-db_identity.StaffTransfer.push({
-  StaffTransferId: staffTransferId,
-  UserId: U_W2,
-  SourceRestaurantId: R2_ID,
-  TargetRestaurantId: R1_ID,
-  RequestedBy: U_MGR,
-  WasActive: true,
-  CompletedAt: vnToUtc('2026-11-04', '10:00:00'),
-  Status: 'Completed',
-  Message: 'Điều chuyển nhân viên hỗ trợ tăng cường vận hành Sen Việt Tràng Tiền',
-  CreatedAt: vnToUtc('2026-11-04', '08:00:00')
-});
-db_restaurant.StaffTransferReceipt.push({
-  StaffTransferReceiptId: staffTransferId,
-  UserId: U_W2,
-  SourceRestaurantId: R2_ID,
-  TargetRestaurantId: R1_ID,
-  Status: 'Completed',
-  Message: 'Đã tiếp nhận nhân sự vào chi nhánh Tràng Tiền',
-  CreatedAt: vnToUtc('2026-11-04', '10:00:00')
-});
-db_restaurant.RestaurantRegistration.push({
-  RegistrationId: '20000000-0000-0000-0008-000000000001',
-  ApplicantUserRef: U_ADMIN,
-  NewAccount: false,
-  Email: 'admin@sen-viet.test',
-  RestaurantDetails: JSON.stringify({
-    restaurantName: 'Nhà hàng Sen Việt - Tràng Tiền',
-    taxCode: '0109876543',
-    address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội',
-    hotline: '02439876543',
-    timeZone: 'Asia/Ho_Chi_Minh'
-  }),
-  BusinessCertificateAssetId: 'senviet/certs/business-0109876543',
-  FoodSafetyCertificateAssetId: 'senviet/certs/food-safety-0109876543',
-  Status: 'Approved',
-  SubmittedAt: '2026-01-01 00:00:00',
-  ReviewedAt: '2026-01-01 01:00:00',
-  ReviewedByRef: U_PLT,
-  RestaurantId: R1_ID
-});
+// Single restaurant: no fabricated staff transfer or uploaded registration certificates.
 [
   { id: uuid('10000000-0000-0000-0009-', 1), title: 'Kế hoạch vệ sinh an toàn thực phẩm tháng 11', msg: 'Yêu cầu toàn bộ các bộ phận bếp, kho và sảnh kiểm tra kỹ hạn sử dụng và lưu mẫu thực phẩm đúng quy trình.', day: '2026-11-06', ver: 1 },
   { id: uuid('10000000-0000-0000-0009-', 2), title: 'Triển khai chương trình tri ân thành viên Sen Việt tháng 12', msg: 'Nhân viên thu ngân và phục vụ hướng dẫn khách hàng quét mã tích điểm và áp dụng voucher khi thanh toán.', day: '2026-12-01', ver: 2 }
@@ -855,10 +782,10 @@ function deductNonCookingFifo(ingId, qtyToDeduct, movementType, createdUtc, acto
 let currentGrId = null;
 
 // ==========================================
-// 3. 31-DAY OPERATIONAL SIMULATION (2026-11-05 .. 2026-12-05 VN)
+// 3. Reproducible 31-day operational simulation ending on DEMO_DATE
 // ==========================================
-const START_DATE_VN = new Date('2026-11-05T00:00:00Z');
-const TOTAL_DAYS = 31; // Day 0 = 2026-11-05, Day 30 = 2026-12-05 (Today)
+const START_DATE_VN = new Date(new Date(DEMO_DATE + 'T00:00:00Z').getTime() - 31 * 86400000);
+const TOTAL_DAYS = 31;
 
 const RECEIPT_DAY_OFFSETS = [0, 7, 14, 21, 28]; // Nov 05, Nov 12, Nov 19, Nov 26, Dec 03
 const STOCKTAKE_OFFSETS   = [13, 26];           // Nov 18, Dec 01
@@ -881,7 +808,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
   const curDay = new Date(START_DATE_VN.getTime() + dayOffset * 86400000);
   const dayStr = fmtDateOnly(curDay);
   const compactDay = dayStr.replace(/-/g, '');
-  const isLastDay = dayOffset === TOTAL_DAYS - 1; // 2026-12-05
+  const isLastDay = dayOffset === TOTAL_DAYS - 1;
 
   // 3.1. Goods Receipt at 08:15 VN on scheduled receipt days
   const receiptIdx = RECEIPT_DAY_OFFSETS.indexOf(dayOffset);
@@ -902,8 +829,8 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
 
     // Slight realistic batch price fluctuation (+/- 3%), and staggered expiry dates (>= 2026-12-05)
     const expiryDate = receiptIdx === 0
-      ? '2026-12-10' // oldest remaining lots expire soon within 5 days (ExpiringSoon)
-      : receiptIdx <= 2 ? '2027-01-31' : '2027-03-31';
+      ? fmtDateOnly(new Date(new Date(DEMO_DATE).getTime() + 5 * 86400000)) // oldest remaining lots expire soon within 5 days (ExpiringSoon)
+      : fmtDateOnly(new Date(new Date(DEMO_DATE).getTime() + (receiptIdx <= 2 ? 60 : 120) * 86400000));
 
     ING.forEach((ing, iIdx) => {
       const lotId = uuid('50000000-0000-0000-0002-', receiptIdx * 20 + iIdx + 1);
@@ -931,7 +858,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
 
   const eShiftId = uuid('60000000-0000-0000-0001-', dayOffset * 2 + 2);
   const eOpenUtc  = vnToUtc(dayStr, '15:30:00');
-  const eCloseUtc = isLastDay ? null : vnToUtc(dayStr, '22:30:00');
+  const eCloseUtc = vnToUtc(dayStr, '22:30:00');
   db_billing.CashShift.push({
     CashShiftId: eShiftId,
     CashRegisterId: CASH_REG_ID,
@@ -939,7 +866,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     OpeningCash: 1500000,
     OpenedAt: eOpenUtc,
     ClosedAt: eCloseUtc,
-    Status: isLastDay ? 'Active' : 'Closed',
+    Status: 'Closed',
     RestaurantId: R1_ID
   });
 
@@ -1053,7 +980,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
       OpenedAt: openUtc,
       ClosedAt: payUtc,
       OpenedByRef: slot.waiter,
-      JoinCodeHash: sha256Hex(`SESSION_${sId}`),
+      JoinCodeHash: joinCodeHash(cust ? cust.phone.slice(-3) : '123', sId),
       JoinCodeSetAt: openUtc,
       LoyaltyCustomerRef: cust ? cust.id : null,
       PrebillPrintedAt: payUtc
@@ -1679,7 +1606,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
 
     const taCodeNum = onlineOrderCodeSeq++;
     const taOrderNumber = `TA-${compactDay.slice(2)}${pad(orderGlobalIndex)}`;
-    const isPendingConfirmationToday = isLastDay; // Today has 1 live PendingConfirmation (Paid) takeaway order!
+    const isPendingConfirmationToday = false; // Today has 1 live PendingConfirmation (Paid) takeaway order!
 
     db_ordering.Order.push({
       OrderId: taOrdId,
@@ -1814,83 +1741,6 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     orderGlobalIndex++;
   }
 
-  // Add 1 cleanly refunded Takeaway order on Day 20 (Nov 25) for refund reporting & testing
-  if (dayOffset === 20) {
-    const cust = CUSTOMERS[2];
-    const refOrdId = uuid('70000000-0000-0000-0002-', orderGlobalIndex);
-    const refCodeNum = onlineOrderCodeSeq++;
-    const refItem = ITEMS[6]; // Lẩu Thái 299,000
-    const refCreatedUtc = vnToUtc(dayStr, '13:00:00');
-    const refPaidUtc    = vnToUtc(dayStr, '13:02:00');
-    const refDoneUtc    = vnToUtc(dayStr, '13:20:00');
-    db_ordering.Order.push({
-      OrderId: refOrdId,
-      OrderNumber: `TA-REF-${pad(orderGlobalIndex)}`,
-      TableSessionRef: null,
-      CustomerRef: null,
-      Channel: 'Takeaway',
-      CreatedByRef: null,
-      IdempotencyKey: `online:${cust.userRef.replace(/-/g, '')}:${R1_ID.replace(/-/g, '')}:${sha256Hex(refOrdId)}`,
-      RequestHash: sha256Hex(`TA_REF_${refOrdId}`),
-      CreatedAt: refCreatedUtc,
-      Status: 'Cancelled',
-      ConfirmedAt: null,
-      ConfirmedByRef: null,
-      RestaurantRef: R1_ID,
-      CustomerUserRef: cust.userRef,
-      PickupName: cust.name,
-      PickupPhone: cust.phone,
-      PickupAt: null,
-      PickupCode: '4829',
-      PaymentStatus: 'Refunded',
-      CheckoutUrl: `https://pay.payos.vn/web/senviet-ta-${refCodeNum}`,
-      CancellationRequested: true,
-      RejectionRequested: false,
-      CancellationReason: 'Khách đổi kế hoạch và hủy trước khi bếp xác nhận',
-      ReadyForPickupAt: null,
-      CompletedAt: null,
-      RefundedAt: refDoneUtc,
-      RefundBankName: 'Vietcombank',
-      RefundAccountNumber: '1029384756',
-      RefundAccountHolder: 'LE HOANG CUONG',
-      RefundReference: `REF-${refCodeNum}`
-    });
-    db_ordering.OrderItem.push({
-      OrderItemId: uuid('70000000-0000-0000-000A-', orderGlobalIndex * 10),
-      OrderId: refOrdId,
-      ItemRef: refItem.id,
-      RecipeVersionRef: uuid('20000000-0000-0000-0004-', ITEMS.indexOf(refItem) + 1),
-      OriginalTableRef: null,
-      ComboGroupId: null,
-      NameSnapshot: refItem.name,
-      UnitPriceSnapshot: refItem.price,
-      Quantity: 1,
-      CancelledQuantity: 1,
-      Note: null,
-      Status: 'Cancelled',
-      RestaurantId: R1_ID
-    });
-    db_billing.OnlinePayments.push({
-      OrderId: refOrdId,
-      RestaurantId: R1_ID,
-      CustomerUserId: cust.userRef,
-      ProviderOrderCode: refCodeNum,
-      Amount: refItem.price,
-      Status: 'Refunded',
-      LinkId: `LINK_TA_${refCodeNum}`,
-      CheckoutUrl: `https://pay.payos.vn/web/senviet-ta-${refCodeNum}`,
-      ExpiresAt: vnToUtc(dayStr, '13:15:00'),
-      PaidAt: refPaidUtc,
-      TransactionReference: `TX-ONLINE-${refCodeNum}`,
-      RefundReason: 'Khách đổi kế hoạch và hủy trước khi bếp xác nhận',
-      RefundReference: `REF-${refCodeNum}`,
-      RefundEvidence: 'https://res.cloudinary.com/senviet/image/upload/v1/takeaway/refunds/sample-receipt.png',
-      RefundVerifiedBy: U_C1,
-      RefundedAt: refDoneUtc
-    });
-    orderGlobalIndex++;
-  }
-
   // 3.5. Disposals (end of day, before close)
   const dispIdx = DISPOSAL_OFFSETS.indexOf(dayOffset);
   if (dispIdx !== -1) {
@@ -1959,7 +1809,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     RestaurantId: R1_ID
   });
 
-  if (!isLastDay) {
+  {
     const eExpected = 1500000 + eveningCashSales + eveningCashInOut;
     db_billing.ShiftReport.push({
       ShiftReportId: uuid('60000000-0000-0000-0003-', dayOffset * 2 + 2),
@@ -2006,16 +1856,16 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
 }
 
 // ==========================================
-// 4. LIVE DATA ON TODAY (2026-12-05) FOR DEMO & WORKFLOWS
+// 4. Live demo data on DEMO_DATE
 // ==========================================
 // 4.1. One active Open DineIn TableSession on T03 (unbilled, ready/cooking on KDS & Waiter)
 {
-  const liveDay = '2026-12-05';
+  const liveDay = DEMO_DATE;
   const liveSessionId = uuid('70000000-0000-0000-0001-', 9001);
   const liveOrdId     = uuid('70000000-0000-0000-0002-', 9001);
   const liveTable     = TABLES[2]; // T03
-  const liveOpenUtc   = vnToUtc(liveDay, '18:20:00');
-  const liveCookUtc   = vnToUtc(liveDay, '18:25:00');
+  const liveOpenUtc   = vnToUtc(liveDay, '00:10:00');
+  const liveCookUtc   = vnToUtc(liveDay, '00:15:00');
   const liveExpireUtc = vnToUtc(liveDay, '23:30:00');
   const liveCust      = CUSTOMERS[0];
 
@@ -2027,7 +1877,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     OpenedAt: liveOpenUtc,
     ClosedAt: null,
     OpenedByRef: U_W1,
-    JoinCodeHash: sha256Hex('JOIN_T03_LIVE'),
+    JoinCodeHash: joinCodeHash(liveCust.phone.slice(-3), liveSessionId),
     JoinCodeSetAt: liveOpenUtc,
     LoyaltyCustomerRef: liveCust.id,
     PrebillPrintedAt: null
@@ -2150,12 +2000,12 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     ContactName: CUSTOMERS[1].name,
     Phone: CUSTOMERS[1].phone,
     PartySize: 8,
-    StartAt: vnToUtc('2026-12-05', '19:30:00'),
-    EndAt: vnToUtc('2026-12-05', '21:30:00'),
-    HoldUntil: vnToUtc('2026-12-05', '20:00:00'),
+    StartAt: vnToUtc(DEMO_DATE, '19:30:00'),
+    EndAt: vnToUtc(DEMO_DATE, '21:30:00'),
+    HoldUntil: vnToUtc(DEMO_DATE, '20:00:00'),
     Status: 'Confirmed',
     ApprovedByRef: U_MGR,
-    ConfirmedAt: vnToUtc('2026-12-05', '11:00:00'),
+    ConfirmedAt: vnToUtc(DEMO_DATE, '11:00:00'),
     CancelledAt: null, CancelledByRef: null,
     CustomerUserRef: CUSTOMERS[1].userRef
   });
@@ -2169,9 +2019,9 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     ContactName: CUSTOMERS[3].name,
     Phone: CUSTOMERS[3].phone,
     PartySize: 4,
-    StartAt: vnToUtc('2026-12-06', '18:30:00'),
-    EndAt: vnToUtc('2026-12-06', '20:30:00'),
-    HoldUntil: vnToUtc('2026-12-06', '19:00:00'),
+    StartAt: vnToUtc(DEMO_DATE, '18:30:00'),
+    EndAt: vnToUtc(DEMO_DATE, '20:30:00'),
+    HoldUntil: vnToUtc(DEMO_DATE, '19:00:00'),
     Status: 'Pending',
     ApprovedByRef: null, ConfirmedAt: null, CancelledAt: null, CancelledByRef: null,
     CustomerUserRef: CUSTOMERS[3].userRef
@@ -2225,40 +2075,99 @@ CUSTOMERS.forEach(c => {
 });
 
 // ==========================================
-// 5. WRITE SEED SQL FILES
-// ==========================================
-function writeSeedFile(fileName, dbData) {
-  const filePath = path.join(SEED_DIR, fileName);
-  let sql = `-- Seed data for ${fileName.replace('.sql', '')}\n`;
-  sql += `-- Auto-generated fully reconciled operational dataset (2026-11-05 to 2026-12-05 VN / UTC)\n\n`;
+// Start a fresh demo-day shift for the default cashier; historical shifts are all closed.
+db_billing.CashShift.push({
+  CashShiftId: uuid('60000000-0000-0000-0001-', 9001), CashRegisterId: CASH_REG_ID,
+  CashierUserRef: U_C1, OpeningCash: 1000000, OpenedAt: vnToUtc(DEMO_DATE, '00:00:00'),
+  ClosedAt: null, Status: 'Active', RestaurantId: R1_ID
+});
 
-  for (const [table, rows] of Object.entries(dbData)) {
-    if (rows && rows.length > 0) {
-      const cols = Object.keys(rows[0]);
-      sql += `-- Table: dbo.[${table}] (${rows.length} rows)\n`;
-      sql += buildInserts(table, cols, rows);
+// 5. Normalize every dataset to the one-restaurant demo contract.
+const databases = {
+  IdentityDb: db_identity, RestaurantDb: db_restaurant, CatalogDb: db_catalog,
+  InventoryDb: db_inventory, OrderingDb: db_ordering, CustomerDb: db_customer, BillingDb: db_billing
+};
+for (const tables of Object.values(databases)) {
+  for (const [table, rows] of Object.entries(tables)) {
+    tables[table] = rows;
+    for (const row of tables[table]) {
+      for (const field of ['AvatarUrl', 'LogoUrl', 'ImageUrl']) {
+        if (field in row) row[field] = null;
+      }
     }
   }
-
-  fs.writeFileSync(filePath, sql, 'utf-8');
-  console.log(`Generated: ${fileName} (${fs.statSync(filePath).size} bytes)`);
 }
+db_restaurant.Restaurant[0].RestaurantName = 'Sen Việt';
+db_catalog.RecipeMedia = [];
+db_billing.PaymentProviderConfig = []; // Real PayOS credentials must be configured by the admin.
+db_billing.ElectronicInvoice = []; // No fake fiscal authority submissions.
+db_identity.UserSession = []; // Login must issue real tokens.
+for (const row of db_identity.User.filter(row => row.RoleId === 'customer')) row.RestaurantId = null;
+for (const reservation of db_restaurant.Reservation) {
+  reservation.RequestedAreaId = null;
+  reservation.EndAt = fmtUtcDate(new Date(new Date(reservation.StartAt.replace(' ', 'T') + 'Z').getTime() + 120 * 60000));
+  reservation.HoldUntil = fmtUtcDate(new Date(new Date(reservation.StartAt.replace(' ', 'T') + 'Z').getTime() + 15 * 60000));
+}
+// A booking is confirmed by telephone; it never reserves particular tables.
+db_restaurant.ReservationTable = [];
+for (const bill of db_billing.Bill) {
+  const checkout = db_billing.BillCheckout.find(row => row.BillId === bill.BillId);
+  bill.CreatedAt = checkout.CreatedAt;
+}
+for (const customer of db_customer.Customer) customer.CreatedAt = '2026-01-01 00:00:00';
+// Master data predates every historical operation; do not assign today's default timestamps.
+for (const [tables, names] of [[db_restaurant, ['Restaurant', 'Area', 'Table']],
+  [db_catalog, ['Category', 'Item', 'Option', 'OptionGroup']],
+  [db_inventory, ['Ingredient', 'Unit']], [db_ordering, ['KitchenStation', 'KitchenAssignment']],
+  [db_billing, ['CashRegister']]]) {
+  for (const name of names) {
+    for (const row of tables[name]) row.CreatedAt = '2026-01-01 00:00:00';
+  }
+}
+// Financial snapshots must describe the quote actually paid, including explicit zero VAT/fees.
+for (const payment of db_billing.OnlinePayments) {
+  payment.ReportSnapshot = JSON.stringify({ Version: 1, OrderId: payment.OrderId, RestaurantId: R1_ID,
+    SubTotal: payment.Amount, DiscountAmount: 0, VatAmount: 0, ServiceAmount: 0, TotalAmount: payment.Amount });
+}
+// Synthetic historical bank references are data for demo, never real provider payment links.
+for (const row of [...db_billing.Payment, ...db_billing.OnlinePayments, ...db_ordering.Order]) {
+  for (const field of ['CheckoutUrl', 'ProviderCheckoutUrl']) {
+    if (row[field]) row[field] = `https://payments.example.invalid/demo/${row.OrderId || row.PaymentId}`;
+  }
+}
+// The historical ledger is already settled. Only NEW API settlements enqueue loyalty work.
+db_billing.LoyaltySettlementOutbox = [];
 
-writeSeedFile('IdentityDb.sql', db_identity);
-writeSeedFile('RestaurantDb.sql', db_restaurant);
-writeSeedFile('CatalogDb.sql', db_catalog);
-writeSeedFile('InventoryDb.sql', db_inventory);
-writeSeedFile('OrderingDb.sql', db_ordering);
-writeSeedFile('CustomerDb.sql', db_customer);
-writeSeedFile('BillingDb.sql', db_billing);
-
-console.log('\nCustomer Loyalty Summary:');
-CUSTOMERS.forEach(c => {
-  const tier = LOYALTY_TIERS.find(t => c.spend >= t.requiredSpend);
-  console.log(`  ${c.name}: spend=${c.spend.toLocaleString()} VND -> ${tier.code}`);
-});
-console.log('\nInventory Ending Balances:');
-ING.forEach(ing => {
-  console.log(`  ${ing.code} (${ing.unit}): ${getIngredientBalance(ing.id)} (threshold: ${ing.low})`);
-});
-console.log('\nALL 7 DATABASE SEED FILES GENERATED SUCCESSFULLY!');
+function writeSeedFile(fileName, dbData) {
+  const filePath = path.join(SEED_DIR, fileName);
+  let sql = `-- SYNTHETIC DEMO ONLY: one Sen Viet restaurant; no real payment verification or cloud assets.\n`;
+  sql += `-- Demo date: ${DEMO_DATE}. Generated by scratch/generate_seeds.js --date=${DEMO_DATE}\n\n`;
+  for (const [table, rows] of Object.entries(dbData)) {
+    if (rows.length === 0) continue;
+    const cols = [...new Set(rows.flatMap(row => Object.keys(row)))];
+    sql += `-- Table: dbo.[${table}] (${rows.length} rows)\n`;
+    sql += buildInserts(table, cols, rows);
+  }
+  fs.writeFileSync(filePath, sql, 'utf-8');
+  console.log(`Generated ${fileName}: ${Object.values(dbData).reduce((sum, rows) => sum + rows.length, 0)} rows`);
+}
+// Record every table from the current schema, including deliberately empty workflow tables.
+// A new table is visible in the manifest even when it has no applicable demo record.
+for (const [database, tables] of Object.entries(databases)) {
+  const schema = fs.readFileSync(path.join(SEED_DIR, '..', 'schema', database + '.sql'), 'utf-8');
+  for (const match of schema.matchAll(/CREATE TABLE\s+(?:\[?dbo\]?\.)?\[?(\w+)\]?\s*\(/gi)) {
+    if (!Object.hasOwn(tables, match[1])) tables[match[1]] = [];
+  }
+}
+for (const [database, tables] of Object.entries(databases)) writeSeedFile(database + '.sql', tables);
+const manifest = {
+  demoDate: DEMO_DATE, restaurantId: R1_ID, restaurantName: 'Sen Việt',
+  synthetic: true, password: '123',
+  accounts: db_identity.User.map(row => ({ email: row.Email, userName: row.UserName, role: row.RoleId })),
+  tables: TABLES.map(table => ({ tableId: table.id, tableCode: table.code,
+    token: sha256Hex(`SENVIET_DEMO_QR_${table.code}`).toUpperCase() })),
+  liveSessionId: uuid('70000000-0000-0000-0001-', 9001), liveTable: 'T03', liveCode: CUSTOMERS[0].phone.slice(-3),
+  counts: Object.fromEntries(Object.entries(databases).map(([db, tables]) => [db,
+    Object.fromEntries(Object.entries(tables).map(([table, rows]) => [table, rows.length]))]))
+};
+fs.writeFileSync(path.join(SEED_DIR, 'demo-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
