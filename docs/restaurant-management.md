@@ -173,3 +173,13 @@ Tạo yêu cầu mới, đổi lịch và xem trước bàn trống chỉ nhận
 Đã bỏ MaximumAdvanceDays khỏi ReservationSettings và cấu hình local/Docker; cấu hình cũ đặt 30 ngày không mở lại quyền đặt tương lai. Giữ MinimumAdvanceMinutes=30, DefaultDurationMinutes=120, khoảng giữ bàn và worker hết hạn. Cuối ngày không còn đủ 30 phút chờ + thời lượng trong giờ mở cửa thì từ chối, không tự chuyển sang ngày mai.
 
 Không xóa/hủy hoặc thay thời gian các yêu cầu tương lai đã tồn tại từ trước. Các thao tác không đổi lịch như đọc danh sách, duyệt yêu cầu cũ, check-in/hủy vẫn tuân theo trạng thái/quyền/hạn xử lý hiện có. Khi đổi lịch, mốc mới bắt buộc trong ngày và lỗi phải rollback giữ nguyên lịch cũ. Frontend nên giới hạn lịch chọn ngày hiện tại theo múi giờ nhà hàng; backend vẫn kiểm tra độc lập.
+
+### Thời lượng dự kiến và hạn khách đến
+
+Cấu hình local và Docker dùng `DefaultDurationMinutes=120`, `HoldAfterMinutes=15`. `EndAt=StartAt+120 phút` là giờ kết thúc dự kiến; `HoldUntil=StartAt+15 phút` là hạn ghi nhận khách đến, tính từ giờ hẹn, không cộng vào EndAt. Ví dụ đặt 18:00 thì EndAt dự kiến 20:00, HoldUntil 18:15.
+
+Nhân viên kiểm tra và gọi điện xác nhận; backend không tự gọi điện. Yêu cầu mới không gán bàn/khu vực nên xác nhận không khóa bàn cụ thể. Khách đến trước hạn thì nhân viên check-in, sau đó sắp xếp bàn thực tế theo luồng phục vụ riêng. Nhân viên vẫn được check-in sớm tối đa 30 phút; yêu cầu đặt trước ít nhất 30 phút là điều kiện riêng, không đổi trong đợt này.
+
+Theo cơ chế hết hạn hiện có, từ đúng HoldUntil, yêu cầu vẫn Confirmed mà chưa check-in được đánh dấu NoShow khi worker chạy (hoặc khi gọi check-in quá hạn); không tự gia hạn. Nhân viên nên liên hệ khách trước hạn khi cần xử lý trường hợp đến muộn. CheckedIn không bị chuyển NoShow hay đóng phiên khi đã quá EndAt; 120 phút không phải giới hạn bắt buộc khách kết thúc dùng bữa.
+
+Chỉ yêu cầu mới/được đổi giờ nhận hạn 15 phút. Bản ghi cũ giữ HoldUntil đã lưu, không chạy SQL sửa dữ liệu cũ. Liên kết bàn lịch sử tiếp tục được bảo toàn. Sau triển khai cần recreate Restaurant để nạp cấu hình Docker mới; biến môi trường Reservations__HoldAfterMinutes nếu được đặt riêng cần đồng bộ thành 15.

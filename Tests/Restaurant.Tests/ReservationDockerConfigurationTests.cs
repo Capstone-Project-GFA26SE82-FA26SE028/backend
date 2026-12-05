@@ -23,7 +23,7 @@ public sealed class ReservationDockerConfigurationTests
         Assert.Empty(settings.DurationMinutesByRestaurant);
         Assert.Equal(30, settings.MinimumAdvanceMinutes);
         Assert.Equal(30, settings.HoldBeforeMinutes);
-        Assert.Equal(30, settings.HoldAfterMinutes);
+        Assert.Equal(15, settings.HoldAfterMinutes);
         Assert.True(settings.ExpirationEnabled);
         Assert.Equal(30, settings.ExpirationIntervalSeconds);
         Assert.Equal(100, settings.ExpirationBatchSize);

@@ -132,6 +132,9 @@ internal sealed class ItemTestApplication : IDisposable
             .ConfigureServices(services =>
             {
                 services.AddRouting();
+                services.AddSignalR();
+                services.AddSingleton<gateway::ApiGateway.Realtime.IKitchenRealtimePublisher, gateway::ApiGateway.Realtime.KitchenRealtimePublisher>();
+                services.AddSingleton<gateway::ApiGateway.Realtime.IRestaurantStaffScopeResolver, TestRealtimeScopeResolver>();
                 services.AddControllers().AddApplicationPart(typeof(GatewayItemController).Assembly);
                 services.Configure<Shared.Common.Images.RecipeMediaSettings>(configuration.GetSection("RecipeMedia"));
                 services.AddGrpcClient<gateway::Backend.Contracts.Catalog.RecipeMediaGrpc.RecipeMediaGrpcClient>(options =>
@@ -391,6 +394,15 @@ internal sealed class ItemTestApplication : IDisposable
             Method<TRequest, TResponse> method, string? host, CallOptions options)
         {
             throw new NotSupportedException();
+        }
+    }
+
+    // Catalog authorization is exercised by the real gRPC service; this host has no staff session for realtime routing.
+    private sealed class TestRealtimeScopeResolver : gateway::ApiGateway.Realtime.IRestaurantStaffScopeResolver
+    {
+        public Task<Guid?> ResolveRestaurantIdAsync(HttpContext? httpContext, CancellationToken ct)
+        {
+            return Task.FromResult<Guid?>(null);
         }
     }
 

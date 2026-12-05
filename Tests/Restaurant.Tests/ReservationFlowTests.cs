@@ -146,7 +146,7 @@ public sealed partial class GatewayFlowTests
         Assert.Null(created.TableSessionId);
         Assert.Empty(created.AssignedTableIds);
         Assert.Equal(TimeSpan.FromMinutes(120), created.EndAt - created.StartAt);
-        Assert.Equal(created.StartAt.AddMinutes(30), created.HoldUntil);
+        Assert.Equal(created.StartAt.AddMinutes(15), created.HoldUntil);
         var mine = await Read<PageResult<ReservationDto>>(await _http.GetAsync("/api/customers/me/reservations"));
         Assert.Equal(created.ReservationId, Assert.Single(mine.Items).ReservationId);
         using var scope = _restaurant.Services.CreateScope();
@@ -325,7 +325,7 @@ public sealed partial class GatewayFlowTests
         var preview = await Read<ReservationAvailabilityDto>(await Availability(restaurant.RestaurantId, area.AreaId));
         Assert.Equal(TimeSpan.FromMinutes(120), preview.EndAt - preview.StartAt);
         Assert.Equal(TimeSpan.FromMinutes(30), preview.StartAt - preview.HoldStartsAt);
-        Assert.Equal(TimeSpan.FromMinutes(30), preview.HoldUntil - preview.StartAt);
+        Assert.Equal(TimeSpan.FromMinutes(15), preview.HoldUntil - preview.StartAt);
         Assert.True(preview.RequiresStaffLayoutReview);
         using var scope = _restaurant.Services.CreateScope();
         scope.ServiceProvider.GetRequiredService<IOptions<ReservationSettings>>().Value
