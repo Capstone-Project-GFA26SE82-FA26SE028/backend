@@ -20,6 +20,7 @@ message GuestAccessReply {
   optional string customer_name = 6;
   optional int32 available_points = 7;
   optional string loyalty_tier_name = 8;
+  string loyalty_link_status = 9;
 }
 
 message GuestReceiptAccessReply {
@@ -30,7 +31,12 @@ message GuestReceiptAccessReply {
   optional string customer_id = 5;
 }
 
+message GuestJoinScopeReply {
+  string restaurant_id = 1;
+}
+
 service GuestAccessGrpc {
+  rpc ResolveJoinScope(GuestJoinRequest) returns (GuestJoinScopeReply);
   rpc Join(GuestJoinRequest) returns (GuestAccessReply);
   rpc GetMe(GuestAccessRequest) returns (GuestAccessReply);
   rpc VerifyReceiptAccess(GuestAccessRequest) returns (GuestReceiptAccessReply);

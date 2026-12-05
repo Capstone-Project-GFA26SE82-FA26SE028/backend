@@ -7,4 +7,8 @@ public sealed class GuestAccessDto
     public DateTime ExpiresAt { get; set; }
     public string Token { get; set; } = "";
     public Guid? CustomerId { get; set; }
+    public string? CustomerName { get; set; }
+    public int? AvailablePoints { get; set; }
+    public string? LoyaltyTierName { get; set; }
+    public string LoyaltyLinkStatus { get; set; } = "NotRequested";
 }

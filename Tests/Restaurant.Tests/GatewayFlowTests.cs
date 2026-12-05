@@ -26,6 +26,7 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
 {
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
     private readonly TestQrImageStore _qrImages = new();
+    private readonly TestGuestLoyalty _guestLoyalty = new();
     private WebApplicationFactory<RestaurantMarker> _restaurant = null!;
     private WebApplicationFactory<ApiGateway.ApiAssembly> _gateway = null!;
     private HttpClient _http = null!;
@@ -51,6 +52,8 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
             });
             builder.ConfigureTestServices(services =>
             {
+                services.RemoveAll<IGuestLoyaltyCustomerClient>();
+                services.AddSingleton<IGuestLoyaltyCustomerClient>(_guestLoyalty);
                 services.RemoveAll<RestaurantDbContext>();
                 services.RemoveAll<IQrImageStore>();
                 services.AddSingleton<IQrImageStore>(_qrImages);
@@ -544,6 +547,27 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
             }
 
             return base.SaveChangesAsync(ct);
+        }
+    }
+    private sealed class TestGuestLoyalty : IGuestLoyaltyCustomerClient
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid Restaurant, string Phone), Guid> customers = new();
+        public Guid? CustomerIdOverride { get; set; }
+        public bool Unavailable { get; set; }
+        public int Calls { get; private set; }
+        public Guid? LastRestaurantId { get; private set; }
+
+        public Task<Restaurant.Common.DTOs.GuestLoyaltyCustomerDto> GetOrCreate(Guid sessionId, Guid restaurantId, string phone, CancellationToken ct)
+        {
+            Calls++;
+            LastRestaurantId = restaurantId;
+            if (Unavailable)
+            {
+                throw new ManagementException(503, "Chưa thể gắn số điện thoại tích điểm. Vui lòng thử lại.", "LoyaltyLinkUnavailable");
+            }
+
+            var id = CustomerIdOverride ?? customers.GetOrAdd((restaurantId, phone), _ => Guid.NewGuid());
+            return Task.FromResult(new Restaurant.Common.DTOs.GuestLoyaltyCustomerDto(id, "Khách thử", 37, "Đồng"));
         }
     }
 }

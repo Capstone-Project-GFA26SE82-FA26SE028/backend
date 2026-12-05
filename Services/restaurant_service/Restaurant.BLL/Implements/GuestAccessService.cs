@@ -11,34 +11,66 @@ using Restaurant.DAL.Models;
 namespace Restaurant.BLL.Implements;
 
 public sealed class GuestAccessService(ITableSessionRepository sessions, IGuestAccessRepository guests,
-    IManagementTransaction transaction, IOptions<GuestAccessSettings> settings) : IGuestAccessService
+    IManagementTransaction transaction, IOptions<GuestAccessSettings> settings, IGuestLoyaltyCustomerClient? loyalty = null) : IGuestAccessService
 {
-    public Task<GuestAccessDto> Join(Guid sessionId, string phoneOrCode, CancellationToken ct)
+    public async Task<Guid> ResolveJoinScope(Guid sessionId, string phoneOrCode, CancellationToken ct)
     {
-        return Join(sessionId, phoneOrCode, null, ct);
-    }
-
-    public Task<GuestAccessDto> Join(Guid sessionId, string phoneOrCode, Guid? customerId, CancellationToken ct)
-    {
-        var input = phoneOrCode.Trim();
-        if ((input.Length != 3 && (input.Length != 10 || input[0] != '0'))
-            || input.Any(c => c < '0' || c > '9'))
+        var input = ValidateInput(sessionId, phoneOrCode);
+        var session = await sessions.GetForOrderingAsync(sessionId, ct)
+            ?? throw new ManagementException(404, "Không tìm thấy phiên bàn.");
+        ValidateJoin(session, input);
+        var restaurants = session.SessionTables.Where(link => link.ReleasedAt == null)
+            .Select(link => link.Table.Area.RestaurantId).Distinct().ToArray();
+        if (restaurants.Length != 1 || restaurants[0] == Guid.Empty)
         {
-            throw new ManagementException(400, "Nhập mã gồm 3 chữ số hoặc số điện thoại gồm 10 chữ số bắt đầu bằng 0.");
+            throw new ManagementException(409, "Phiên bàn không xác định duy nhất một nhà hàng đang phục vụ.");
         }
 
-        return transaction.ExecuteAsync(async () =>
+        return restaurants[0];
+    }
+
+    public async Task<GuestAccessDto> Join(Guid sessionId, string phoneOrCode, CancellationToken ct)
+    {
+        var input = ValidateInput(sessionId, phoneOrCode);
+        GuestLoyaltyCustomerDto? customer = null;
+        Guid? restaurantId = null;
+        if (input.Length == 10)
+        {
+            restaurantId = await ResolveJoinScope(sessionId, input, ct);
+            if (loyalty is null)
+            {
+                throw new ManagementException(503, "Chưa thể gắn khách tích điểm. Vui lòng thử lại, không cần đổi sang mã 3 số.", "LoyaltyLinkUnavailable");
+            }
+
+            customer = await loyalty.GetOrCreate(sessionId, restaurantId.Value, input, ct);
+            if (customer.CustomerId == Guid.Empty)
+            {
+                throw new ManagementException(503, "Dịch vụ thành viên chưa trả về hồ sơ hợp lệ.", "LoyaltyLinkUnavailable");
+            }
+        }
+
+        return await transaction.ExecuteAsync(async () =>
         {
             var session = await sessions.LockAsync(sessionId, ct)
                 ?? throw new ManagementException(404, "Không tìm thấy phiên bàn.");
-            if (session.ClosedAt != null || session.Status != "Open")
+            ValidateJoin(session, input);
+            if (customer is not null)
             {
-                throw new ManagementException(409, "Phiên bàn đã đóng hoặc không còn nhận khách.");
-            }
+                var currentScope = await sessions.GetForOrderingAsync(sessionId, ct)
+                    ?? throw new ManagementException(404, "Không tìm thấy phiên bàn.");
+                var branches = currentScope.SessionTables.Where(link => link.ReleasedAt == null)
+                    .Select(link => link.Table.Area.RestaurantId).Distinct().ToArray();
+                if (branches.Length != 1 || branches[0] != restaurantId)
+                {
+                    throw new ManagementException(409, "Phạm vi nhà hàng của phiên đã thay đổi. Vui lòng thử lại.");
+                }
 
-            if (!session.LoyaltyCustomerRef.HasValue && customerId.HasValue && customerId.Value != Guid.Empty)
-            {
-                session.LoyaltyCustomerRef = customerId.Value;
+                if (session.LoyaltyCustomerRef.HasValue && session.LoyaltyCustomerRef != Guid.Empty && session.LoyaltyCustomerRef != customer.CustomerId)
+                {
+                    throw new ManagementException(409, "Phiên bàn đã gắn khách tích điểm khác. Nhập mã 3 số để vào bàn; hệ thống không tự đổi khách tích điểm.", "LoyaltyCustomerAlreadyLinked");
+                }
+
+                session.LoyaltyCustomerRef = customer.CustomerId;
             }
 
             var code = input[^3..];
@@ -48,20 +80,6 @@ public sealed class GuestAccessService(ITableSessionRepository sessions, IGuestA
                 var salt = RandomNumberGenerator.GetBytes(16);
                 session.JoinCodeHash = Convert.ToBase64String(salt) + ":" + Convert.ToBase64String(HashCode(code, salt));
                 session.JoinCodeSetAt = now;
-            }
-            else
-            {
-                if (input.Length != 3)
-                {
-                    throw new ManagementException(400, "Phiên bàn đã có mã. Nhập đúng 3 chữ số để tham gia.");
-                }
-
-                var parts = session.JoinCodeHash.Split(':');
-                if (!CryptographicOperations.FixedTimeEquals(
-                    HashCode(code, Convert.FromBase64String(parts[0])), Convert.FromBase64String(parts[1])))
-                {
-                    throw new ManagementException(403, "Mã tham gia bàn không chính xác.");
-                }
             }
 
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -81,9 +99,59 @@ public sealed class GuestAccessService(ITableSessionRepository sessions, IGuestA
                 TableSessionId = sessionId,
                 ExpiresAt = expiresAt,
                 Token = token,
-                CustomerId = session.LoyaltyCustomerRef
+                CustomerId = session.LoyaltyCustomerRef,
+                CustomerName = customer?.CustomerName,
+                AvailablePoints = customer?.AvailablePoints,
+                LoyaltyTierName = customer?.LoyaltyTierName,
+                LoyaltyLinkStatus = session.LoyaltyCustomerRef.HasValue ? "Linked" : "NotRequested"
             };
         }, ct);
+    }
+
+    private static string ValidateInput(Guid sessionId, string? phoneOrCode)
+    {
+        var input = phoneOrCode?.Trim() ?? string.Empty;
+        if (sessionId == Guid.Empty || (input.Length != 3 && (input.Length != 10 || input[0] != '0'))
+            || input.Any(value => value < '0' || value > '9') || (input.Length == 10 && input[1] == '0'))
+        {
+            throw new ManagementException(400, "Nhập mã gồm 3 chữ số hoặc số điện thoại hợp lệ gồm 10 chữ số bắt đầu bằng 0.");
+        }
+
+        return input;
+    }
+
+    private static void ValidateJoin(TableSession session, string input)
+    {
+        if (session.ClosedAt.HasValue || session.Status != "Open")
+        {
+            throw new ManagementException(409, "Phiên bàn đã đóng hoặc không còn nhận khách.");
+        }
+
+        if (string.IsNullOrEmpty(session.JoinCodeHash))
+        {
+            return;
+        }
+
+        var parts = session.JoinCodeHash.Split(':');
+        if (parts.Length != 2)
+        {
+            throw new ManagementException(409, "Mã tham gia phiên bàn không còn hợp lệ. Vui lòng liên hệ nhân viên.");
+        }
+
+        try
+        {
+            if (CryptographicOperations.FixedTimeEquals(HashCode(input[^3..], Convert.FromBase64String(parts[0])),
+                Convert.FromBase64String(parts[1])))
+            {
+                return;
+            }
+        }
+        catch (FormatException)
+        {
+            throw new ManagementException(409, "Mã tham gia phiên bàn không còn hợp lệ. Vui lòng liên hệ nhân viên.");
+        }
+
+        throw new ManagementException(403, "Mã tham gia bàn không chính xác.");
     }
 
     public async Task<GuestAccessDto> GetMe(Guid sessionId, string token, CancellationToken ct)
@@ -105,7 +173,9 @@ public sealed class GuestAccessService(ITableSessionRepository sessions, IGuestA
         {
             GuestAccessId = access.GuestAccessId,
             TableSessionId = sessionId,
-            ExpiresAt = DateTime.SpecifyKind(access.ExpiredAt, DateTimeKind.Utc)
+            ExpiresAt = DateTime.SpecifyKind(access.ExpiredAt, DateTimeKind.Utc),
+            CustomerId = access.TableSession.LoyaltyCustomerRef,
+            LoyaltyLinkStatus = access.TableSession.LoyaltyCustomerRef.HasValue ? "Linked" : "NotRequested"
         };
     }
 

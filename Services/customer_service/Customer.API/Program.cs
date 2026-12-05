@@ -15,6 +15,12 @@ builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantAccessGrpc
     options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"]!);
 });
 
+builder.Services.AddScoped<Customer.BLL.Interfaces.IGuestCustomerScopeClient, Customer.API.Clients.GuestCustomerScopeClient>();
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.GuestAccessGrpc.GuestAccessGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"]!);
+});
+
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 if (string.IsNullOrWhiteSpace(connectionString))
 {

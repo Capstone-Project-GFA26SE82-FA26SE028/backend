@@ -15,6 +15,40 @@ namespace Billing.Tests;
 public sealed class BillServiceTests
 {
     [Fact]
+    public async Task CustomerFromVerifiedSessionIsCopiedToNewBillAndMissingUnpaidBillCanRefreshIt()
+    {
+        await using var fixture = await BillFixture.Create();
+        var first = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        Assert.Null(first.CustomerRef);
+        var linkedCustomer = Guid.NewGuid();
+        fixture.Source.Value.CustomerRef = linkedCustomer;
+        Assert.Equal("Stale", (await fixture.Service.GetById(first.BillId, default)).SourceStatus);
+        var refreshed = await fixture.Service.Refresh(first.BillId, default);
+        Assert.Equal(linkedCustomer, refreshed.CustomerRef);
+        fixture.Source.Value.CustomerRef = Guid.NewGuid();
+        Assert.Equal(linkedCustomer, (await fixture.Service.Refresh(first.BillId, default)).CustomerRef);
+        Assert.Empty(await fixture.Db.LoyaltySettlements.ToListAsync());
+    }
+
+    [Fact]
+    public async Task NewBillKeepsLinkedSessionCustomerAndPaidHistoryCannotBeReassigned()
+    {
+        await using var fixture = await BillFixture.Create();
+        var linkedCustomer = Guid.NewGuid();
+        fixture.Source.Value.CustomerRef = linkedCustomer;
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        Assert.Equal(linkedCustomer, bill.CustomerRef);
+        var stored = await fixture.Db.Bills.SingleAsync();
+        stored.Status = "Paid";
+        stored.PaidAt = DateTime.UtcNow;
+        await fixture.Db.SaveChangesAsync();
+        fixture.Source.Value.CustomerRef = Guid.NewGuid();
+        await Status(409, () => fixture.Service.Refresh(bill.BillId, default));
+        Assert.Equal(linkedCustomer, (await fixture.Db.Bills.AsNoTracking().SingleAsync()).CustomerRef);
+        Assert.Empty(await fixture.Db.LoyaltySettlements.ToListAsync());
+    }
+
+    [Fact]
     public async Task TableTransferGuardBlocksEitherSessionOnceAnInvoiceExists()
     {
         await using var fixture = await BillFixture.Create();

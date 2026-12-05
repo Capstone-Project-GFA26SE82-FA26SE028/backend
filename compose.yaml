@@ -80,6 +80,7 @@ services:
     environment:
       TableTransfer__ServiceKey: ${TABLE_TRANSFER_SERVICE_KEY:-${JWT_SECRET_KEY}}
       ASPNETCORE_ENVIRONMENT: Docker
+      GrpcServices__Customer: http://customer:5005
       Notifications__ServiceKey: ${NOTIFICATION_SERVICE_KEY:-${JWT_SECRET_KEY}}
       Notifications__GatewayUrl: http://gateway:5000
       Cloudinary__CloudName: ${CLOUDINARY_CLOUD_NAME:-dworxzse0}
