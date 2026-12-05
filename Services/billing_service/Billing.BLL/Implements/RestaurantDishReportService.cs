@@ -25,6 +25,12 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
         filters = ReportFilterRules.Normalize(filters, cash.Value.MethodCode);
         var source = await repository.GetSourceAsync(restaurantId, period.FromUtc.UtcDateTime, period.ToUtc.UtcDateTime, ct, filters);
         var warnings = new Dictionary<string, ReportWarningDTO>();
+        var recovered = await ReportSnapshotRecovery.LoadAsync(restaurantId, source.Payments.SelectMany(payment => payment.Bill.BillLines), orders, ct);
+        BillItemSnapshot? Snapshot(BillLine line)
+        {
+            return recovered.GetValueOrDefault(line.BillLineId) ?? ReadSnapshot(line);
+        }
+
         if (filters.Channel != "all")
         {
             Warn(warnings, "ExclusiveChannelFilter", "Bộ lọc chỉ lấy đúng nhóm kênh của hóa đơn; Mixed/Unclassified không thuộc DineIn/Takeaway thuần. Chọn all để xem toàn bộ nguồn món.");
@@ -176,14 +182,15 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                     {
                         cost = null;
                     }
-                    if (!cost.HasValue)
+                    var costPending = sameQuantity && !cost.HasValue && current?.CookingStarted == false && current.Status is ("Pending" or "Confirmed");
+                    if (!cost.HasValue && !costPending)
                     {
                         Warn(warnings, "DishCostUnavailable", "Giá vốn tổng dòng thiếu hoặc số lượng đã thay đổi; không tự chia giá vốn hay lấy giá bán làm giá vốn.");
                     }
 
                     rows.Add(new DishReportEntry(line.OrderItemRef, snapshot.ItemId, snapshot.Name,
                         quantity, line.UnitPriceSnapshot, snapshot.Options, net, cost,
-                        selectedPart?.SponsoredItemId, selectedPart is not null ? line.Quantity : null));
+                        selectedPart?.SponsoredItemId, selectedPart is not null ? line.Quantity : null, costPending));
                 }
                 catch (OverflowException)
                 {
@@ -255,12 +262,13 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                     var price = item.UnitPrice + item.Options.Sum(value => value.Quantity * value.ExtraPrice);
                     var cost = item.CogsSnapshot >= 0 ? item.CogsSnapshot : null;
                     rows.Add(new DishReportEntry(item.OrderItemId, item.ItemId, item.Name, quantity,
-                        price, item.Options, financial?.DiscountAmount == 0 ? quantity.Value * price : null, cost));
+                        price, item.Options, financial?.DiscountAmount == 0 ? quantity.Value * price : null, cost,
+                        CostPending: !cost.HasValue && item.CookingStarted == false && item.Status is ("Pending" or "Confirmed")));
                     if (financial is null || financial.DiscountAmount != 0)
                     {
                         Warn(warnings, "TakeawayDishFinancialsUnavailable", "Một số đơn mang về cũ chưa đủ chi tiết giảm giá để tính lợi nhuận theo món.");
                     }
-                    if (!cost.HasValue)
+                    if (!cost.HasValue && !(item.CookingStarted == false && item.Status is ("Pending" or "Confirmed")))
                     {
                         Warn(warnings, "DishCostUnavailable", "Giá vốn tổng dòng thiếu hoặc số lượng đã thay đổi; không tự chia giá vốn hay lấy giá bán làm giá vốn.");
                     }
@@ -340,7 +348,7 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
         return filter.Channel == "all" || filter.Channel == channel;
     }
 
-    private static BillItemSnapshot? Snapshot(BillLine line)
+    private static BillItemSnapshot? ReadSnapshot(BillLine line)
     {
         try
         {

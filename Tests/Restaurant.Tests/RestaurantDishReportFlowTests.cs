@@ -263,7 +263,30 @@ public sealed partial class GatewayFlowTests
         Assert.Equal(196m, totals.GetProperty("collections").GetProperty("amount").GetDecimal());
         Assert.Equal(20m, totals.GetProperty("discounts").GetProperty("amount").GetDecimal());
         Assert.Equal(180m, totals.GetProperty("dishRevenue").GetProperty("amount").GetDecimal());
-        Assert.Equal(JsonValueKind.Null, totals.GetProperty("netDishRevenue").GetProperty("amount").ValueKind);
+        Assert.Equal(180m, totals.GetProperty("netDishRevenue").GetProperty("amount").GetDecimal());
+        await using (var db = new ReportSalesDb(billingConnection, tenant))
+        {
+            var storedSnapshot = await db.BillLines.Where(value => value.OrderItemRef == lineId)
+                .Select(value => value.ItemSnapshot).SingleAsync();
+            await db.BillLines.Where(value => value.OrderItemRef == lineId)
+                .ExecuteUpdateAsync(update => update.SetProperty(value => value.ItemSnapshot, "{}"));
+            using var recovered = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+            using var recoveredJson = JsonDocument.Parse(await recovered.Content.ReadAsStringAsync());
+            var recoveredItem = Assert.Single(recoveredJson.RootElement.GetProperty("result").GetProperty("items").EnumerateArray());
+            Assert.Equal(itemId.ToString(), recoveredItem.GetProperty("itemId").GetString());
+            Assert.Equal(180m, recoveredItem.GetProperty("netSales").GetProperty("amount").GetDecimal());
+            using var recoveredSales = await client.GetAsync(path.Replace("/dishes", "/sales"));
+            Assert.Equal(HttpStatusCode.OK, recoveredSales.StatusCode);
+            using var recoveredSalesJson = JsonDocument.Parse(await recoveredSales.Content.ReadAsStringAsync());
+            Assert.Equal(1, recoveredSalesJson.RootElement.GetProperty("result").GetProperty("totals")
+                .GetProperty("paidOrders").GetProperty("count").GetInt32());
+            Assert.Equal("{}", await db.BillLines.Where(value => value.OrderItemRef == lineId)
+                .Select(value => value.ItemSnapshot).SingleAsync());
+            await db.BillLines.Where(value => value.OrderItemRef == lineId)
+                .ExecuteUpdateAsync(update => update.SetProperty(value => value.ItemSnapshot, storedSnapshot));
+        }
+
         await using (var db = new ReportSalesDb(billingConnection, tenant))
         {
             await db.BillLines.Where(value => value.OrderItemRef == lineId)

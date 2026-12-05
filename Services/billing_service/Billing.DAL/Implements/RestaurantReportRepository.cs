@@ -60,10 +60,43 @@ public sealed class RestaurantReportRepository(BillingDbContext db) : IRestauran
         missingPaymentTimes += await onlineQuery.CountAsync(value => (value.Status == "Paid" || value.Status == "RefundPending" || value.Status == "Refunded")
             && value.PaidAt == null, ct);
         var missingRefundTimes = await onlineQuery.CountAsync(value => value.Status == "Refunded" && value.RefundedAt == null, ct);
-        var unverifiedDineInRefunds = await db.Refunds.CountAsync(value => paymentQuery.Select(payment => payment.PaymentId).Contains(value.PaymentId)
-            && (value.CompletedAt == null || (value.CompletedAt >= fromUtc && value.CompletedAt < toUtc)), ct);
+        var refundQuery = db.Refunds.Where(value => value.Payment.Bill.RestaurantId == restaurantId);
+        if (filters.Shift == "unassigned")
+        {
+            refundQuery = refundQuery.Where(value => false);
+        }
+
+        if (filters.MethodCode != "all")
+        {
+            refundQuery = refundQuery.Where(value => value.Payment.MethodCode == filters.MethodCode);
+        }
+
+        var dineInRefunds = await refundQuery.AsNoTrackingWithIdentityResolution()
+            .Where(value => value.Status == "Completed" && value.CompletedAt >= fromUtc && value.CompletedAt < toUtc)
+            .Include(value => value.Payment).ThenInclude(value => value.Bill).ThenInclude(value => value.BillLines)
+            .Include(value => value.Payment).ThenInclude(value => value.Bill).ThenInclude(value => value.Payments)
+            .Include(value => value.Payment).ThenInclude(value => value.CashShift)
+            .Include(value => value.Payment).ThenInclude(value => value.CashHandover)
+            .Include(value => value.Payment).ThenInclude(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Attempts)
+            .Include(value => value.Payment).ThenInclude(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
+            .Include(value => value.Payment).ThenInclude(value => value.CashMovements).ThenInclude(value => value.CashShift).ThenInclude(value => value.CashRegister)
+            .Include(value => value.RefundLines)
+            .AsSplitQuery().ToListAsync(ct);
+        var selectedRefundShift = Guid.TryParse(filters.Shift, out var selectedShift) ? (Guid?)selectedShift : null;
+        var unverifiedDineInRefunds = await refundQuery.CountAsync(value => value.Status == "Completed" && value.CompletedAt == null, ct);
+        unverifiedDineInRefunds += await db.CashMovements.CountAsync(value => value.Type == "Refund"
+            && filters.Shift != "unassigned"
+            && (filters.MethodCode == "all" || (value.Payment != null && value.Payment.MethodCode == filters.MethodCode))
+            && (!selectedRefundShift.HasValue || value.CashShiftId == selectedRefundShift.Value)
+            && value.CashShift.CashRegister.RestaurantId == restaurantId && value.PostedAt >= fromUtc && value.PostedAt < toUtc
+            && !refundQuery.Any(refund => refund.PaymentId == value.PaymentId && refund.CompletedAt == value.PostedAt
+                && refund.Status == "Completed" && refund.Amount == -value.SignedAmount && refund.IdempotencyKey == value.IdempotencyKey), ct);
         await transaction.CommitAsync(ct);
         return new RestaurantReportSource(payments, onlineSales, onlineRefunds,
-            missingPaymentTimes, missingRefundTimes, unverifiedDineInRefunds);
+            missingPaymentTimes, missingRefundTimes, unverifiedDineInRefunds)
+        {
+            RefundLedgerAvailable = true,
+            DineInRefunds = dineInRefunds
+        };
     }
 }

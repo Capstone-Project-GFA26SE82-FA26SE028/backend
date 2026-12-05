@@ -5,7 +5,7 @@ namespace Billing.BLL.Implements;
 
 internal sealed record DishReportEntry(Guid LineId, Guid ItemId, string Name, decimal? Quantity,
     decimal UnitPrice, IReadOnlyList<BillOptionSnapshot> Options, decimal? NetSales, decimal? Cost,
-    Guid? CollectionItemId = null, decimal? MaxLineQuantity = null);
+    Guid? CollectionItemId = null, decimal? MaxLineQuantity = null, bool CostPending = false);
 
 internal static class DishReportAggregation
 {
@@ -37,6 +37,10 @@ internal static class DishReportAggregation
             new ReportAmountDTO(profit, quantityComplete && rows.All(value => value.NetSales.HasValue && value.Cost.HasValue) ? profit : null),
             rows.Select(value => new DishPriceSnapshotDTO(value.UnitPrice, value.Options.OrderBy(option => option.OptionId).ToArray()))
                 .DistinctBy(value => JsonSerializer.Serialize(value)).OrderBy(value => value.UnitPrice).ToArray(),
-            new ReportAmountDTO(discounts, quantityComplete && rows.All(value => value.NetSales.HasValue) ? discounts : null), margin);
+            new ReportAmountDTO(discounts, quantityComplete && rows.All(value => value.NetSales.HasValue) ? discounts : null), margin)
+        {
+            CostState = !quantityComplete ? "Incomplete" : rows.All(value => value.Cost.HasValue) ? "Complete"
+                : rows.Where(value => !value.Cost.HasValue).All(value => value.CostPending) ? "PendingCooking" : "Incomplete"
+        };
     }
 }

@@ -12,6 +12,14 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
         return Details(db.Orders.Where(order => order.TableSessionRef == sessionId))
             .OrderBy(order => order.OrderId).ToListAsync(ct);
     }
+    public async Task<List<OrderReportSnapshotDTO>> GetReportItemsByLinesAsync(Guid restaurantId, Guid[] lineIds, CancellationToken ct)
+    {
+        var ids = await db.Orders.AsNoTracking()
+            .Where(order => order.RestaurantRef == restaurantId && order.OrderItems.Any(item => lineIds.Contains(item.OrderItemId)))
+            .Select(order => order.OrderId).ToArrayAsync(ct);
+        return await GetReportItemsAsync(restaurantId, ids, ct);
+    }
+
     public async Task<List<OrderReportSnapshotDTO>> GetReportItemsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
     {
         // One SQL statement keeps order/item/cancellation snapshots consistent without a network-held transaction.
@@ -24,7 +32,7 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
             order.OrderItems.Select(item => new OrderReportItemDTO(item.OrderItemId, item.ItemRef,
                 item.NameSnapshot, item.UnitPriceSnapshot, item.Quantity, item.CancelledQuantity, item.Status,
                 item.OrderItemOptions.Select(option => new OrderReportOptionDTO(option.OptionRef,
-                    option.NameSnapshot, option.Quantity, option.ExtraPriceSnapshot)).ToArray(), item.GetCookingCost())).ToArray())).ToList();
+                    option.NameSnapshot, option.Quantity, option.ExtraPriceSnapshot)).ToArray(), item.GetCookingCost(), item.KitchenTasks.Any(task => task.CookingAt.HasValue))).ToArray())).ToList();
     }
 
     public Task<List<OrderReportChannelDTO>> GetReportChannelsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)

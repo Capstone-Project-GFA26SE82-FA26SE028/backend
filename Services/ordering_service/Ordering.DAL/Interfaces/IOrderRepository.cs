@@ -5,6 +5,11 @@ namespace Ordering.DAL.Interfaces;
 
 public interface IOrderRepository
 {
+    Task<List<OrderReportSnapshotDTO>> GetReportItemsByLinesAsync(Guid restaurantId, Guid[] lineIds, CancellationToken ct)
+    {
+        return Task.FromResult(new List<OrderReportSnapshotDTO>());
+    }
+
     Task<List<Order>> GetForTransferAsync(Guid sessionId, CancellationToken ct);
 
     Task<List<OrderReportSnapshotDTO>> GetReportItemsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct);

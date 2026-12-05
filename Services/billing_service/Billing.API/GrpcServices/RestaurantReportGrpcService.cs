@@ -56,6 +56,7 @@ public sealed class RestaurantReportGrpcService(IRestaurantReportService service
                 GrossSales = Map(item.GrossSales),
                 NetSales = Map(item.NetSales),
                 Cost = Map(item.Cost),
+                CostState = item.CostState,
                 GrossProfit = Map(item.GrossProfit),
                 Discounts = Map(item.Discounts)
             };

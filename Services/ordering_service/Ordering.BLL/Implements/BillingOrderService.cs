@@ -7,6 +7,12 @@ namespace Ordering.BLL.Implements;
 
 public sealed class BillingOrderService(IOrderRepository orders, IBillingSessionClient sessions, IOrderReportAccess reportAccess) : IBillingOrderService
 {
+    public async Task<IReadOnlyList<OrderReportSnapshotDTO>> GetReportItemsByLines(Guid restaurantId, Guid[] lineIds, CancellationToken ct)
+    {
+        await RequireReportAccess(restaurantId, lineIds, ct);
+        return await orders.GetReportItemsByLinesAsync(restaurantId, lineIds, ct);
+    }
+
     public async Task<IReadOnlyList<OrderReportChannelDTO>> GetReportChannels(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
     {
         await RequireReportAccess(restaurantId, orderIds, ct);

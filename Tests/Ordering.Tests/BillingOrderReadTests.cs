@@ -15,6 +15,7 @@ public sealed class BillingOrderReadTests
         var repository = new Orders();
         var service = new BillingOrderService(repository, new Session(), new DeniedReportAccess());
         await Assert.ThrowsAsync<OrderingException>(() => service.GetReportChannels(Guid.NewGuid(), [Guid.NewGuid()], default));
+        await Assert.ThrowsAsync<OrderingException>(() => service.GetReportItemsByLines(Guid.NewGuid(), [Guid.NewGuid()], default));
         Assert.Equal(0, repository.ReportReads);
     }
 
@@ -28,6 +29,9 @@ public sealed class BillingOrderReadTests
         var error = await Assert.ThrowsAsync<OrderingException>(() => service.GetReportChannels(Guid.NewGuid(),
             Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray(), default));
         Assert.Equal(400, error.StatusCode);
+        var lineError = await Assert.ThrowsAsync<OrderingException>(() => service.GetReportItemsByLines(Guid.NewGuid(),
+            Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray(), default));
+        Assert.Equal(400, lineError.StatusCode);
         Assert.Equal(0, repository.ReportReads);
     }
 

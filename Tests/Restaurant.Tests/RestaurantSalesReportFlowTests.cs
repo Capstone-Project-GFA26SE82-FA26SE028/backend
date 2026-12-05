@@ -71,7 +71,7 @@ public sealed partial class GatewayFlowTests
         Assert.Equal(JsonValueKind.Null, totals.GetProperty("dishRevenue").GetProperty("amount").ValueKind);
         Assert.False(totals.GetProperty("dishRevenue").GetProperty("isComplete").GetBoolean());
         Assert.Equal(2, totals.GetProperty("paidOrders").GetProperty("count").GetInt32());
-        Assert.Equal(JsonValueKind.Null, totals.GetProperty("netCollections").GetProperty("amount").ValueKind);
+        Assert.Equal(158m, totals.GetProperty("netCollections").GetProperty("amount").GetDecimal());
         Assert.Equal(0m, totals.GetProperty("refunds").GetProperty("knownAmount").GetDecimal());
         Assert.Single(result.GetProperty("groups").EnumerateArray());
         Assert.Contains(result.GetProperty("warnings").EnumerateArray(), value =>
