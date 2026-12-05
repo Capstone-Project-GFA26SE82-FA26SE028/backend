@@ -139,6 +139,20 @@ public sealed class CustomerLoyaltyClient(
         }
     }
 
+    public async Task CompleteSettlementAsync(Guid restaurantId, Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)
+    {
+        await client.EarnPointsAsync(new EarnPointsRequest
+        {
+            CustomerId = customerId.ToString(),
+            BillId = billId.ToString(),
+            FinalAmount = finalAmount.ToString("0.##", CultureInfo.InvariantCulture)
+        }, CreateLoyaltyCallOptions(restaurantId, ct));
+        await client.CommitPointsAsync(new BillIdRequest
+        {
+            BillId = billId.ToString()
+        }, CreateLoyaltyCallOptions(restaurantId, ct));
+    }
+
     public async Task CommitPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
     {
         try

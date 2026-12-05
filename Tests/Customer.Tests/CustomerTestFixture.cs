@@ -36,7 +36,7 @@ public sealed class CustomerTestFixture : IDisposable
         var uow = new UnitOfWork<CustomerDbContext>(Db);
         var transaction = new CustomerTransaction(uow);
         var customerRepo = new CustomerRepository(Db);
-        var loyaltyRepo = new LoyaltyRepository(Db);
+        var loyaltyRepo = new LoyaltyRepository(Db, Clock);
         var feedbackRepo = new FeedbackRepository(Db);
 
         LoyaltyService = new CustomerLoyaltyService(customerRepo, loyaltyRepo, transaction, Clock, ManagerAccess);

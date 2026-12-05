@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Customer.DAL.Implements;
 
-public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
+public sealed class LoyaltyRepository(CustomerDbContext db, TimeProvider? clock = null) : ILoyaltyRepository
 {
     public Task<List<LoyaltyTier>> GetAllTiersAsync(CancellationToken ct)
     {
@@ -81,8 +81,9 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
             .Where(e => e.CustomerId == customerId)
             .SumAsync(e => (int?)e.SignedPoint, ct) ?? 0;
 
+        var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var reserved = await db.PointReservations
-            .Where(r => r.CustomerId == customerId && r.Status == "Pending" && r.ExpiredAt > DateTime.UtcNow)
+            .Where(r => r.CustomerId == customerId && r.Status == "Pending" && r.ExpiredAt > now)
             .SumAsync(r => (int?)r.Point, ct) ?? 0;
 
         var available = netPoints - reserved;
@@ -123,6 +124,16 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
         var sourceEventId = $"REDEEM-{billId:N}";
         return db.LoyaltyEntries
             .FirstOrDefaultAsync(e => (e.BillRef == billId && e.Type == "Redeem") || e.SourceEventId == sourceEventId, ct);
+    }
+
+    public Task LockCustomerAsync(Guid customerId, CancellationToken ct)
+    {
+        return CustomerWriteLock.Acquire(db, $"Customer:{customerId:N}", ct);
+    }
+
+    public Task LockBillAsync(Guid billId, CancellationToken ct)
+    {
+        return CustomerWriteLock.Acquire(db, $"Bill:{billId:N}", ct);
     }
 
     public void CreateEntry(LoyaltyEntry entry)

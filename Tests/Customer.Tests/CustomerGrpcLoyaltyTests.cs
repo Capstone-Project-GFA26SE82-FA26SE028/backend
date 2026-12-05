@@ -341,7 +341,7 @@ public sealed class CustomerGrpcLoyaltyTests
         var transaction = new CustomerTransaction(new UnitOfWork<CustomerDbContext>(db));
         var service = new CustomerLoyaltyService(
             new CustomerRepository(db),
-            new LoyaltyRepository(db),
+            new LoyaltyRepository(db, clock),
             transaction,
             clock,
             new CustomerTestFixture.TestLoyaltyManagerAccess());

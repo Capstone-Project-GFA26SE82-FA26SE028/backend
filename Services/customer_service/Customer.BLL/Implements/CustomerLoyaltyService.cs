@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using Customer.Common.Validation;
 using Customer.BLL.Interfaces;
 using Customer.Common.DTOs;
 using Customer.Common.Exceptions;
@@ -32,13 +32,13 @@ public sealed class CustomerLoyaltyService(
 
     public async Task<CustomerDTO?> GetByPhone(string phone, CancellationToken ct)
     {
-        var normalized = NormalizePhoneNumber(phone);
+        var normalized = CustomerPhoneNumber.Normalize(phone);
         if (string.IsNullOrWhiteSpace(normalized))
         {
             throw new CustomerException(400, "Số điện thoại là bắt buộc.");
         }
 
-        var customer = await customers.GetByPhoneAsync(normalized, ct);
+        var customer = await FindPhone(normalized, ct);
         if (customer is null)
         {
             return null;
@@ -54,13 +54,13 @@ public sealed class CustomerLoyaltyService(
             throw new CustomerException(400, "Thông tin khách hàng là bắt buộc.");
         }
 
-        var normalized = NormalizePhoneNumber(request.PhoneNumber);
+        var normalized = CustomerPhoneNumber.Normalize(request.PhoneNumber);
         if (string.IsNullOrWhiteSpace(normalized))
         {
             throw new CustomerException(400, "Số điện thoại không hợp lệ.");
         }
 
-        var existing = await customers.GetByPhoneAsync(normalized, ct);
+        var existing = await FindPhone(normalized, ct);
         if (existing is not null)
         {
             return await MapCustomerDTO(existing, ct);
@@ -78,8 +78,8 @@ public sealed class CustomerLoyaltyService(
 
         return await transaction.ExecuteAsync(async () =>
         {
-            // Double check inside transaction
-            var checkAgain = await customers.GetByPhoneAsync(normalized, ct);
+            await customers.LockPhoneAsync(normalized, ct);
+            var checkAgain = await FindPhone(normalized, ct);
             if (checkAgain is not null)
             {
                 return await MapCustomerDTO(checkAgain, ct);
@@ -411,6 +411,8 @@ public sealed class CustomerLoyaltyService(
 
         return await transaction.ExecuteAsync(async () =>
         {
+            await loyalty.LockBillAsync(request.BillId, ct);
+            await loyalty.LockCustomerAsync(request.CustomerId, ct);
             var customer = await customers.GetByIdAsync(request.CustomerId, ct);
             if (customer is null)
             {
@@ -420,6 +422,11 @@ public sealed class CustomerLoyaltyService(
             var existingEarn = await loyalty.GetEarnEntryByBillAsync(request.BillId, ct);
             if (existingEarn is not null)
             {
+                if (existingEarn.CustomerId != customer.CustomerId || existingEarn.EligibleSpend != request.FinalAmount)
+                {
+                    throw new CustomerException(409, "Hóa đơn đã có giao dịch tích điểm cho khách hàng hoặc số tiền khác.");
+                }
+
                 var currentPoints = await loyalty.GetAvailablePointsAsync(customer.CustomerId, ct);
                 return new LoyaltyEarnResultDTO
                 {
@@ -433,37 +440,40 @@ public sealed class CustomerLoyaltyService(
             var now = clock.GetUtcNow().UtcDateTime;
             var policy = await loyalty.GetCurrentPolicyAsync(ct);
             var spendPerPoint = policy is { SpendPerPoint: > 0 } ? policy.SpendPerPoint : 1000m;
-            var pointsToEarn = (int)Math.Floor(request.FinalAmount / spendPerPoint);
-
-            if (pointsToEarn > 0)
+            var calculatedPoints = Math.Floor(request.FinalAmount / spendPerPoint);
+            if (calculatedPoints > int.MaxValue)
             {
-                if (policy is null)
-                {
-                    policy = new LoyaltyPolicy
-                    {
-                        PolicyId = Guid.NewGuid(),
-                        Version = 1,
-                        SpendPerPoint = 1000m,
-                        MoneyPerRedeemedPoint = 100m,
-                        EffectiveFrom = now,
-                        RestaurantId = customer.RestaurantId
-                    };
-                    loyalty.CreatePolicy(policy);
-                }
-
-                loyalty.CreateEntry(new LoyaltyEntry
-                {
-                    LoyaltyEntryId = Guid.NewGuid(),
-                    CustomerId = customer.CustomerId,
-                    BillRef = request.BillId,
-                    PolicyId = policy.PolicyId,
-                    Type = "Earn",
-                    SignedPoint = pointsToEarn,
-                    EligibleSpend = request.FinalAmount,
-                    SourceEventId = $"BILL-{request.BillId:N}",
-                    PostedAt = now
-                });
+                throw new CustomerException(400, "Số điểm vượt giới hạn xử lý. Vui lòng kiểm tra chính sách tích điểm.");
             }
+
+            var pointsToEarn = (int)calculatedPoints;
+
+            if (policy is null)
+            {
+                policy = new LoyaltyPolicy
+                {
+                    PolicyId = Guid.NewGuid(),
+                    Version = 1,
+                    SpendPerPoint = 1000m,
+                    MoneyPerRedeemedPoint = 100m,
+                    EffectiveFrom = now,
+                    RestaurantId = customer.RestaurantId
+                };
+                loyalty.CreatePolicy(policy);
+            }
+
+            loyalty.CreateEntry(new LoyaltyEntry
+            {
+                LoyaltyEntryId = Guid.NewGuid(),
+                CustomerId = customer.CustomerId,
+                BillRef = request.BillId,
+                PolicyId = policy.PolicyId,
+                Type = "Earn",
+                SignedPoint = pointsToEarn,
+                EligibleSpend = request.FinalAmount,
+                SourceEventId = $"BILL-{request.BillId:N}",
+                PostedAt = now
+            });
 
             // Check Tier upgrade based on total spend
             var totalSpent = await loyalty.GetTotalSpentAsync(customer.CustomerId, ct) + request.FinalAmount;
@@ -501,20 +511,34 @@ public sealed class CustomerLoyaltyService(
             throw new CustomerException(400, "Số điểm tích lũy cần giữ phải lớn hơn 0.");
         }
 
-        var available = await loyalty.GetAvailablePointsAsync(request.CustomerId, ct);
-        if (available < request.Points)
-        {
-            throw new CustomerException(400, $"Không đủ điểm tích lũy. Điểm hiện có: {available}, điểm yêu cầu: {request.Points}.");
-        }
-
-        var policy = await loyalty.GetCurrentPolicyAsync(ct);
-        var moneyPerPoint = policy is { MoneyPerRedeemedPoint: > 0 } ? policy.MoneyPerRedeemedPoint : 100m;
-        var discount = request.Points * moneyPerPoint;
-
         return await transaction.ExecuteAsync(async () =>
         {
-            // Cancel existing reservation for same bill if any
+            await loyalty.LockBillAsync(request.BillId, ct);
+            await loyalty.LockCustomerAsync(request.CustomerId, ct);
+            if (await customers.GetByIdAsync(request.CustomerId, ct) is null)
+            {
+                throw new CustomerException(404, "Không tìm thấy khách hàng.");
+            }
+
+            var available = await loyalty.GetAvailablePointsAsync(request.CustomerId, ct);
             var existing = await loyalty.GetReservationByBillAsync(request.BillId, ct);
+            if (existing is not null && existing.CustomerId != request.CustomerId)
+            {
+                throw new CustomerException(409, "Hóa đơn đang giữ điểm của khách hàng khác.");
+            }
+
+            var existingPoints = existing is not null && existing.ExpiredAt > clock.GetUtcNow().UtcDateTime ? existing.Point : 0;
+            available += existingPoints;
+            if (available < request.Points)
+            {
+                throw new CustomerException(400, $"Không đủ điểm tích lũy. Điểm hiện có: {available}, điểm yêu cầu: {request.Points}.");
+            }
+
+            var policy = await loyalty.GetCurrentPolicyAsync(ct);
+            var moneyPerPoint = policy is { MoneyPerRedeemedPoint: > 0 } ? policy.MoneyPerRedeemedPoint : 100m;
+            var discount = request.Points * moneyPerPoint;
+
+            // Replace a reservation only after including its currently held points in availability.
             if (existing is not null)
             {
                 existing.Status = "Cancelled";
@@ -552,12 +576,14 @@ public sealed class CustomerLoyaltyService(
 
         await transaction.ExecuteAsync(async () =>
         {
+            await loyalty.LockBillAsync(billId, ct);
             var reservation = await loyalty.GetReservationByBillAsync(billId, ct);
             if (reservation is null || reservation.Status != "Pending")
             {
                 return true;
             }
 
+            await loyalty.LockCustomerAsync(reservation.CustomerId, ct);
             reservation.Status = "Committed";
             var existingRedeem = await loyalty.GetRedeemEntryByBillAsync(billId, ct);
             if (existingRedeem is not null)
@@ -606,9 +632,11 @@ public sealed class CustomerLoyaltyService(
 
         await transaction.ExecuteAsync(async () =>
         {
+            await loyalty.LockBillAsync(billId, ct);
             var reservation = await loyalty.GetReservationByBillAsync(billId, ct);
             if (reservation is not null && reservation.Status == "Pending")
             {
+                await loyalty.LockCustomerAsync(reservation.CustomerId, ct);
                 reservation.Status = "Cancelled";
             }
 
@@ -616,20 +644,15 @@ public sealed class CustomerLoyaltyService(
         }, ct);
     }
 
-    private static string NormalizePhoneNumber(string phone)
+    private async Task<Customer.DAL.Models.Customer?> FindPhone(string normalized, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(phone))
+        var matches = await customers.GetByPhonesAsync([normalized, normalized[1..]], ct);
+        if (matches.Count > 1)
         {
-            return string.Empty;
+            throw new CustomerException(409, "Số điện thoại đang có nhiều hồ sơ thành viên tại nhà hàng. Vui lòng liên hệ nhà hàng đối soát; hệ thống không tự gộp điểm.");
         }
 
-        var digits = Regex.Replace(phone, @"[^\d]", string.Empty);
-        if (digits.StartsWith("84") && digits.Length > 2)
-        {
-            digits = "0" + digits.Substring(2);
-        }
-
-        return digits;
+        return matches.SingleOrDefault();
     }
 
     private async Task<CustomerDTO> MapCustomerDTO(
@@ -646,7 +669,7 @@ public sealed class CustomerLoyaltyService(
         return new CustomerDTO
         {
             CustomerId = customer.CustomerId,
-            NormalizedPhone = customer.NormalizedPhone,
+            NormalizedPhone = CustomerPhoneNumber.TryNormalize(customer.NormalizedPhone, out var canonicalPhone) ? canonicalPhone : customer.NormalizedPhone,
             CustomerName = customer.CustomerName,
             LoyaltyTierId = customer.LoyaltyTierId,
             LoyaltyTierName = resolvedTier?.LoyaltyTierName ?? "Thành viên",

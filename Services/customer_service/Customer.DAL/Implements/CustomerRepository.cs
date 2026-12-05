@@ -53,6 +53,17 @@ public sealed class CustomerRepository(CustomerDbContext db) : ICustomerReposito
             ct);
     }
 
+    public Task<List<Models.Customer>> GetByPhonesAsync(string[] phones, CancellationToken ct)
+    {
+        return db.Customers.Include(customer => customer.LoyaltyTier)
+            .Where(customer => phones.Contains(customer.NormalizedPhone)).Take(2).ToListAsync(ct);
+    }
+
+    public Task LockPhoneAsync(string normalizedPhone, CancellationToken ct)
+    {
+        return CustomerWriteLock.Acquire(db, $"Phone:{db.CurrentRestaurantId}:{normalizedPhone}", ct);
+    }
+
     public void Create(Models.Customer customer)
     {
         db.Customers.Add(customer);

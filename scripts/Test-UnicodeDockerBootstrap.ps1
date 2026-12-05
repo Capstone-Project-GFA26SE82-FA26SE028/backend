@@ -167,6 +167,12 @@ try {
     Initialize $tag
     Write-Output 'PASS safe refusal and recovery after explicit custom-statistic removal'
 
+    Query 'BillingDb' "IF OBJECT_ID(N'dbo.LoyaltySettlementOutbox',N'U') IS NULL THROW 51000,'Loyalty outbox missing.',1; IF EXISTS(SELECT 1 FROM dbo.LoyaltySettlementOutbox) THROW 51000,'Historical loyalty work was invented.',1; DROP TABLE dbo.LoyaltySettlementOutbox;" | Out-Null
+    $loyaltyUpgrade = [IO.File]::ReadAllText((Join-Path $repo 'docker/sql/upgrades/BillingLoyaltySettlementOutbox.sql'), [Text.Encoding]::UTF8)
+    Query 'BillingDb' $loyaltyUpgrade | Out-Null
+    Query 'BillingDb' $loyaltyUpgrade | Out-Null
+    Query 'BillingDb' "IF OBJECT_ID(N'dbo.LoyaltySettlementOutbox',N'U') IS NULL OR COL_LENGTH(N'dbo.LoyaltySettlementOutbox',N'ClaimToken') IS NULL THROW 51000,'Loyalty upgrade failed.',1; IF EXISTS(SELECT 1 FROM dbo.LoyaltySettlementOutbox) THROW 51000,'Upgrade backfilled loyalty work.',1; PRINT 'PASS repeat loyalty outbox upgrade without historical backfill';" | Write-Output
+
     if ($VerifyEf) {
         $port = ((docker port $server 1433/tcp) -split ':')[-1].Trim()
         $previousConnection = $env:UNICODE_TEST_CONNECTION
@@ -174,6 +180,8 @@ try {
             $env:UNICODE_TEST_CONNECTION = "Server=127.0.0.1,$port;Database=master;User Id=sa;Password=$env:MSSQL_SA_PASSWORD;Encrypt=True;TrustServerCertificate=True"
             dotnet test (Join-Path $repo 'Tests/Foundation.Tests/Foundation.Tests.csproj') --configuration Release --filter 'FullyQualifiedName~UnicodePersistenceTests'
             Check 'EF Unicode metadata and real SQL parameter tests'
+            dotnet test (Join-Path $repo 'Tests/Customer.Tests/Customer.Tests.csproj') --configuration Release --filter 'FullyQualifiedName~LoyaltySqlServerTests'
+            Check 'Loyalty phone aliases and concurrent earn/reserve/commit on real SQL Server'
         }
         finally {
             $env:UNICODE_TEST_CONNECTION = $previousConnection
