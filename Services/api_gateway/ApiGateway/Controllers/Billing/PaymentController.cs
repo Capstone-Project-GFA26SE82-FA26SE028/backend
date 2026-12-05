@@ -56,6 +56,66 @@ public sealed class PaymentController(
         }, ct);
     }
 
+    [HttpGet]
+    [HttpGet("/api/restaurants/{restaurantId:guid}/payments")]
+    [ProducesResponseType(typeof(ResponseDTO<PaymentListPageDTO>), StatusCodes.Status200OK)]
+    public Task<IActionResult> GetAll([FromRoute] Guid? restaurantId, [FromQuery] PaymentListQueryDTO query, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var request = new PaymentListRequest
+            {
+                Page = query.Page,
+                PageSize = query.PageSize
+            };
+            var targetRestaurantId = restaurantId ?? query.RestaurantId;
+            if (targetRestaurantId.HasValue)
+            {
+                request.RestaurantId = targetRestaurantId.Value.ToString();
+            }
+            if (!string.IsNullOrWhiteSpace(query.Search))
+            {
+                request.Search = query.Search.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(query.Method))
+            {
+                request.MethodCode = query.Method.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(query.Status))
+            {
+                request.Status = query.Status.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(query.From))
+            {
+                request.From = query.From.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(query.To))
+            {
+                request.To = query.To.Trim();
+            }
+
+            var reply = await client.GetAllAsync(request, options);
+            return new PaymentListPageDTO
+            {
+                Items = reply.Items.Select(MapListItem).ToArray(),
+                TotalCount = reply.TotalCount,
+                Page = reply.Page,
+                PageSize = reply.PageSize,
+                Summary = reply.Summary is null
+                    ? new PaymentListSummaryDTO()
+                    : new PaymentListSummaryDTO
+                    {
+                        TotalPaidAmount = decimal.Parse(reply.Summary.TotalPaidAmount, CultureInfo.InvariantCulture),
+                        PaidCount = reply.Summary.PaidCount,
+                        CashPaidAmount = decimal.Parse(reply.Summary.CashPaidAmount, CultureInfo.InvariantCulture),
+                        BankTransferPaidAmount = decimal.Parse(reply.Summary.BankTransferPaidAmount, CultureInfo.InvariantCulture),
+                        PendingAmount = decimal.Parse(reply.Summary.PendingAmount, CultureInfo.InvariantCulture),
+                        PendingCount = reply.Summary.PendingCount
+                    }
+            };
+        }, ct);
+    }
+
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(ResponseDTO<PaymentDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> GetById(Guid id, CancellationToken ct)
@@ -64,6 +124,33 @@ public sealed class PaymentController(
         {
             PaymentId = id.ToString()
         }, options)), ct);
+    }
+
+    private static PaymentListItemDTO MapListItem(PaymentListItemInfo value)
+    {
+        return new PaymentListItemDTO
+        {
+            Id = Guid.Parse(value.Id),
+            BillId = value.HasBillId && Guid.TryParse(value.BillId, out var billId) ? billId : null,
+            BillNumber = value.HasBillNumber ? value.BillNumber : null,
+            RestaurantId = Guid.Parse(value.RestaurantId),
+            Channel = value.Channel,
+            TableLabel = value.TableLabel,
+            MethodCode = value.MethodCode,
+            Status = value.Status,
+            RawStatus = value.RawStatus,
+            Currency = value.Currency,
+            Amount = decimal.Parse(value.Amount, CultureInfo.InvariantCulture),
+            CreatedAt = DateTimeOffset.Parse(value.CreatedAt, CultureInfo.InvariantCulture),
+            PaidAt = value.HasPaidAt ? DateTimeOffset.Parse(value.PaidAt, CultureInfo.InvariantCulture) : null,
+            CashierUserRef = value.HasCashierUserRef && Guid.TryParse(value.CashierUserRef, out var cashierId) ? cashierId : null,
+            CashierName = value.HasCashierName ? value.CashierName : null,
+            ShiftLabel = value.HasShiftLabel ? value.ShiftLabel : null,
+            Reference = value.HasReference ? value.Reference : null,
+            CashReceived = value.HasCashReceived ? decimal.Parse(value.CashReceived, CultureInfo.InvariantCulture) : null,
+            ChangeAmount = value.HasChangeAmount ? decimal.Parse(value.ChangeAmount, CultureInfo.InvariantCulture) : null,
+            Note = value.HasNote ? value.Note : null
+        };
     }
 
     private static PaymentDTO Map(PaymentInfo value)

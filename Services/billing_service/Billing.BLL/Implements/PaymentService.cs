@@ -1,4 +1,5 @@
 using System.Data.SqlTypes;
+using System.Globalization;
 using Billing.BLL.Interfaces;
 using Billing.Common.Constants;
 using Billing.Common.DTOs;
@@ -9,6 +10,7 @@ using Billing.DAL.Models;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Shared.Common.Pagination;
 using Shared.Persistence.Interfaces;
 
 namespace Billing.BLL.Implements;
@@ -21,7 +23,10 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
     IVoucherRedemptionRepository? voucherRedemptions = null,
     ICustomerLoyaltyClient? loyaltyClient = null,
     IPayOsPaymentService? payOs = null, IPaymentMethodRepository? methods = null,
-    IPaidSessionClosureClient? closure = null, IPaymentCollectionRepository? collections = null) : IPaymentService
+    IPaidSessionClosureClient? closure = null, IPaymentCollectionRepository? collections = null,
+    IOnlinePaymentRepository? onlinePayments = null,
+    IBillingSessionDisplayClient? sessionDisplays = null,
+    IBillingStaffProfileClient? staffProfiles = null) : IPaymentService
 {
     internal const decimal MaximumMoney = 9999999999999999.99m;
 
@@ -392,6 +397,367 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
         }
 
         return Map(payment, checkout.CheckoutId);
+    }
+
+    public async Task<PaymentListPageDTO> GetAll(PaymentListQueryDTO query, CancellationToken ct)
+    {
+        var actor = await access.GetCurrentScopeAsync(query.RestaurantId, ct);
+        RequireRole(actor, false);
+        if (query is null
+            || !new PaginationRequest { Page = query.Page, PageSize = query.PageSize }.IsValid()
+            || query.RestaurantId == Guid.Empty
+            || query.Search?.Length > 100
+            || query.Search?.Any(char.IsControl) == true)
+        {
+            throw new BillingException(400, "Vui lòng cung cấp thông tin phân trang và tìm kiếm thanh toán hợp lệ.");
+        }
+
+        if (!actor.IsAdministrator && actor.RestaurantIds.Count == 0)
+        {
+            throw new BillingException(403, "Yêu cầu được phân công vào nhà hàng đang hoạt động.");
+        }
+
+        if (query.RestaurantId.HasValue)
+        {
+            RequireBranch(actor, query.RestaurantId.Value);
+        }
+
+        DateOnly? fromDate = null;
+        if (!string.IsNullOrWhiteSpace(query.From))
+        {
+            if (!DateOnly.TryParseExact(query.From.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedFrom))
+            {
+                throw new BillingException(400, "Ngày bắt đầu phải theo định dạng yyyy-MM-dd.");
+            }
+            fromDate = parsedFrom;
+        }
+
+        DateOnly? toDate = null;
+        if (!string.IsNullOrWhiteSpace(query.To))
+        {
+            if (!DateOnly.TryParseExact(query.To.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTo))
+            {
+                throw new BillingException(400, "Ngày kết thúc phải theo định dạng yyyy-MM-dd.");
+            }
+            toDate = parsedTo;
+        }
+
+        if (fromDate.HasValue && toDate.HasValue && fromDate.Value > toDate.Value)
+        {
+            throw new BillingException(400, "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu.");
+        }
+
+        var allowedRestaurants = actor.IsAdministrator ? null : actor.RestaurantIds;
+        var dineInRows = await payments.GetRestaurantPaymentsAsync(allowedRestaurants, query.RestaurantId, ct);
+        var onlineRows = onlinePayments is null
+            ? []
+            : await onlinePayments.GetByRestaurantAsync(allowedRestaurants, query.RestaurantId, ct);
+
+        var sessionMap = await ResolveSessionDisplaysAsync(dineInRows, ct);
+        var staffMap = await ResolveStaffNamesAsync(dineInRows, ct);
+        var vietnamOffset = TimeSpan.FromHours(7);
+
+        var combined = new List<PaymentListItemDTO>(dineInRows.Count + onlineRows.Count);
+        foreach (var payment in dineInRows)
+        {
+            var cashierId = payment.ConfirmedByRef ?? payment.CashShift?.CashierUserRef;
+            var cashierName = cashierId.HasValue && staffMap.TryGetValue(cashierId.Value, out var name) ? name : null;
+            var sessionIds = payment.Bill.BillLines.Select(line => line.TableSessionRef).Where(id => id != Guid.Empty).Distinct().ToArray();
+            var tableCodes = sessionIds
+                .Where(sessionMap.ContainsKey)
+                .SelectMany(id => sessionMap[id].Tables)
+                .DistinctBy(t => t.TableId)
+                .Select(t => t.TableCode.StartsWith("Bàn", StringComparison.OrdinalIgnoreCase) ? t.TableCode : $"Bàn {t.TableCode}")
+                .ToArray();
+            var tableLabel = tableCodes.Length > 0 ? string.Join(", ", tableCodes) : "Tại bàn";
+            var createdAtUtc = payment.PaidAt
+                ?? payment.ExpiredAt?.AddMinutes(-15)
+                ?? payment.CashHandover?.CollectedAt
+                ?? payment.Bill.CreatedAt;
+
+            combined.Add(new PaymentListItemDTO
+            {
+                Id = payment.PaymentId,
+                BillId = payment.BillId,
+                BillNumber = payment.Bill.BillNumber,
+                RestaurantId = payment.Bill.RestaurantId,
+                Channel = "DineIn",
+                TableLabel = tableLabel,
+                MethodCode = payment.MethodCode,
+                Status = NormalizePaymentStatus(payment.Status),
+                RawStatus = payment.Status,
+                Currency = string.IsNullOrWhiteSpace(payment.Bill.Currency) ? "VND" : payment.Bill.Currency,
+                Amount = payment.Amount,
+                CreatedAt = new DateTimeOffset(DateTime.SpecifyKind(createdAtUtc, DateTimeKind.Utc)),
+                PaidAt = payment.PaidAt.HasValue
+                    ? new DateTimeOffset(DateTime.SpecifyKind(payment.PaidAt.Value, DateTimeKind.Utc))
+                    : null,
+                CashierUserRef = cashierId,
+                CashierName = cashierName,
+                ShiftLabel = FormatShiftLabel(payment.CashShift, vietnamOffset),
+                Reference = !string.IsNullOrWhiteSpace(payment.ProviderTransactionId)
+                    ? payment.ProviderTransactionId
+                    : !string.IsNullOrWhiteSpace(payment.ProviderOrderCode)
+                        ? payment.ProviderOrderCode
+                        : null,
+                CashReceived = payment.CashReceived,
+                ChangeAmount = payment.ChangeAmount,
+                Note = BuildDineInNote(payment)
+            });
+        }
+
+        foreach (var online in onlineRows)
+        {
+            var createdAtUtc = online.PaidAt ?? online.ExpiresAt.AddMinutes(-15);
+            combined.Add(new PaymentListItemDTO
+            {
+                Id = online.OrderId,
+                BillId = null,
+                BillNumber = $"PAYOS-{online.ProviderOrderCode}",
+                RestaurantId = online.RestaurantId,
+                Channel = "Takeaway",
+                TableLabel = "Mang đi",
+                MethodCode = PayOsStates.Method,
+                Status = NormalizePaymentStatus(online.Status),
+                RawStatus = online.Status,
+                Currency = "VND",
+                Amount = online.Amount,
+                CreatedAt = new DateTimeOffset(DateTime.SpecifyKind(createdAtUtc, DateTimeKind.Utc)),
+                PaidAt = online.PaidAt.HasValue
+                    ? new DateTimeOffset(DateTime.SpecifyKind(online.PaidAt.Value, DateTimeKind.Utc))
+                    : null,
+                CashierUserRef = null,
+                CashierName = null,
+                ShiftLabel = "Đơn mang đi PayOS",
+                Reference = !string.IsNullOrWhiteSpace(online.TransactionReference)
+                    ? online.TransactionReference
+                    : online.ProviderOrderCode.ToString(CultureInfo.InvariantCulture),
+                CashReceived = null,
+                ChangeAmount = null,
+                Note = BuildOnlineNote(online)
+            });
+        }
+
+        var search = query.Search?.Trim();
+        var methodFilter = query.MethodCode?.Trim();
+        var statusFilter = query.Status?.Trim();
+
+        var filtered = combined.Where(item =>
+        {
+            if (!string.IsNullOrWhiteSpace(methodFilter)
+                && !string.Equals(item.MethodCode, methodFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(statusFilter)
+                && !string.Equals(item.Status, statusFilter, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item.RawStatus, statusFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (fromDate.HasValue || toDate.HasValue)
+            {
+                var localDate = DateOnly.FromDateTime(item.CreatedAt.ToOffset(vietnamOffset).DateTime);
+                if (fromDate.HasValue && localDate < fromDate.Value)
+                {
+                    return false;
+                }
+                if (toDate.HasValue && localDate > toDate.Value)
+                {
+                    return false;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var matched = item.Id.ToString().Contains(search, StringComparison.OrdinalIgnoreCase)
+                    || (item.BillNumber?.Contains(search, StringComparison.OrdinalIgnoreCase) == true)
+                    || item.TableLabel.Contains(search, StringComparison.OrdinalIgnoreCase)
+                    || (item.CashierName?.Contains(search, StringComparison.OrdinalIgnoreCase) == true)
+                    || (item.CashierUserRef?.ToString().Contains(search, StringComparison.OrdinalIgnoreCase) == true)
+                    || (item.Reference?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
+                if (!matched)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        })
+        .OrderByDescending(item => item.CreatedAt)
+        .ThenByDescending(item => item.Id)
+        .ToList();
+
+        var paidItems = filtered.Where(item => item.Status == PaymentStatuses.Paid).ToArray();
+        var pendingItems = filtered.Where(item => item.Status == PayOsStates.Pending).ToArray();
+
+        return new PaymentListPageDTO
+        {
+            Items = filtered.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToArray(),
+            TotalCount = filtered.Count,
+            Page = query.Page,
+            PageSize = query.PageSize,
+            Summary = new PaymentListSummaryDTO
+            {
+                TotalPaidAmount = paidItems.Sum(item => item.Amount),
+                PaidCount = paidItems.Length,
+                CashPaidAmount = paidItems.Where(item => string.Equals(item.MethodCode, settings.Value.MethodCode, StringComparison.OrdinalIgnoreCase)).Sum(item => item.Amount),
+                BankTransferPaidAmount = paidItems.Where(item => string.Equals(item.MethodCode, PayOsStates.Method, StringComparison.OrdinalIgnoreCase)).Sum(item => item.Amount),
+                PendingAmount = pendingItems.Sum(item => item.Amount),
+                PendingCount = pendingItems.Length
+            }
+        };
+    }
+
+    private async Task<Dictionary<Guid, BillingSessionDisplayDTO>> ResolveSessionDisplaysAsync(
+        IReadOnlyCollection<Payment> rows,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, BillingSessionDisplayDTO>();
+        if (sessionDisplays is null || rows.Count == 0)
+        {
+            return result;
+        }
+
+        foreach (var group in rows.GroupBy(payment => payment.Bill.RestaurantId))
+        {
+            var sessionIds = group.SelectMany(payment => payment.Bill.BillLines.Select(line => line.TableSessionRef))
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToArray();
+            if (sessionIds.Length == 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                var displays = await sessionDisplays.GetByIdsAsync(group.Key, sessionIds, ct);
+                foreach (var pair in displays)
+                {
+                    result[pair.Key] = pair.Value;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Table label enrichment is best-effort for historical payments.
+            }
+        }
+
+        return result;
+    }
+
+    private async Task<Dictionary<Guid, string>> ResolveStaffNamesAsync(
+        IReadOnlyCollection<Payment> rows,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, string>();
+        if (staffProfiles is null || rows.Count == 0)
+        {
+            return result;
+        }
+
+        foreach (var group in rows.GroupBy(payment => payment.Bill.RestaurantId))
+        {
+            var userIds = group.Select(payment => payment.ConfirmedByRef ?? payment.CashShift?.CashierUserRef ?? Guid.Empty)
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToArray();
+            if (userIds.Length == 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                var names = await staffProfiles.GetDisplayNamesAsync(group.Key, userIds, ct);
+                foreach (var pair in names)
+                {
+                    result[pair.Key] = pair.Value;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Cashier name enrichment is best-effort.
+            }
+        }
+
+        return result;
+    }
+
+    private static string NormalizePaymentStatus(string status)
+    {
+        return status switch
+        {
+            PaymentStatuses.Paid => PaymentStatuses.Paid,
+            PayOsStates.Pending or PayOsStates.Creating or PayOsStates.Unknown or PayOsStates.CancelRequested
+                or PayOsStates.ReviewRequired or CashHandoverStatuses.PendingPayment => PayOsStates.Pending,
+            "Failed" or "Expired" => "Failed",
+            "Cancelled" or "RefundPending" or "Refunded" => "Cancelled",
+            _ => PayOsStates.Pending
+        };
+    }
+
+    private static string? FormatShiftLabel(CashShift? shift, TimeSpan offset)
+    {
+        if (shift is null)
+        {
+            return null;
+        }
+
+        var opened = new DateTimeOffset(DateTime.SpecifyKind(shift.OpenedAt, DateTimeKind.Utc)).ToOffset(offset);
+        if (shift.ClosedAt.HasValue)
+        {
+            var closed = new DateTimeOffset(DateTime.SpecifyKind(shift.ClosedAt.Value, DateTimeKind.Utc)).ToOffset(offset);
+            return $"Ca {opened:HH:mm} – {closed:HH:mm} ({opened:dd/MM})";
+        }
+
+        return $"Ca mở lúc {opened:HH:mm} ({opened:dd/MM})";
+    }
+
+    private static string? BuildDineInNote(Payment payment)
+    {
+        if (payment.Status == PayOsStates.ReviewRequired)
+        {
+            return "Giao dịch PayOS cần đối soát.";
+        }
+        if (payment.Status == "Expired")
+        {
+            return "Mã thanh toán PayOS đã hết hạn.";
+        }
+        if (payment.Status == "Cancelled")
+        {
+            return "Yêu cầu thanh toán đã được hủy.";
+        }
+        if (payment.Status == "Failed")
+        {
+            return "Giao dịch chưa được xác nhận thành công.";
+        }
+        if (payment.Status == CashHandoverStatuses.PendingPayment || payment.CashHandover?.Status == CashHandoverStatuses.Pending)
+        {
+            return "Phục vụ đã thu hộ tiền mặt, đang chờ thu ngân xác nhận.";
+        }
+        if (payment.Status is PayOsStates.Pending or PayOsStates.Creating or PayOsStates.Unknown or PayOsStates.CancelRequested)
+        {
+            return "Đang chờ khách hoàn tất chuyển khoản.";
+        }
+
+        return null;
+    }
+
+    private static string? BuildOnlineNote(OnlinePayment online)
+    {
+        return online.Status switch
+        {
+            "RefundPending" => string.IsNullOrWhiteSpace(online.RefundReason) ? "Đang chờ xác minh hoàn tiền." : $"Chờ hoàn tiền: {online.RefundReason}",
+            "Refunded" => string.IsNullOrWhiteSpace(online.RefundReason) ? "Đã hoàn tiền đơn mang đi." : $"Đã hoàn tiền: {online.RefundReason}",
+            "Cancelled" => "Yêu cầu thanh toán đã được hủy.",
+            "Failed" or "Expired" => "Giao dịch chưa được xác nhận thành công.",
+            "Pending" => "Đang chờ khách hoàn tất chuyển khoản.",
+            _ => null
+        };
     }
 
     private void RequireRole(BillingAccessScope actor, bool write)

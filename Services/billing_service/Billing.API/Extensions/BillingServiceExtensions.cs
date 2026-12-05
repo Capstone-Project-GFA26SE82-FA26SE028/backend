@@ -111,6 +111,15 @@ public static class BillingServiceExtensions
                 options.Address = customerUri;
             }
         });
+        services.AddGrpcClient<Backend.Contracts.Identity.UserGrpc.UserGrpcClient>(options =>
+        {
+            var identityAddress = configuration["GrpcServices:Identity"] ?? "https://localhost:5001";
+            if (Uri.TryCreate(identityAddress, UriKind.Absolute, out var identityUri))
+            {
+                options.Address = identityUri;
+            }
+        });
+        services.AddScoped<IBillingStaffProfileClient, IdentityStaffProfileClient>();
         services.AddScoped<ICustomerLoyaltyClient, CustomerLoyaltyClient>();
         services.AddScoped<IGuestFeedbackClient, GuestFeedbackClient>();
         services.AddScoped<IGuestReceiptService, GuestReceiptService>();

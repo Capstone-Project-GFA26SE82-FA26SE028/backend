@@ -67,7 +67,17 @@ public sealed class PaymentCollectionController(
     [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> CreatePayOs(Guid restaurantId, Guid id, [FromBody] CollectionPaymentDTO request, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.CreatePayOsAsync(PaymentBody(restaurantId, id, request), options)), ct);
+        return Execute(async options =>
+        {
+            var reply = await client.CreatePayOsAsync(PaymentBody(restaurantId, id, request), options);
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "billing",
+                "collection_payos_created",
+                ct,
+                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+            return Map(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/reconcile")]
@@ -91,7 +101,17 @@ public sealed class PaymentCollectionController(
     [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> CancelQr(Guid restaurantId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.CancelQrAsync(Id(restaurantId, id), options)), ct);
+        return Execute(async options =>
+        {
+            var reply = await client.CancelQrAsync(Id(restaurantId, id), options);
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "billing",
+                "collection_payos_cancelled",
+                ct,
+                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+            return Map(reply);
+        }, ct);
     }
 
     private CollectionPaymentCommand PaymentBody(Guid restaurantId, Guid id, CollectionPaymentDTO value)
