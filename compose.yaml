@@ -184,8 +184,8 @@ services:
       Notifications__GatewayUrl: http://gateway:5000
       GrpcServices__Identity: http://identity:5001
       StaffProvisioning__ServiceKey: ${STAFF_PROVISIONING_SERVICE_KEY:-${JWT_SECRET_KEY}}
-      PayOs__ReturnUrl: ${PAYOS_RETURN_URL:-https://api.dinelink.online/payment/success}
-      PayOs__CancelUrl: ${PAYOS_CANCEL_URL:-https://api.dinelink.online/payment/cancel}
+      PayOs__ReturnUrl: ${PAYOS_RETURN_URL:-https://dinelink.online/payment/success}
+      PayOs__CancelUrl: ${PAYOS_CANCEL_URL:-https://dinelink.online/payment/cancel}
       PaymentProviderConfiguration__WebhookBaseUrl: ${PAYOS_WEBHOOK_BASE_URL:-}
       PaymentProviderConfiguration__KeyDirectory: /app/App_Data/payment-keys
       Takeaway__ServiceKey: ${TAKEAWAY_SERVICE_KEY:-}

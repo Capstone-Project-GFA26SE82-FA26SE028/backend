@@ -230,7 +230,7 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
             ChecksumKey = "checksum-new"
         }, default);
         Assert.Equal(("client-new", "api-new", "checksum-new"), provider.Calls[1]);
-        Assert.Equal(("https://api.dinelink.online/payment/success", "https://api.dinelink.online/payment/cancel"),
+        Assert.Equal(("https://dinelink.online/payment/success", "https://dinelink.online/payment/cancel"),
             provider.RedirectUrls[1]);
         var saved = await db.PaymentProviderConfigs.SingleAsync();
         Assert.Equal("client-first", saved.ClientId);
@@ -254,8 +254,8 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
         using var runtimeDb = new BillingDbContext(options, scope);
         var settings = Runtime(runtimeDb, scope).Value;
 
-        Assert.Equal("https://api.dinelink.online/payment/success", settings.ReturnUrl);
-        Assert.Equal("https://api.dinelink.online/payment/cancel", settings.CancelUrl);
+        Assert.Equal("https://dinelink.online/payment/success", settings.ReturnUrl);
+        Assert.Equal("https://dinelink.online/payment/cancel", settings.CancelUrl);
     }
 
     [Theory]
@@ -451,8 +451,8 @@ public sealed class RestaurantPayOsConfigurationTests : IDisposable
             ClientId = "shared-client",
             ChecksumKey = "shared-checksum",
             Enabled = true,
-            ReturnUrl = "https://api.dinelink.online/payment/success",
-            CancelUrl = "https://api.dinelink.online/payment/cancel"
+            ReturnUrl = "https://dinelink.online/payment/success",
+            CancelUrl = "https://dinelink.online/payment/cancel"
         };
 
         public PayOsSettings Get(string? name)
