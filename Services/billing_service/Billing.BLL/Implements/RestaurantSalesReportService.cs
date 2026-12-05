@@ -12,7 +12,7 @@ using Microsoft.Extensions.Options;
 namespace Billing.BLL.Implements;
 
 public sealed class RestaurantSalesReportService(IRestaurantReportService periods,
-    IRestaurantReportRepository repository, IOptions<CashPaymentSettings> cash, IRestaurantReportOrderClient orderChannels) : IRestaurantSalesReportService
+    IRestaurantReportRepository repository, IOptions<CashPaymentSettings> cash, IRestaurantReportOrderClient orderChannels, IRestaurantReportItemsClient? historical = null) : IRestaurantSalesReportService
 {
     public async Task<RestaurantSalesReportDTO> GetSales(Guid restaurantId, ReportPeriodQueryDTO query, CancellationToken ct, SalesReportFilterDTO? filters = null)
     {
@@ -20,13 +20,24 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
         filters = ReportFilterRules.Normalize(filters, cash.Value.MethodCode);
         var source = await repository.GetSourceAsync(restaurantId, period.FromUtc.UtcDateTime, period.ToUtc.UtcDateTime, ct, filters);
         var warnings = new Dictionary<string, ReportWarningDTO>();
-        var refundsComplete = filters.Channel == "Takeaway" && source.MissingRefundTimes == 0;
-        if (filters.Channel != "Takeaway")
+        var recovered = await ReportSnapshotRecovery.LoadAsync(restaurantId,
+            source.Payments.SelectMany(payment => payment.Bill.BillLines)
+                .Concat(source.DineInRefunds.SelectMany(refund => refund.Payment.Bill.BillLines)), historical, ct);
+        Guid[]? OrderIds(Bill bill, IReadOnlySet<Guid>? selected = null)
+        {
+            return ReadOrderIds(bill, recovered, selected);
+        }
+
+        var refundsComplete = source.MissingRefundTimes == 0
+            && (filters.Channel == "Takeaway" || (source.RefundLedgerAvailable && source.UnverifiedDineInRefunds == 0));
+        if (filters.Channel != "Takeaway" && !source.RefundLedgerAvailable)
         {
             Warn(warnings, "DineInRefundsUnavailable", "Báo cáo hoàn tiền tại bàn chưa có đủ nguồn xác minh.");
         }
         var entries = new List<Entry>();
-        var ids = source.Payments.SelectMany(value => OrderIds(value.Bill) ?? []).Distinct().ToArray();
+        var ids = source.Payments.SelectMany(value => OrderIds(value.Bill) ?? [])
+            .Concat(source.DineInRefunds.SelectMany(value => OrderIds(value.Payment.Bill) ?? []))
+            .Distinct().ToArray();
         var channels = ids.Length == 0 ? new Dictionary<Guid, string>()
             : await orderChannels.GetChannelsAsync(restaurantId, ids, ct);
         var collectionsComplete = source.MissingPaymentTimes == 0;
@@ -160,6 +171,52 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
             }
         }
 
+        if (filters.Channel != "Takeaway")
+        {
+            var duplicatedRefunds = source.DineInRefunds
+                .GroupBy(value => (value.PaymentId, value.IdempotencyKey))
+                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+            foreach (var refund in source.DineInRefunds)
+            {
+                if (filters.Shift == "unassigned"
+                    || (filters.MethodCode != "all" && refund.Payment.MethodCode != filters.MethodCode))
+                {
+                    continue;
+                }
+
+                var movement = ReportRefundValidation.VerifiedCash(refund, restaurantId, cash.Value.MethodCode);
+                if (movement is null || duplicatedRefunds.Contains((refund.PaymentId, refund.IdempotencyKey)))
+                {
+                    refundsComplete = false;
+                    Warn(warnings, "UnverifiedRefundRecords", "Có hoàn tiền chưa đủ chứng cứ đối soát.");
+                    continue;
+                }
+
+                if ((filters.MethodCode != "all" && filters.MethodCode != cash.Value.MethodCode)
+                    || filters.Shift == "unassigned"
+                    || (Guid.TryParse(filters.Shift, out var refundShift) && movement.CashShiftId != refundShift))
+                {
+                    continue;
+                }
+
+                var revenue = ReportRefundValidation.DishRevenue(refund);
+                if (revenue is null)
+                {
+                    Warn(warnings, "RefundRevenueBreakdownUnavailable", "Hoàn tiền đã xác nhận nhưng chưa đủ chi tiết phân bổ doanh thu.");
+                }
+
+                entries.Add(new Entry(
+                    At: Utc(refund.CompletedAt!.Value),
+                    Refunded: refund.Amount,
+                    RefundRevenue: revenue ?? 0,
+                    RefundRevenueComplete: revenue.HasValue,
+                    OrderIds: [],
+                    Channel: ReportFilterRules.Channel(OrderIds(refund.Payment.Bill), channels),
+                    Method: cash.Value.MethodCode,
+                    ShiftId: movement.CashShiftId));
+            }
+        }
+
         if (entries.Any(value => value.Channel == "Unclassified"))
         {
             Warn(warnings, "OrderChannelUnavailable", "Thiếu nguồn kênh của một số hóa đơn; khoản thu giữ ở Unclassified, không suy đoán DineIn/Takeaway.");
@@ -228,12 +285,12 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
             new ReportAmountDTO(entries.Sum(value => value.Rounding), revenueComplete ? entries.Sum(value => value.Rounding) : null));
     }
 
-    private static Guid[]? OrderIds(Bill bill, IReadOnlySet<Guid>? selected = null)
+    private static Guid[]? ReadOrderIds(Bill bill, IReadOnlyDictionary<Guid, BillItemSnapshot> recovered, IReadOnlySet<Guid>? selected = null)
     {
         try
         {
             var lines = bill.BillLines.Where(value => value.Quantity > 0 && (selected is null || selected.Contains(value.BillLineId))).ToArray();
-            var ids = lines.Select(value => ReportSnapshotReader.Read(value.ItemSnapshot)?.OrderId ?? Guid.Empty).ToArray();
+            var ids = lines.Select(value => (recovered.GetValueOrDefault(value.BillLineId) ?? ReportSnapshotReader.Read(value.ItemSnapshot))?.OrderId ?? Guid.Empty).ToArray();
             return lines.Length > 0 && ids.All(value => value != Guid.Empty) ? ids : null;
         }
         catch (Exception error) when (error is JsonException or ArgumentException)

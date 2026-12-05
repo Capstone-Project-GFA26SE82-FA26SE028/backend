@@ -13,6 +13,60 @@ namespace Billing.Tests;
 
 public sealed class RestaurantDishReportServiceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingSnapshotRecoversOnlyWhenHistoricalPriceMatches(bool wrongPrice)
+    {
+        var fixture = new Fixture();
+        fixture.RecoveryAvailable = true;
+        fixture.Line.ItemSnapshot = "{}";
+        var before = fixture.Line.ItemSnapshot;
+        if (wrongPrice)
+        {
+            fixture.Line.UnitPriceSnapshot += 1;
+        }
+
+        var result = await fixture.Get();
+        if (wrongPrice)
+        {
+            Assert.False(result.QuantityComplete);
+        }
+        else
+        {
+            Assert.Equal(fixture.ItemId, Assert.Single(result.Items).ItemId);
+            Assert.Equal("Bún bò", Assert.Single(Assert.Single(result.Items).Names));
+        }
+
+        Assert.Equal(before, fixture.Line.ItemSnapshot);
+    }
+
+    [Fact]
+    public async Task CostPendingBeforeCookingIsDistinctFromMissingHistoricalCost()
+    {
+        var fixture = new Fixture();
+        fixture.Line.CogsSnapshot = null;
+        var order = fixture.Orders[fixture.OrderId];
+        fixture.Orders[fixture.OrderId] = order with
+        {
+            Items = order.Items.Select(item => item with
+            {
+                CookingStarted = false
+            }).ToArray()
+        };
+        var pending = await fixture.Get();
+        Assert.Equal("PendingCooking", Assert.Single(pending.Items).CostState);
+        Assert.Null(Assert.Single(pending.Items).Cost.Amount);
+        fixture.Orders[fixture.OrderId] = order with
+        {
+            Items = order.Items.Select(item => item with
+            {
+                CookingStarted = true
+            }).ToArray()
+        };
+        Assert.Equal("Incomplete", Assert.Single((await fixture.Get()).Items).CostState);
+    }
+
     [Fact]
     public async Task TakeawayFinancialSnapshotSeparatesTaxFromOriginalItemPrices()
     {
@@ -598,6 +652,7 @@ public sealed class RestaurantDishReportServiceTests
         public Payment Payment { get; }
         public BillLine Line => Payment.Bill.BillLines.First();
         public bool Denied { get; set; }
+        public bool RecoveryAvailable { get; set; }
         private readonly BillOptionSnapshot _option = new()
         {
             OptionId = Guid.NewGuid(),
@@ -673,6 +728,14 @@ public sealed class RestaurantDishReportServiceTests
         public Task<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>> GetItemsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
         {
             return Task.FromResult<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>>(Orders);
+        }
+
+        public Task<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>> GetItemsByLinesAsync(Guid restaurantId, Guid[] lineIds, CancellationToken ct)
+        {
+            Assert.Equal(RestaurantId, restaurantId);
+            return Task.FromResult<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>>(Orders
+                .Where(order => RecoveryAvailable && order.Value.Items.Any(item => lineIds.Contains(item.OrderItemId)))
+                .ToDictionary(order => order.Key, order => order.Value));
         }
 
         public Task<RestaurantDishReportDTO> Get(Guid? itemId = null, string channel = "all")

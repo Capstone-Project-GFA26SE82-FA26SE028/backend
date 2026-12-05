@@ -9,7 +9,7 @@ internal static class ReportPaymentValidation
     {
         if (payment.CollectionAllocation is not null)
         {
-            return CollectionPaymentVerification.IsVerified(payment, cashMethod);
+            return CollectionPaymentVerification.IsVerified(payment, cashMethod, ignoreRefundMovements: true);
         }
 
         var bill = payment.Bill;
@@ -24,7 +24,7 @@ internal static class ReportPaymentValidation
         if (payment.MethodCode == cashMethod)
         {
             var handover = payment.CashHandover;
-            var sale = payment.CashMovements;
+            var sale = payment.CashMovements.Where(value => value.Type != "Refund").ToArray();
             return payment.VerificationSource == PaymentStatuses.CashierVerification
                 && payment.ConfirmedByRef is Guid cashier && cashier != Guid.Empty
                 && payment.CashReceived is decimal received && payment.ChangeAmount is decimal change
@@ -32,11 +32,11 @@ internal static class ReportPaymentValidation
                 && payment.ProviderPaymentLinkId is null && payment.ProviderTransactionId is null && payment.ProviderOrderCode is null
                 && ((handover is null && payment.CashShift is not null
                     && payment.CashShift.CashShiftId == payment.CashShiftId && payment.CashShift.CashierUserRef == cashier
-                    && payment.CashMovements.Count == 1 && payment.CashMovements.First().PostedAt == payment.PaidAt)
+                    && sale.Length == 1 && sale[0].PostedAt == payment.PaidAt)
                     || (handover is not null && handover.Status == "Confirmed" && handover.WaiterUserRef != Guid.Empty
                     && handover.CashierUserRef == cashier && handover.ConfirmedAt == payment.PaidAt
                     && handover.ConfirmedAmount == received))
-                && sale.Count == 1 && sale.Single().Type == PaymentStatuses.SaleMovement
+                && sale.Length == 1 && sale.Single().Type == PaymentStatuses.SaleMovement
                 && sale.Single().SignedAmount == payment.Amount && sale.Single().CashShiftId == payment.CashShiftId;
         }
 

@@ -11,6 +11,52 @@ namespace Billing.Tests;
 public sealed class RestaurantReportItemsClientTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HistoricalLineLookupRequiresARequestedLineAndMatchingRestaurant(bool foreignLine)
+    {
+        var restaurant = Guid.NewGuid();
+        var line = Guid.NewGuid();
+        var order = Guid.NewGuid();
+        var transport = new Transport((request, options) =>
+        {
+            Assert.Equal(restaurant.ToString(), request.RestaurantId);
+            Assert.Equal(line.ToString(), Assert.Single(request.OrderIds));
+            Assert.Equal("Bearer test", options.Headers!.Single(value => value.Key == "authorization").Value);
+            var reply = new ReportOrdersReply
+            {
+                RestaurantId = restaurant.ToString()
+            };
+            var snapshot = new ReportOrderSnapshotInfo
+            {
+                OrderId = order.ToString(),
+                Channel = "DineIn"
+            };
+            snapshot.Items.Add(new ReportOrderItemInfo
+            {
+                OrderItemId = (foreignLine ? Guid.NewGuid() : line).ToString(),
+                ItemId = Guid.NewGuid().ToString(),
+                Name = "Món lịch sử",
+                UnitPrice = "100",
+                Quantity = 1,
+                CookingStarted = false
+            });
+            reply.Items.Add(snapshot);
+            return reply;
+        });
+        var result = await Client(transport).GetItemsByLinesAsync(restaurant, [line], default);
+        if (foreignLine)
+        {
+            Assert.Empty(result);
+        }
+        else
+        {
+            Assert.Equal(order, Assert.Single(result).Key);
+            Assert.False(Assert.Single(result[order].Items).CookingStarted);
+        }
+    }
+
+    [Theory]
     [InlineData(StatusCode.Unavailable)]
     [InlineData(StatusCode.DeadlineExceeded)]
     [InlineData(StatusCode.Unimplemented)]
@@ -120,6 +166,16 @@ public sealed class RestaurantReportItemsClientTests
         : BillingOrderGrpc.BillingOrderGrpcClient
     {
         public int Calls { get; private set; }
+
+        public override AsyncUnaryCall<ReportOrdersReply> GetReportItemsByLinesAsync(OrderReportLineLookupRequest request, CallOptions options)
+        {
+            var mapped = new OrderReportChannelsRequest
+            {
+                RestaurantId = request.RestaurantId
+            };
+            mapped.OrderIds.AddRange(request.OrderItemIds);
+            return GetReportItemsAsync(mapped, options);
+        }
 
         public override AsyncUnaryCall<ReportOrdersReply> GetReportItemsAsync(OrderReportChannelsRequest request, CallOptions options)
         {

@@ -28,6 +28,7 @@ service BillingOrderGrpc {
   rpc GetForPaymentReview(BillingOrderRequest) returns (BillingOrderSnapshot);
   rpc GetReportChannels(OrderReportChannelsRequest) returns (OrderReportChannelsReply);
   rpc GetReportItems(OrderReportChannelsRequest) returns (ReportOrdersReply);
+  rpc GetReportItemsByLines(OrderReportLineLookupRequest) returns (ReportOrdersReply);
 }
 message BillingOrderRequest { string table_session_id = 1; }
 message BillingOrderSnapshot {
@@ -358,4 +359,7 @@ message ReportOrderItemInfo {
   string status = 7;
   repeated QuotedOptionInfo options = 8;
   optional string cogs_snapshot = 9;
+  optional bool cooking_started = 10;
 }
+
+message OrderReportLineLookupRequest { string restaurant_id = 1; repeated string order_item_ids = 2; }

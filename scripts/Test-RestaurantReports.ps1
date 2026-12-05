@@ -288,8 +288,10 @@ services:
         Assert-Amount $empty.totals.collections.amount 0 'Empty period contains collections.'
         Assert-Amount $empty.totals.paidOrders.count 0 'Empty period contains paid orders.'
         Assert-True (@($empty.groups).Count -eq 0 -and @($emptyDishes.items).Count -eq 0 -and [bool]$emptyDishes.quantityComplete) 'Empty period contains rows or false dish gap.'
-        Assert-True ($null -eq $empty.totals.refunds.amount -and $null -eq $empty.totals.netCollections.amount -and $null -eq $empty.totals.netDishRevenue.amount) 'Missing refund source treated as complete.'
-    } 'Partial' 'Collections/lists covered; full empty-period refund and net-profit totals unsupported, not zero-filled.'
+        Assert-Amount $empty.totals.refunds.amount 0 'Queried empty refund ledger must be zero.'
+        Assert-Amount $empty.totals.netCollections.amount 0 'Empty net collections must be zero.'
+        Assert-Amount $empty.totals.netDishRevenue.amount 0 'Empty net dish revenue must be zero.'
+    } 'Covered' 'Empty ledger, sales and dish period verified through real repositories.'
     Invoke-Case 'TC-WF05-04' {
         Assert-Amount $sales.totals.collections.amount $expected.collections 'Confirmed collections wrong; boundary or unverified attempts included.'
         Assert-Amount $sales.totals.paidOrders.count $expected.paidOrders 'Paid orders multiplied by lines.'
@@ -315,8 +317,31 @@ services:
         Assert-Amount $next.totals.collections.amount $expected.nextCollections 'End-boundary payment missing in adjacent period.'
         Assert-Amount $next.totals.refunds.knownAmount $expected.nextRefundsKnown 'Verified refund time wrong.'
         Assert-Amount $next.totals.netCollections.knownAmount $expected.nextNetCollectionsKnown 'Known net collections wrong.'
-        Assert-True ($null -eq $next.totals.netCollections.amount) 'Unknown dine-in refunds hidden.'
-    } 'Partial' 'Online refund covered; dine-in verification and refunded dish/VAT/fee breakdown unavailable.'
+        Assert-Amount $next.totals.netCollections.amount $expected.nextNetCollectionsKnown 'Verified refund net collections wrong.'
+        $null = Invoke-Sql BillingDb @"
+INSERT dbo.Refund(RefundId,PaymentId,Amount,Status,Reason,IdempotencyKey,CompletedAt,RestaurantId)
+VALUES('99000000-0000-0000-0000-000000000001','84000000-0000-0000-0000-000000000001',200,'Completed',N'Isolated refund','R6-CASH-REFUND','2026-11-26T04:00:00','$a');
+INSERT dbo.RefundLine(RefundLineId,BillLineId,RefundId,Amount,Quantity,RestaurantId)
+VALUES(NEWID(),'89000000-0000-0000-0000-000000000001','99000000-0000-0000-0000-000000000001',200,2,'$a');
+INSERT dbo.CashMovement(CashMovementId,CashShiftId,PaymentId,Type,SignedAmount,PostedAt,IdempotencyKey,RestaurantId)
+VALUES(NEWID(),'$shiftOne','84000000-0000-0000-0000-000000000001','Refund',-200,'2026-11-26T04:00:00','R6-CASH-REFUND','$a');
+"@
+        try {
+            Assert-Amount (Get-Report).totals.collections.amount $expected.collections 'Refund erased original cash collection.'
+            $cashRefund = Get-Report 'sales' '' $nextPeriod
+            Assert-Amount $cashRefund.totals.refunds.amount 250 'Cash refund ledger proof not included.'
+            Assert-Amount $cashRefund.totals.netCollections.amount -142 'Refund net period wrong.'
+            $null = Invoke-Sql BillingDb "UPDATE dbo.CashMovement SET IdempotencyKey='R6-WRONG-REFUND' WHERE IdempotencyKey='R6-CASH-REFUND';"
+            Assert-True ($null -eq (Get-Report 'sales' '' $nextPeriod).totals.refunds.amount) 'Unmatched refund proof accepted.'
+            $null = Invoke-Sql BillingDb "UPDATE dbo.CashMovement SET IdempotencyKey='R6-CASH-REFUND' WHERE IdempotencyKey='R6-WRONG-REFUND'; INSERT dbo.Refund(RefundId,PaymentId,Amount,Status,Reason,IdempotencyKey,CompletedAt,RestaurantId) VALUES('99000000-0000-0000-0000-000000000002','84000000-0000-0000-0000-000000000001',200,'Completed',N'Duplicate proof','R6-CASH-REFUND','2026-11-26T04:00:00','$a');"
+            $duplicateRefund = Get-Report 'sales' '' $nextPeriod
+            Assert-True ($null -eq $duplicateRefund.totals.refunds.amount) 'Duplicated refund proof presented as complete.'
+            Assert-Amount $duplicateRefund.totals.refunds.knownAmount 50 'One cash movement was counted twice.'
+        }
+        finally {
+            $null = Invoke-Sql BillingDb "DELETE dbo.RefundLine WHERE RefundId='99000000-0000-0000-0000-000000000001'; DELETE dbo.Refund WHERE RefundId IN ('99000000-0000-0000-0000-000000000001','99000000-0000-0000-0000-000000000002'); DELETE dbo.CashMovement WHERE IdempotencyKey IN ('R6-CASH-REFUND','R6-WRONG-REFUND');"
+        }
+    } 'Partial' 'Online and cash refund proofs covered; transfer-refund evidence and operational refund writer not exercised.'
     Invoke-Case 'TC-WF05-06' {
         $repeat = Get-Report
         Assert-True (($sales.totals | ConvertTo-Json -Depth 12 -Compress) -ceq ($repeat.totals | ConvertTo-Json -Depth 12 -Compress)) 'Repeated query changed totals.'
@@ -360,6 +385,13 @@ services:
         finally { $null = Invoke-Sql OrderingDb "UPDATE dbo.[Order] SET Status='Accepted' WHERE OrderId='85000000-0000-0000-0000-000000000005';" }
     }
     Invoke-Case 'TC-WF05-11' {
+        $null = Invoke-Sql BillingDb "UPDATE dbo.BillLine SET ItemSnapshot=JSON_MODIFY(ItemSnapshot,'$.OrderId','00000000-0000-0000-0000-000000000000') WHERE BillLineId='89000000-0000-0000-0000-000000000001';"
+        try {
+            $recovered = Get-Report
+            Assert-Amount $recovered.totals.paidOrders.count $expected.paidOrders 'Historical line could not recover its order.'
+            Assert-True ('MissingOrderSnapshot' -notin $recovered.warnings.code) 'Scoped historical recovery unavailable.'
+        }
+        finally { $null = Invoke-Sql BillingDb "UPDATE dbo.BillLine SET ItemSnapshot=JSON_MODIFY(ItemSnapshot,'$.OrderId','85000000-0000-0000-0000-000000000001') WHERE BillLineId='89000000-0000-0000-0000-000000000001';" }
         $null = Invoke-Sql OrderingDb "UPDATE dbo.OrderItem SET UnitPriceSnapshot=99999 WHERE OrderItemId='86000000-0000-0000-0000-000000000001';"
         try {
             $historical = (Get-Report 'dishes' "&itemId=$itemA").items[0]
@@ -375,7 +407,14 @@ services:
         Assert-Amount $main.cost.knownAmount $expected.mainItemKnownCost 'Historical total line cost multiplied.'
         Assert-Amount $main.grossProfit.knownAmount $expected.mainItemKnownProfit 'Known profit uses different row sets.'
         Assert-True ($null -eq $main.cost.amount -and $null -eq $main.grossProfit.amount) 'Missing cost treated as zero.'
-        Assert-True ('DishCostUnavailable' -in $dishes.warnings.code) 'Missing cost warning absent.'
+        Assert-True ($main.costState -eq 'PendingCooking') 'Uncooked item must wait for actual cost.'
+        $null = Invoke-Sql OrderingDb "UPDATE dbo.OrderItem SET Status='Ready' WHERE OrderItemId='86000000-0000-0000-0000-000000000003';"
+        try {
+            $missingCost = Get-Report 'dishes'
+            Assert-True ('DishCostUnavailable' -in $missingCost.warnings.code) 'Cooked item without cost must remain incomplete.'
+            Assert-True (($missingCost.items | Where-Object itemId -eq $itemA).costState -eq 'Incomplete') 'Missing actual cost was concealed.'
+        }
+        finally { $null = Invoke-Sql OrderingDb "UPDATE dbo.OrderItem SET Status='Pending' WHERE OrderItemId='86000000-0000-0000-0000-000000000003';" }
     } 'Partial' 'Historical costs are synthetic; no operational COGS writer.'
     Invoke-Case 'TC-WF05-13' {
         $main = $dishes.items | Where-Object itemId -eq $itemA

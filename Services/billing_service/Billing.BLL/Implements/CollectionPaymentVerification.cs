@@ -7,8 +7,9 @@ internal static class CollectionPaymentVerification
 {
     public const string Source = "CollectionVerified";
 
-    public static bool IsVerified(Payment payment, string cashMethod)
+    public static bool IsVerified(Payment payment, string cashMethod, bool ignoreRefundMovements = false)
     {
+        var movements = payment.CashMovements.Where(value => !ignoreRefundMovements || value.Type != "Refund").ToArray();
         var allocation = payment.CollectionAllocation;
         var collection = allocation?.Collection;
         var paid = collection?.Attempts.Where(value => value.Status == "Paid").ToArray();
@@ -35,16 +36,16 @@ internal static class CollectionPaymentVerification
             return attempt.VerificationSource == PaymentStatuses.CashierVerification && attempt.CreatedByRef.HasValue && attempt.CreatedByRef != Guid.Empty
                 && attempt.CashReceived >= attempt.Amount && attempt.ChangeAmount == attempt.CashReceived - attempt.Amount
                 && payment.ConfirmedByRef == attempt.CreatedByRef && payment.CashReceived == payment.Amount
-                && payment.ChangeAmount == 0 && payment.CashMovements.Count == 1
-                && payment.CashMovements.Single().Type == PaymentStatuses.SaleMovement
-                && payment.CashMovements.Single().SignedAmount == payment.Amount
-                && payment.CashMovements.Single().CashShiftId == payment.CashShiftId;
+                && payment.ChangeAmount == 0 && movements.Length == 1
+                && movements.Single().Type == PaymentStatuses.SaleMovement
+                && movements.Single().SignedAmount == payment.Amount
+                && movements.Single().CashShiftId == payment.CashShiftId;
         }
 
         return attempt.VerificationSource == PayOsStates.QueryVerified && payment.MethodCode == PayOsStates.Method && attempt.ProviderOrderCode > 0
             && !string.IsNullOrWhiteSpace(attempt.ProviderLinkId) && !string.IsNullOrWhiteSpace(attempt.ProviderTransactionId)
             && attempt.CashReceived is null && attempt.ChangeAmount is null
             && payment.ConfirmedByRef is null && payment.CashReceived is null && payment.ChangeAmount is null
-            && payment.CashMovements.Count == 0;
+            && movements.Length == 0;
     }
 }

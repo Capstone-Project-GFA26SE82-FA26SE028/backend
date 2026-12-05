@@ -9,4 +9,8 @@ public sealed record RestaurantReportSource(
     IReadOnlyList<OnlinePayment> OnlineRefunds,
     int MissingPaymentTimes,
     int MissingRefundTimes,
-    int UnverifiedDineInRefunds);
+    int UnverifiedDineInRefunds)
+{
+    public bool RefundLedgerAvailable { get; init; }
+    public IReadOnlyList<Refund> DineInRefunds { get; init; } = [];
+}

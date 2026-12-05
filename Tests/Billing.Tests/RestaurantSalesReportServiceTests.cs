@@ -14,6 +14,95 @@ namespace Billing.Tests;
 public sealed class RestaurantSalesReportServiceTests
 {
     [Fact]
+    public async Task QueriedEmptyRefundLedgerMakesZeroAndNetTotalsComplete()
+    {
+        var fixture = new Fixture();
+        fixture.Repository.HasLedger = true;
+        fixture.Repository.Payments.Add(PaidBill(fixture.RestaurantId, At(2)));
+        var result = await fixture.Get();
+        Assert.Equal(0m, result.Totals.Refunds.Amount);
+        Assert.Equal(108m, result.Totals.NetCollections.Amount);
+        Assert.Equal(100m, result.Totals.NetDishRevenue.Amount);
+        Assert.DoesNotContain(result.Warnings, value => value.Code == "DineInRefundsUnavailable");
+    }
+
+    [Fact]
+    public async Task CashRefundUsesItsOwnPeriodAndDoesNotEraseTheOriginalSale()
+    {
+        var fixture = new Fixture();
+        fixture.Repository.HasLedger = true;
+        var payment = PaidBill(fixture.RestaurantId, At(2));
+        payment.MethodCode = "Cash";
+        payment.ProviderTransactionId = null!;
+        payment.ProviderPaymentLinkId = null!;
+        payment.ProviderOrderCode = null!;
+        payment.VerificationSource = "Cashier";
+        payment.ConfirmedByRef = Guid.NewGuid();
+        payment.CashReceived = 108;
+        payment.ChangeAmount = 0;
+        var shift = new CashShift
+        {
+            CashShiftId = payment.CashShiftId,
+            CashierUserRef = payment.ConfirmedByRef.Value,
+            CashRegister = new CashRegister
+            {
+                RestaurantId = fixture.RestaurantId
+            }
+        };
+        payment.CashShift = shift;
+        payment.CashMovements.Add(new CashMovement
+        {
+            Type = "Sale",
+            PaymentId = payment.PaymentId,
+            SignedAmount = 108,
+            CashShiftId = payment.CashShiftId,
+            PostedAt = payment.PaidAt!.Value
+        });
+        var refund = new Refund
+        {
+            RefundId = Guid.NewGuid(),
+            PaymentId = payment.PaymentId,
+            Payment = payment,
+            Status = "Completed",
+            Amount = 108,
+            IdempotencyKey = "refund-proof",
+            CompletedAt = At(2).AddDays(1)
+        };
+        refund.RefundLines.Add(new RefundLine
+        {
+            BillLineId = payment.Bill.BillLines.Single().BillLineId,
+            Amount = 108,
+            Quantity = 1
+        });
+        var movement = new CashMovement
+        {
+            Type = "Refund",
+            PaymentId = payment.PaymentId,
+            CashShiftId = shift.CashShiftId,
+            CashShift = shift,
+            PostedAt = refund.CompletedAt.Value,
+            IdempotencyKey = refund.IdempotencyKey,
+            SignedAmount = -108
+        };
+        payment.CashMovements.Add(movement);
+        fixture.Repository.Payments.Add(payment);
+        fixture.Repository.Refunds.Add(refund);
+        Assert.Equal(108m, (await fixture.Get()).Totals.Collections.Amount);
+        var result = await fixture.Get(from: "2026-11-26", to: "2026-11-26");
+        Assert.Equal(108m, result.Totals.Refunds.Amount);
+        Assert.Equal(-108m, result.Totals.NetCollections.Amount);
+        Assert.Equal(-100m, result.Totals.NetDishRevenue.Amount);
+        Assert.Equal(0, result.Totals.PaidOrders.Count);
+        movement.IdempotencyKey = "wrong-proof";
+        Assert.Null((await fixture.Get(from: "2026-11-26", to: "2026-11-26")).Totals.Refunds.Amount);
+        movement.IdempotencyKey = refund.IdempotencyKey;
+        fixture.Repository.Refunds.Add(refund);
+        var duplicated = await fixture.Get(from: "2026-11-26", to: "2026-11-26");
+        Assert.Null(duplicated.Totals.Refunds.Amount);
+        Assert.Equal(0m, duplicated.Totals.Refunds.KnownAmount);
+    }
+
+    [Fact]
     public async Task VerifiedTakeawayRefundUsesSavedBreakdownAndItsOwnPeriod()
     {
         var fixture = new Fixture();
@@ -685,6 +774,8 @@ public sealed class RestaurantSalesReportServiceTests
     {
         public List<Payment> Payments { get; } = [];
         public List<OnlinePayment> Online { get; } = [];
+        public bool HasLedger { get; set; }
+        public List<Refund> Refunds { get; } = [];
         public int Calls { get; private set; }
 
         public Task<RestaurantReportSource> GetSourceAsync(Guid restaurantId, DateTime fromUtc, DateTime toUtc, CancellationToken ct, SalesReportFilterDTO? filters = null)
@@ -693,7 +784,11 @@ public sealed class RestaurantSalesReportServiceTests
             return Task.FromResult(new RestaurantReportSource(
                 Payments.Where(value => value.PaidAt >= fromUtc && value.PaidAt < toUtc).ToArray(),
                 Online.Where(value => value.PaidAt >= fromUtc && value.PaidAt < toUtc).ToArray(),
-                Online.Where(value => value.RefundedAt >= fromUtc && value.RefundedAt < toUtc).ToArray(), 0, 0, 0));
+                Online.Where(value => value.RefundedAt >= fromUtc && value.RefundedAt < toUtc).ToArray(), 0, 0, 0)
+            {
+                RefundLedgerAvailable = HasLedger,
+                DineInRefunds = Refunds.Where(value => value.CompletedAt >= fromUtc && value.CompletedAt < toUtc).ToArray()
+            });
         }
     }
 }

@@ -13,7 +13,17 @@ public sealed class RestaurantReportItemsClient(BillingOrderGrpc.BillingOrderGrp
     IHttpContextAccessor http, IOptions<RestaurantAccessSettings> settings,
     ILogger<RestaurantReportItemsClient> logger) : IRestaurantReportItemsClient
 {
-    public async Task<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>> GetItemsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
+    public Task<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>> GetItemsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct)
+    {
+        return Fetch(restaurantId, orderIds, false, ct);
+    }
+
+    public Task<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>> GetItemsByLinesAsync(Guid restaurantId, Guid[] lineIds, CancellationToken ct)
+    {
+        return Fetch(restaurantId, lineIds, true, ct);
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, ReportOrderSnapshotDTO>> Fetch(Guid restaurantId, Guid[] orderIds, bool byLines, CancellationToken ct)
     {
         var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(authorization))
@@ -34,10 +44,23 @@ public sealed class RestaurantReportItemsClient(BillingOrderGrpc.BillingOrderGrp
             ReportOrdersReply reply;
             try
             {
-                reply = await client.GetReportItemsAsync(request, new Metadata
+                var headers = new Metadata
                 {
                     { "authorization", authorization }
-                }, deadline: deadline, cancellationToken: ct);
+                };
+                if (byLines)
+                {
+                    var lookup = new OrderReportLineLookupRequest
+                    {
+                        RestaurantId = restaurantId.ToString()
+                    };
+                    lookup.OrderItemIds.AddRange(batch.Select(value => value.ToString()));
+                    reply = await client.GetReportItemsByLinesAsync(lookup, headers, deadline: deadline, cancellationToken: ct);
+                }
+                else
+                {
+                    reply = await client.GetReportItemsAsync(request, headers, deadline: deadline, cancellationToken: ct);
+                }
             }
             catch (RpcException error) when (error.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded
                 or StatusCode.Unimplemented or StatusCode.Internal or StatusCode.ResourceExhausted)
@@ -48,7 +71,9 @@ public sealed class RestaurantReportItemsClient(BillingOrderGrpc.BillingOrderGrp
             }
 
             if (!Guid.TryParse(reply.RestaurantId, out var owner) || owner != restaurantId
-                || reply.Items.Any(value => !Guid.TryParse(value.OrderId, out var id) || !batch.Contains(id))
+                || reply.Items.Any(value => !Guid.TryParse(value.OrderId, out var id)
+                    || (!byLines && !batch.Contains(id))
+                    || (byLines && !value.Items.Any(item => Guid.TryParse(item.OrderItemId, out var line) && batch.Contains(line))))
                 || reply.Items.GroupBy(value => Guid.Parse(value.OrderId)).Any(group => group.Count() > 1))
             {
                 logger.LogWarning("Invalid order item reporting response.");
@@ -70,13 +95,13 @@ public sealed class RestaurantReportItemsClient(BillingOrderGrpc.BillingOrderGrp
                             Quantity = option.Quantity,
                             ExtraPrice = decimal.Parse(option.ExtraPrice, CultureInfo.InvariantCulture)
                         }).ToArray(), item.HasCogsSnapshot
-                            ? decimal.Parse(item.CogsSnapshot, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) : null)).ToArray();
+                            ? decimal.Parse(item.CogsSnapshot, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) : null, item.HasCookingStarted ? item.CookingStarted : null)).ToArray();
                     if (items.Select(item => item.OrderItemId).Distinct().Count() != items.Length)
                     {
                         continue;
                     }
 
-                    result.Add(id, new ReportOrderSnapshotDTO(id, value.Channel, value.Status, items));
+                    result.TryAdd(id, new ReportOrderSnapshotDTO(id, value.Channel, value.Status, items));
                 }
                 catch (Exception error) when (error is FormatException or OverflowException)
                 {

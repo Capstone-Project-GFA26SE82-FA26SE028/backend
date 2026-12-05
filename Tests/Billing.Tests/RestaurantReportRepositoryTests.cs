@@ -8,6 +8,51 @@ namespace Billing.Tests;
 public sealed class RestaurantReportRepositoryTests
 {
     [Fact]
+    public async Task PendingRefundIsNotMoneyAndMissingEvidenceRespectsPaymentFilters()
+    {
+        await using var fixture = await CashPaymentServiceTests.Fixture.Create(withHandover: true);
+        await fixture.Pay(300);
+        var payment = await fixture.Db.Payments.SingleAsync();
+        var refund = new Refund
+        {
+            RefundId = Guid.NewGuid(),
+            PaymentId = payment.PaymentId,
+            Payment = payment,
+            Status = "Pending",
+            Amount = 10,
+            Reason = "Test refund",
+            IdempotencyKey = "test-pending-refund"
+        };
+        fixture.Db.Refunds.Add(refund);
+        await fixture.Db.SaveChangesAsync();
+        var repository = new RestaurantReportRepository(fixture.Db);
+        var from = payment.PaidAt!.Value;
+        var pending = await repository.GetSourceAsync(fixture.Bill.RestaurantId, from, from.AddDays(1), default);
+        Assert.Equal(0, pending.UnverifiedDineInRefunds);
+        Assert.Empty(pending.DineInRefunds);
+        refund.Status = "Completed";
+        await fixture.Db.SaveChangesAsync();
+        var incomplete = await repository.GetSourceAsync(fixture.Bill.RestaurantId, from, from.AddDays(1), default);
+        Assert.Equal(1, incomplete.UnverifiedDineInRefunds);
+        foreach (var filters in new[]
+        {
+            new SalesReportFilterDTO
+            {
+                MethodCode = "BankTransfer"
+            },
+            new SalesReportFilterDTO
+            {
+                Shift = "unassigned"
+            }
+        })
+        {
+            var unrelated = await repository.GetSourceAsync(fixture.Bill.RestaurantId, from, from.AddDays(1), default, filters);
+            Assert.Equal(0, unrelated.UnverifiedDineInRefunds);
+            Assert.Empty(unrelated.DineInRefunds);
+        }
+    }
+
+    [Fact]
     public async Task MissingTimeCountsRespectChannelMethodAndShiftFilters()
     {
         await using var fixture = await BillServiceTests.BillFixture.Create();
@@ -58,6 +103,9 @@ public sealed class RestaurantReportRepositoryTests
         var repository = new RestaurantReportRepository(fixture.Db);
         var included = await repository.GetSourceAsync(fixture.Bill.RestaurantId, instant, instant.AddSeconds(1), default);
         var payment = Assert.Single(included.Payments);
+        Assert.True(included.RefundLedgerAvailable);
+        Assert.Empty(included.DineInRefunds);
+        Assert.Equal(0, included.UnverifiedDineInRefunds);
         Assert.Single(payment.CashMovements);
         Assert.NotNull(payment.CashHandover);
         Assert.Single(payment.Bill.Payments);

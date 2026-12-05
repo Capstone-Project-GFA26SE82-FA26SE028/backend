@@ -1031,6 +1031,7 @@ message DishReportItemInfo {
   repeated DishReportPriceInfo prices = 9;
   ReportAmountInfo discounts = 10;
   optional string contribution_margin_percent = 11;
+  string cost_state = 12;
 }
 message DishReportReply {
   ReportPeriodReply period = 1;

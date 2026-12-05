@@ -16,7 +16,7 @@ public sealed class RestaurantReportController(RestaurantReportGrpc.RestaurantRe
     IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
 {
     [HttpGet("dishes")]
-    [EndpointDescription("Bảng món theo kỳ thanh toán, lượng hợp lệ sau hủy/từ chối, sắp giảm dần knownQuantity. itemId chỉ lọc bảng món, không đổi tổng thu/hoàn của API sales. CogsSnapshot là giá vốn tổng dòng. Trường null là thiếu dữ liệu, không phải 0. from/to cần offset; encode + thành %2B.")]
+    [EndpointDescription("Bảng món theo kỳ thanh toán, lượng hợp lệ sau hủy/từ chối, sắp giảm dần knownQuantity. itemId chỉ lọc bảng món, không đổi tổng thu/hoàn của API sales. CogsSnapshot là giá vốn tổng dòng. Trường null là thiếu dữ liệu, không phải 0. from/to nhận yyyy-MM-dd, dd/MM/yyyy theo múi giờ nhà hàng (to bao gồm hết ngày), hoặc ISO có offset; encode + thành %2B. costState phân biệt Complete, PendingCooking và Incomplete.")]
     [ProducesResponseType(typeof(ResponseDTO<RestaurantDishReportDTO>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ResponseDTO), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ResponseDTO), StatusCodes.Status401Unauthorized)]
@@ -65,7 +65,10 @@ public sealed class RestaurantReportController(RestaurantReportGrpc.RestaurantRe
                             Quantity = option.Quantity,
                             ExtraPrice = decimal.Parse(option.ExtraPrice, CultureInfo.InvariantCulture)
                         }).ToArray())).ToArray(), Map(item.Discounts), item.HasContributionMarginPercent
-                        ? decimal.Parse(item.ContributionMarginPercent, CultureInfo.InvariantCulture) : null)).ToArray(),
+                        ? decimal.Parse(item.ContributionMarginPercent, CultureInfo.InvariantCulture) : null)
+                    {
+                        CostState = item.CostState.Length == 0 ? (item.Cost.HasAmount ? "Complete" : "Incomplete") : item.CostState
+                    }).ToArray(),
                 reply.Warnings.Select(MapWarning).ToArray());
         }, ct);
     }
@@ -110,7 +113,7 @@ public sealed class RestaurantReportController(RestaurantReportGrpc.RestaurantRe
     }
 
     [HttpGet("period")]
-    [EndpointDescription("Cả from và to phải là ISO 8601 có Z/z hoặc offset. Khi viết query URL, encode dấu + thành %2B (ví dụ +07:00 thành %2B07:00), hoặc dùng UTC Z. Không gửi thời gian thiếu offset; máy chủ không tự sửa dấu cách thành dấu +.")]
+    [EndpointDescription("from/to nhận yyyy-MM-dd hoặc dd/MM/yyyy theo múi giờ nhà hàng; ngày to bao gồm hết ngày. Nếu gửi thời gian thì dùng ISO 8601 có Z/z hoặc offset. Khi viết query URL, encode dấu + thành %2B (ví dụ +07:00 thành %2B07:00), hoặc dùng UTC Z. Không gửi thời gian thiếu offset; máy chủ không tự sửa dấu cách thành dấu +.")]
     [ProducesResponseType(typeof(ResponseDTO<ReportPeriodDTO>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ResponseDTO), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ResponseDTO), StatusCodes.Status401Unauthorized)]

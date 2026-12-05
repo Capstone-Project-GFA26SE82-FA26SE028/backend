@@ -54,6 +54,23 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
         }
 
         var values = await service.GetReportItems(restaurantId, request.OrderIds.Select(Guid.Parse).ToArray(), context.CancellationToken);
+        return MapReports(restaurantId, values);
+    }
+
+    public override async Task<ReportOrdersReply> GetReportItemsByLines(OrderReportLineLookupRequest request, ServerCallContext context)
+    {
+        if (!Guid.TryParse(request.RestaurantId, out var restaurantId)
+            || request.OrderItemIds.Any(value => !Guid.TryParse(value, out _)))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã nhà hàng hoặc dòng món không hợp lệ."));
+        }
+
+        var values = await service.GetReportItemsByLines(restaurantId, request.OrderItemIds.Select(Guid.Parse).ToArray(), context.CancellationToken);
+        return MapReports(restaurantId, values);
+    }
+
+    private static ReportOrdersReply MapReports(Guid restaurantId, IReadOnlyList<OrderReportSnapshotDTO> values)
+    {
         var reply = new ReportOrdersReply
         {
             RestaurantId = restaurantId.ToString()
@@ -76,7 +93,8 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
                     UnitPrice = item.UnitPrice.ToString(CultureInfo.InvariantCulture),
                     Quantity = item.Quantity,
                     CancelledQuantity = item.CancelledQuantity,
-                    Status = item.Status
+                    Status = item.Status,
+                    CookingStarted = item.CookingStarted
                 };
                 if (item.CogsSnapshot.HasValue)
                 {
