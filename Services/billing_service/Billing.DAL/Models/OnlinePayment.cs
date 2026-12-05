@@ -7,6 +7,7 @@ public sealed class OnlinePayment
     public Guid CustomerUserId { get; set; }
     public long ProviderOrderCode { get; set; }
     public decimal Amount { get; set; }
+    public string? ReportSnapshot { get; set; }
     public string Status { get; set; } = "Pending";
     public string? LinkId { get; set; }
     public string? CheckoutUrl { get; set; }

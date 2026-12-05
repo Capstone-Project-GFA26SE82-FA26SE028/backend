@@ -257,6 +257,14 @@ services:
     $dishes = Get-Report 'dishes'
     Assert-True ($before -ceq (Get-FinancialFingerprint)) 'Initial report queries changed the fingerprinted source fields.'
     Invoke-Case 'TC-WF05-01' {
+        foreach ($range in @('from=2026-11-25&to=2026-11-25', 'from=25%2F11%2F2026&to=25%2F11%2F2026')) {
+            $simple = Get-Report 'sales' '' $range
+            Assert-Amount $simple.totals.collections.amount $expected.collections 'Simple restaurant-local dates changed collections.'
+            Assert-True ([DateTimeOffset]$simple.period.fromUtc -eq [DateTimeOffset]'2026-11-24T17:00:00Z' -and [DateTimeOffset]$simple.period.toUtc -eq [DateTimeOffset]'2026-11-25T17:00:00Z') 'Simple end date was not inclusive.'
+        }
+        $messages = @(@($sales.warnings) + @($dishes.warnings) | Select-Object -ExpandProperty message -Unique)
+        Assert-True ($messages.Count -le 4) 'Technical warning details were not grouped for the UI.'
+        Assert-True (@(@($sales.warnings) + @($dishes.warnings) | Where-Object { [string]::IsNullOrWhiteSpace($_.detail) }).Count -eq 0) 'Diagnostic warning detail was lost.'
         $normalizedPeriod = Invoke-Api "/api/restaurants/$a/reports/period?$period&groupBy=week&timeZone=UTC" $token
         Assert-True ($normalizedPeriod.timeZone -eq 'Asia/Ho_Chi_Minh' -and $normalizedPeriod.weekStartsOn -eq 'Monday') 'Period endpoint accepted client time zone or wrong week start.'
         foreach ($group in @('hour', 'day', 'week', 'month')) {
@@ -269,7 +277,7 @@ services:
         }
     }
     Invoke-Case 'TC-WF05-02' {
-        foreach ($range in @('from=2026-11-25&to=2026-11-26', 'from=2026-11-25T00:00:00Z&to=2026-11-25T00:00:00Z', 'from=2026-11-26T00:00:00Z&to=2026-11-25T00:00:00Z', "$period&groupBy=quarter")) {
+        foreach ($range in @('from=2026-11-25T00:00:00&to=2026-11-26T00:00:00', 'from=2026-11-25T00:00:00Z&to=2026-11-25T00:00:00Z', 'from=2026-11-26T00:00:00Z&to=2026-11-25T00:00:00Z', "$period&groupBy=quarter")) {
             $null = Invoke-Api "/api/restaurants/$a/reports/sales?$range" $token 400
         }
     }

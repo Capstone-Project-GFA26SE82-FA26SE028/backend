@@ -20,7 +20,11 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
         filters = ReportFilterRules.Normalize(filters, cash.Value.MethodCode);
         var source = await repository.GetSourceAsync(restaurantId, period.FromUtc.UtcDateTime, period.ToUtc.UtcDateTime, ct, filters);
         var warnings = new Dictionary<string, ReportWarningDTO>();
-        Warn(warnings, "DineInRefundsUnavailable", "Chưa có nguồn xác minh hoàn tiền tại bàn; tổng hoàn và thực thu ròng đầy đủ chưa xác định.");
+        var refundsComplete = filters.Channel == "Takeaway" && source.MissingRefundTimes == 0;
+        if (filters.Channel != "Takeaway")
+        {
+            Warn(warnings, "DineInRefundsUnavailable", "Báo cáo hoàn tiền tại bàn chưa có đủ nguồn xác minh.");
+        }
         var entries = new List<Entry>();
         var ids = source.Payments.SelectMany(value => OrderIds(value.Bill) ?? []).Distinct().ToArray();
         var channels = ids.Length == 0 ? new Dictionary<Guid, string>()
@@ -31,7 +35,7 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
             Warn(warnings, "MissingPaymentTime", "Có khoản thanh toán thiếu thời điểm xác nhận, chưa thể phân bổ vào kỳ.");
         }
 
-        if (source.MissingRefundTimes > 0 || source.UnverifiedDineInRefunds > 0)
+        if (source.MissingRefundTimes > 0 || (filters.Channel != "Takeaway" && source.UnverifiedDineInRefunds > 0))
         {
             Warn(warnings, "UnverifiedRefundRecords", "Có bản ghi hoàn tiền thiếu nguồn xác minh hoặc thời điểm hợp lệ; chưa tính vào số đã xác minh.");
         }
@@ -54,7 +58,10 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
 
             var allocation = payment.CollectionAllocation;
             var revenueComplete = BillReportValidation.RevenueMatches(payment.Bill);
-            var orders = OrderIds(payment.Bill, allocation?.Collection.SponsoredItems.Select(item => item.BillLineId).ToHashSet());
+            var selectedLines = allocation?.Collection.SponsoredItems
+                .Where(item => payment.Bill.BillLines.Any(line => line.BillLineId == item.BillLineId))
+                .Select(item => item.BillLineId).ToHashSet();
+            var orders = OrderIds(payment.Bill, selectedLines is { Count: > 0 } ? selectedLines : null);
             var settlingPaymentId = allocation is not null && payment.Bill.Status == "Paid"
                 ? payment.Bill.Payments
                     .Where(value => value.Status == "Paid" && value.PaidAt == payment.Bill.PaidAt)
@@ -97,7 +104,7 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
                 ShiftId: payment.CashShiftId));
         }
 
-        foreach (var payment in source.OnlineSales)
+        foreach (var payment in source.OnlineSales.Where(_ => filters.Channel is "all" or "Takeaway"))
         {
             if (!ReportPaymentValidation.OnlineSale(payment)
                 || duplicatedTransactions.Contains(payment.TransactionReference ?? string.Empty))
@@ -107,34 +114,50 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
                 continue;
             }
 
+            var financial = OnlineReportSnapshotDTO.Read(payment.ReportSnapshot, payment.OrderId, restaurantId, payment.Amount);
             entries.Add(new Entry(
                 At: Utc(payment.PaidAt!.Value),
                 Collected: payment.Amount,
-                RevenueComplete: false,
+                Revenue: financial is not null ? financial.SubTotal - financial.DiscountAmount : 0,
+                Discount: financial?.DiscountAmount ?? 0,
+                Vat: financial?.VatAmount ?? 0,
+                Service: financial?.ServiceAmount ?? 0,
+                Rounding: financial is not null ? payment.Amount - (financial.SubTotal - financial.DiscountAmount + financial.VatAmount + financial.ServiceAmount) : 0,
+                RevenueComplete: financial is not null,
                 OrderIds: [payment.OrderId],
                 Channel: "Takeaway",
                 Method: PayOsStates.Method,
                 IsOnline: true));
-            Warn(warnings, "TakeawayRevenueBreakdownUnavailable", "Thanh toán mang về chưa có snapshot tách tiền món, VAT, phí và giảm giá; chỉ ghi nhận tiền thu đã xác minh.");
+            if (financial is null)
+            {
+                Warn(warnings, "TakeawayRevenueBreakdownUnavailable", "Một số đơn mang về cũ chưa đủ chi tiết doanh thu. Số tiền đã thu vẫn được ghi nhận.");
+            }
         }
 
-        foreach (var payment in source.OnlineRefunds)
+        foreach (var payment in source.OnlineRefunds.Where(_ => filters.Channel is "all" or "Takeaway"))
         {
             if (!ReportPaymentValidation.OnlineRefund(payment))
             {
+                refundsComplete = false;
                 Warn(warnings, "UnverifiedRefundRecords", "Có bản ghi hoàn tiền thiếu nguồn xác minh hoặc thời điểm hợp lệ; chưa tính vào số đã xác minh.");
                 continue;
             }
 
+            var financial = OnlineReportSnapshotDTO.Read(payment.ReportSnapshot, payment.OrderId, restaurantId, payment.Amount);
             entries.Add(new Entry(
                 At: Utc(payment.RefundedAt!.Value),
                 Refunded: payment.Amount,
+                RefundRevenue: financial is not null ? financial.SubTotal - financial.DiscountAmount : 0,
+                RefundRevenueComplete: financial is not null,
                 RevenueComplete: false,
                 OrderIds: [],
                 Channel: "Takeaway",
                 Method: PayOsStates.Method,
                 IsOnline: true));
-            Warn(warnings, "RefundRevenueBreakdownUnavailable", "Đã xác minh tiền hoàn nhưng chưa có phần tiền món/VAT/phí được hoàn; chưa xác định doanh thu ròng đầy đủ.");
+            if (financial is null)
+            {
+                Warn(warnings, "RefundRevenueBreakdownUnavailable", "Một số giao dịch hoàn tiền cũ chưa có đủ chi tiết doanh thu.");
+            }
         }
 
         if (entries.Any(value => value.Channel == "Unclassified"))
@@ -147,6 +170,7 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
             if (entries.Any(value => value.Channel == "Unclassified") && filters.Channel != "Unclassified")
             {
                 collectionsComplete = false;
+                refundsComplete = false;
             }
 
             Warn(warnings, "ExclusiveChannelFilter", "Bộ lọc chỉ lấy đúng nhóm kênh được chọn; Mixed và Unclassified không thuộc DineIn/Takeaway thuần. Xem all để đối chiếu toàn bộ khoản thu.");
@@ -156,32 +180,32 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
         var zone = TimeZoneInfo.FindSystemTimeZoneById(period.TimeZone);
         var groups = entries.GroupBy(value => Key(value.At, zone, period.GroupBy))
             .OrderBy(group => group.Min(value => value.At))
-            .Select(group => new SalesReportGroupDTO(group.Key, Totals(group.ToArray(), collectionsComplete)))
+            .Select(group => new SalesReportGroupDTO(group.Key, Totals(group.ToArray(), collectionsComplete, refundsComplete)))
             .ToArray();
-        return new RestaurantSalesReportDTO(period, "VND", Totals(entries, collectionsComplete), groups,
+        return new RestaurantSalesReportDTO(period, "VND", Totals(entries, collectionsComplete, refundsComplete), groups,
             warnings.Values.OrderBy(value => value.Code, StringComparer.Ordinal).ToArray(),
-            ChannelBreakdown(entries, collectionsComplete),
-            Breakdown(entries, value => value.Method, collectionsComplete),
-            Breakdown(entries, value => value.ShiftId?.ToString() ?? "unassigned", collectionsComplete),
+            ChannelBreakdown(entries, collectionsComplete, refundsComplete),
+            Breakdown(entries, value => value.Method, collectionsComplete, refundsComplete),
+            Breakdown(entries, value => value.ShiftId?.ToString() ?? "unassigned", collectionsComplete, refundsComplete),
             filters);
     }
 
-    private static SalesReportGroupDTO[] ChannelBreakdown(IReadOnlyCollection<Entry> entries, bool collectionsComplete)
+    private static SalesReportGroupDTO[] ChannelBreakdown(IReadOnlyCollection<Entry> entries, bool collectionsComplete, bool refundsComplete)
     {
         var hasUnclassified = entries.Any(value => value.Channel == "Unclassified");
         return entries.GroupBy(value => value.Channel).OrderBy(group => group.Key, StringComparer.Ordinal)
             .Select(group => new SalesReportGroupDTO(group.Key,
-                Totals(group.ToArray(), collectionsComplete && (!hasUnclassified || group.Key == "Unclassified"))))
+                Totals(group.ToArray(), collectionsComplete && (!hasUnclassified || group.Key == "Unclassified"), refundsComplete)))
             .ToArray();
     }
 
-    private static SalesReportGroupDTO[] Breakdown(IEnumerable<Entry> entries, Func<Entry, string> key, bool complete)
+    private static SalesReportGroupDTO[] Breakdown(IEnumerable<Entry> entries, Func<Entry, string> key, bool complete, bool refundsComplete)
     {
         return entries.GroupBy(key).OrderBy(group => group.Key, StringComparer.Ordinal)
-            .Select(group => new SalesReportGroupDTO(group.Key, Totals(group.ToArray(), complete))).ToArray();
+            .Select(group => new SalesReportGroupDTO(group.Key, Totals(group.ToArray(), complete, refundsComplete))).ToArray();
     }
 
-    private static SalesReportTotalsDTO Totals(IReadOnlyCollection<Entry> entries, bool collectionsComplete)
+    private static SalesReportTotalsDTO Totals(IReadOnlyCollection<Entry> entries, bool collectionsComplete, bool refundsComplete)
     {
         var collections = entries.Sum(value => value.Collected);
         var refunds = entries.Sum(value => value.Refunded);
@@ -191,10 +215,12 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
         var orderCount = entries.SelectMany(value => (value.OrderIds ?? []).Select(id => (value.IsOnline, id))).Distinct().Count();
         return new SalesReportTotalsDTO(
             new ReportAmountDTO(collections, collectionsComplete ? collections : null),
-            new ReportAmountDTO(refunds, null),
-            new ReportAmountDTO(collections - refunds, null),
+            new ReportAmountDTO(refunds, refundsComplete ? refunds : null),
+            new ReportAmountDTO(collections - refunds, collectionsComplete && refundsComplete ? collections - refunds : null),
             new ReportAmountDTO(revenue, revenueComplete ? revenue : null),
-            new ReportAmountDTO(revenue, null),
+            new ReportAmountDTO(revenue - entries.Sum(value => value.RefundRevenue),
+                revenueComplete && refundsComplete && entries.All(value => value.RefundRevenueComplete)
+                    ? revenue - entries.Sum(value => value.RefundRevenue) : null),
             new ReportAmountDTO(entries.Sum(value => value.Discount), revenueComplete ? entries.Sum(value => value.Discount) : null),
             new ReportAmountDTO(entries.Sum(value => value.Vat), revenueComplete ? entries.Sum(value => value.Vat) : null),
             new ReportAmountDTO(entries.Sum(value => value.Service), revenueComplete ? entries.Sum(value => value.Service) : null),
@@ -207,7 +233,7 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
         try
         {
             var lines = bill.BillLines.Where(value => value.Quantity > 0 && (selected is null || selected.Contains(value.BillLineId))).ToArray();
-            var ids = lines.Select(value => JsonSerializer.Deserialize<BillItemSnapshot>(value.ItemSnapshot)?.OrderId ?? Guid.Empty).ToArray();
+            var ids = lines.Select(value => ReportSnapshotReader.Read(value.ItemSnapshot)?.OrderId ?? Guid.Empty).ToArray();
             return lines.Length > 0 && ids.All(value => value != Guid.Empty) ? ids : null;
         }
         catch (Exception error) when (error is JsonException or ArgumentException)
@@ -250,6 +276,7 @@ public sealed class RestaurantSalesReportService(IRestaurantReportService period
 
     private sealed record Entry(DateTimeOffset At, decimal Collected = 0, decimal Refunded = 0,
         decimal Revenue = 0, decimal Discount = 0, decimal Vat = 0, decimal Service = 0, decimal Rounding = 0,
+        decimal RefundRevenue = 0, bool RefundRevenueComplete = true,
         bool RevenueComplete = true, Guid[]? OrderIds = null,
         string Channel = "", string Method = "", Guid? ShiftId = null, bool IsOnline = false);
 }

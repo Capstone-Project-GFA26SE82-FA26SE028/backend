@@ -226,7 +226,8 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                 continue;
             }
 
-            if (!OriginalQuoteMatches(order, payment.Amount))
+            var financial = OnlineReportSnapshotDTO.Read(payment.ReportSnapshot, payment.OrderId, restaurantId, payment.Amount);
+            if (!OriginalQuoteMatches(order, financial?.SubTotal ?? payment.Amount))
             {
                 MarkGap();
                 Warn(warnings, "TakeawaySnapshotMismatch", "Tổng giá/option snapshot gốc không khớp số tiền thu theo luồng mang về hiện có; chưa tính món từ nguồn không nhất quán.");
@@ -254,8 +255,11 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                     var price = item.UnitPrice + item.Options.Sum(value => value.Quantity * value.ExtraPrice);
                     var cost = item.CogsSnapshot >= 0 ? item.CogsSnapshot : null;
                     rows.Add(new DishReportEntry(item.OrderItemId, item.ItemId, item.Name, quantity,
-                        price, item.Options, null, cost));
-                    Warn(warnings, "TakeawayDishFinancialsUnavailable", "Mang về chưa có snapshot phân bổ giảm giá; chưa xác định doanh thu sau giảm giá và lợi nhuận.");
+                        price, item.Options, financial?.DiscountAmount == 0 ? quantity.Value * price : null, cost));
+                    if (financial is null || financial.DiscountAmount != 0)
+                    {
+                        Warn(warnings, "TakeawayDishFinancialsUnavailable", "Một số đơn mang về cũ chưa đủ chi tiết giảm giá để tính lợi nhuận theo món.");
+                    }
                     if (!cost.HasValue)
                     {
                         Warn(warnings, "DishCostUnavailable", "Giá vốn tổng dòng thiếu hoặc số lượng đã thay đổi; không tự chia giá vốn hay lấy giá bán làm giá vốn.");
@@ -340,7 +344,7 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
     {
         try
         {
-            return JsonSerializer.Deserialize<BillItemSnapshot>(line.ItemSnapshot);
+            return ReportSnapshotReader.Read(line.ItemSnapshot);
         }
         catch (Exception error) when (error is JsonException or ArgumentException)
         {

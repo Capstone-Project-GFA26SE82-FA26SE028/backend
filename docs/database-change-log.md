@@ -947,3 +947,11 @@ Kết quả cuối: dotnet test Backend.sln -c Release --no-build --no-restore -
 - OrderingDb. Bổ sung vào `CancellationRequest` các cột `Source varchar(20) NOT NULL DEFAULT ('Customer')`, `DecidedAt datetime NULL`, `DecisionReason nvarchar(1000) NULL` và chỉ mục duy nhất `UX_CancellationRequest_PendingItem` cho yêu cầu Pending. Chuyển `Reason` cũ từ varchar sang nvarchar. Dữ liệu dài hơn 1.000 ký tự được giữ kiểu nvarchar(max) để tránh cắt nội dung. Script dừng nếu đã tồn tại nhiều yêu cầu Pending trên cùng một món.
 - OrderingDb tạo `TableTransfer` và RestaurantDb tạo `TableTransferSession` cùng hai chỉ mục tra cứu phiên nguồn và đích theo trạng thái, đúng schema tạo mới. RestaurantDb cũng tạo `StaffTransferReceipt` với khóa chính `StaffTransferReceiptId` và chạy lại script `NotificationOutbox.sql` có sẵn để tạo outbox cùng các chỉ mục. Các nâng cấp này dùng lại cấu trúc và quan hệ của schema hiện hành.
 - Docker chạy các script trước khi kiểm tra schema. Scripts thêm phần còn thiếu và có thể chạy lại trên database đã nâng cấp.
+
+
+## 2026-12-05 — Lưu dữ liệu tài chính mang về để báo cáo
+
+- Bổ sung `BillingDb.dbo.OnlinePayments.ReportSnapshot nvarchar(max) NULL`, không DEFAULT, không FK liên database. Dữ liệu cũ giữ NULL, không tự điền VAT/phí/giảm giá hoặc bằng chứng thanh toán.
+- Đồng bộ model EF Unicode, schema Docker, script nâng cấp lặp được `BillingOnlineReportSnapshot.sql`, danh sách init và hai file tương ứng trong repo Database-SQLServer. Script từ chối cột đã có sai kiểu/nullability, không xóa bảng/volume.
+- RPC nội bộ Ordering → Billing tự tạo và kiểm tra thông tin quote, không thêm đầu vào cho khách hàng. Seed có 12 dòng online được đối chiếu với tổng món/tùy chọn gốc trước khi bổ sung thông tin tài chính.
+- Test Unicode bootstrap xác minh schema mới, giữ cột khi chạy lặp, và nâng cấp từ database cũ chưa có cột mà không sửa tiền/ghi thông tin tài chính giả cho giao dịch cũ.

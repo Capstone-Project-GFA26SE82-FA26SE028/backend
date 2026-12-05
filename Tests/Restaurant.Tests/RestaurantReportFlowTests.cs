@@ -108,7 +108,7 @@ public sealed partial class GatewayFlowTests
         await using var gateway = ReportGatewayHost(billing);
         using var client = gateway.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
-        var url = $"/api/restaurants/{restaurant.RestaurantId}/reports/period?from=2026-11-25&to=2026-11-26";
+        var url = $"/api/restaurants/{restaurant.RestaurantId}/reports/period?from=2026-11-27&to=2026-11-25";
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(url)).StatusCode);
         using var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
         {

@@ -91,6 +91,7 @@ try {
     Start-Sql
     Initialize $tag
     Seed $tag
+    Query 'BillingDb' "IF COL_LENGTH(N'dbo.OnlinePayments', N'ReportSnapshot') IS NULL THROW 51000,'Online report snapshot column missing.',1; IF EXISTS(SELECT 1 FROM dbo.OnlinePayments WHERE ReportSnapshot IS NULL OR ISJSON(ReportSnapshot)<>1 OR TRY_CONVERT(decimal(18,2),JSON_VALUE(ReportSnapshot,'$.TotalAmount'))<>Amount) THROW 51000,'Online demo financial snapshot is missing or inconsistent.',1; PRINT 'PASS online report financial snapshots';" | Write-Output
     Query 'InventoryDb' "IF NOT EXISTS(SELECT 1 FROM dbo.Ingredient WHERE IngredientCode='RICE' AND IngredientName LIKE N'$riceNamePrefix') THROW 51000,'Fresh UTF-8/NVARCHAR seed lost Vietnamese.',1; PRINT 'PASS fresh Vietnamese seed';" | Write-Output
     Initialize $tag
     Write-Output 'PASS fresh bootstrap and repeat'
@@ -118,6 +119,7 @@ try {
     Start-Sql
     Initialize $legacyTag
     Seed $legacyTag
+    Query 'BillingDb' 'ALTER TABLE dbo.OnlinePayments DROP COLUMN ReportSnapshot;' | Out-Null
     Query 'InventoryDb' "IF EXISTS(SELECT 1 FROM dbo.Ingredient WHERE IngredientCode='RICE' AND IngredientName LIKE N'$riceNamePrefix') THROW 51000,'Legacy fixture did not reproduce ANSI loss.',1; PRINT 'PASS reproduced VARCHAR loss';" | Write-Output
     # Compare both the default fill factor and an explicitly configured value after upgrade.
     Query 'InventoryDb' 'CREATE INDEX IX_UnicodeTest_DefaultFillFactor ON dbo.Ingredient(IngredientName);' | Out-Null
@@ -133,6 +135,7 @@ try {
     }
     $oldValue = Query 'InventoryDb' "SET NOCOUNT ON; SELECT CONVERT(varchar(max),CONVERT(varbinary(max),CONVERT(nvarchar(max),IngredientName)),2) FROM dbo.Ingredient ORDER BY IngredientId;"
     Initialize $tag
+    Query 'BillingDb' "IF COL_LENGTH(N'dbo.OnlinePayments',N'ReportSnapshot') IS NULL THROW 51000,'Existing DB report snapshot upgrade missing.',1; IF EXISTS(SELECT 1 FROM dbo.OnlinePayments WHERE ReportSnapshot IS NOT NULL) THROW 51000,'Legacy financial data was invented during upgrade.',1; PRINT 'PASS nullable snapshot upgrade preserves legacy rows';" | Write-Output
     foreach ($database in $databases) {
         if ($indexes[$database] -ne (Query $database $indexSql) -or $rows[$database] -ne (Query $database $rowSql) -or $constraints[$database] -ne (Query $database $constraintsSql)) {
             throw "Index definitions or row counts changed in $database."

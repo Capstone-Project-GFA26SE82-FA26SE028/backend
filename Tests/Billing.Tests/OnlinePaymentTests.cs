@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Billing.BLL.Implements;
 using Billing.Common.DTOs;
 using Billing.Common.Exceptions;
@@ -10,6 +11,57 @@ namespace Billing.Tests;
 
 public sealed class OnlinePaymentTests
 {
+    [Fact]
+    public async Task ServerFinancialSnapshotIsDurableAndCannotChangeOnRetry()
+    {
+        await using var fixture = await PayOsPaymentServiceTests.Fixture.Create();
+        var db = fixture.Core.Db;
+        var service = new OnlinePaymentService(new OnlinePaymentRepository(db), new PaymentRepository(db),
+            new UnitOfWork<BillingDbContext>(db), fixture.Provider, fixture.Core.Core.Actor, TimeProvider.System);
+        var request = new OnlinePaymentCommand(Guid.NewGuid(), fixture.Core.Bill.RestaurantId, Guid.NewGuid(), 100000, "Create");
+        var snapshot = new OnlineReportSnapshotDTO(1, request.OrderId, request.RestaurantId, 100000, 0, 0, 0, 100000);
+        request = request with { ReportSnapshot = JsonSerializer.Serialize(snapshot) };
+        await service.Execute(request, default);
+        await service.Execute(request, default);
+        Assert.Equal(request.ReportSnapshot, (await db.OnlinePayments.AsNoTracking().SingleAsync()).ReportSnapshot);
+        Assert.Equal(1, fixture.Provider.CreateCalls);
+        var conflict = request with
+        {
+            ReportSnapshot = JsonSerializer.Serialize(snapshot with { SubTotal = 95000, ServiceAmount = 5000 })
+        };
+        var error = await Assert.ThrowsAsync<BillingException>(() => service.Execute(conflict, default));
+        Assert.Equal(409, error.StatusCode);
+        Assert.Equal(request.ReportSnapshot, (await db.OnlinePayments.AsNoTracking().SingleAsync()).ReportSnapshot);
+    }
+
+    [Fact]
+    public async Task MissingOrForeignFinancialFieldsDoNotBecomeZeroOrCrossRestaurantData()
+    {
+        await using var fixture = await PayOsPaymentServiceTests.Fixture.Create();
+        var db = fixture.Core.Db;
+        var service = new OnlinePaymentService(new OnlinePaymentRepository(db), new PaymentRepository(db),
+            new UnitOfWork<BillingDbContext>(db), fixture.Provider, fixture.Core.Core.Actor, TimeProvider.System);
+        var request = new OnlinePaymentCommand(Guid.NewGuid(), fixture.Core.Bill.RestaurantId, Guid.NewGuid(), 100000, "Create");
+        var snapshot = new OnlineReportSnapshotDTO(1, request.OrderId, Guid.NewGuid(), 100000, 0, 0, 0, 100000);
+        var error = await Assert.ThrowsAsync<BillingException>(() => service.Execute(request with
+        {
+            ReportSnapshot = JsonSerializer.Serialize(snapshot)
+        }, default));
+        Assert.Equal(400, error.StatusCode);
+        var incomplete = JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            request.OrderId,
+            request.RestaurantId,
+            SubTotal = 100000,
+            TotalAmount = 100000
+        });
+        error = await Assert.ThrowsAsync<BillingException>(() => service.Execute(request with { ReportSnapshot = incomplete }, default));
+        Assert.Equal(400, error.StatusCode);
+        Assert.Empty(await db.OnlinePayments.ToListAsync());
+        Assert.Equal(0, fixture.Provider.CreateCalls);
+    }
+
     [Fact]
     public async Task PaidStatusRequiresVerifiedExactAmountAndRepeatedWebhookSettlesOnce()
     {

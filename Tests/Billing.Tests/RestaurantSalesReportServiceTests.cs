@@ -14,6 +14,95 @@ namespace Billing.Tests;
 public sealed class RestaurantSalesReportServiceTests
 {
     [Fact]
+    public async Task VerifiedTakeawayRefundUsesSavedBreakdownAndItsOwnPeriod()
+    {
+        var fixture = new Fixture();
+        var payment = Online(fixture.RestaurantId, At(3));
+        payment.ReportSnapshot = JsonSerializer.Serialize(new OnlineReportSnapshotDTO(1, payment.OrderId,
+            fixture.RestaurantId, 50, 0, 0, 0, 50));
+        payment.Status = "Refunded";
+        payment.RefundedAt = At(3).AddDays(1);
+        payment.RefundVerifiedBy = Guid.NewGuid();
+        payment.RefundEvidence = "https://res.cloudinary.com/demo/image/upload/refund.png";
+        fixture.Repository.Online.Add(payment);
+        var sale = await fixture.Get(channel: "Takeaway");
+        Assert.Equal(50m, sale.Totals.NetCollections.Amount);
+        Assert.Equal(50m, sale.Totals.NetDishRevenue.Amount);
+        Assert.DoesNotContain(sale.Warnings, warning => warning.Code == "DineInRefundsUnavailable");
+        var refund = await fixture.Get(from: "2026-11-26T00:00:00+07:00", to: "2026-11-27T00:00:00+07:00", channel: "Takeaway");
+        Assert.Equal(-50m, refund.Totals.NetCollections.Amount);
+        Assert.Equal(-50m, refund.Totals.NetDishRevenue.Amount);
+        Assert.Equal(50m, refund.Totals.Refunds.Amount);
+        Assert.Equal(0, refund.Totals.PaidOrders.Count);
+    }
+
+    [Fact]
+    public async Task DirectCounterCashIsIncludedWithoutInventingAWaiterHandover()
+    {
+        var fixture = new Fixture();
+        var payment = PaidBill(fixture.RestaurantId, At(2));
+        payment.MethodCode = "Cash";
+        payment.ProviderTransactionId = null!;
+        payment.ProviderPaymentLinkId = null!;
+        payment.ProviderOrderCode = null!;
+        payment.VerificationSource = "Cashier";
+        payment.ConfirmedByRef = Guid.NewGuid();
+        payment.CashReceived = 200;
+        payment.ChangeAmount = 92;
+        payment.CashShift = new CashShift
+        {
+            CashShiftId = payment.CashShiftId,
+            CashierUserRef = payment.ConfirmedByRef.Value
+        };
+        payment.CashMovements.Add(new CashMovement
+        {
+            Type = "Sale",
+            SignedAmount = payment.Amount,
+            CashShiftId = payment.CashShiftId,
+            PostedAt = payment.PaidAt!.Value
+        });
+        fixture.Repository.Payments.Add(payment);
+        Assert.Equal(108m, (await fixture.Get()).Totals.Collections.Amount);
+        Assert.Null(payment.CashHandover);
+        payment.CashShift.CashierUserRef = Guid.NewGuid();
+        var invalid = await fixture.Get();
+        Assert.Null(invalid.Totals.Collections.Amount);
+        Assert.Equal(0m, invalid.Totals.Collections.KnownAmount);
+    }
+
+    [Fact]
+    public async Task CamelCaseHistoricalBillSnapshotDoesNotLoseItsOrderId()
+    {
+        var fixture = new Fixture();
+        var payment = PaidBill(fixture.RestaurantId, At(2));
+        payment.Bill.BillLines.Single().ItemSnapshot = JsonSerializer.Serialize(new
+        {
+            orderId = Guid.NewGuid()
+        });
+        fixture.Repository.Payments.Add(payment);
+        var result = await fixture.Get();
+        Assert.Equal(1, result.Totals.PaidOrders.Count);
+        Assert.DoesNotContain(result.Warnings, warning => warning.Code == "MissingOrderSnapshot");
+    }
+
+    [Fact]
+    public async Task AutomaticallySavedTakeawayBreakdownMakesRevenueComplete()
+    {
+        var fixture = new Fixture();
+        var payment = Online(fixture.RestaurantId, At(3));
+        payment.ReportSnapshot = JsonSerializer.Serialize(new OnlineReportSnapshotDTO(1, payment.OrderId,
+            fixture.RestaurantId, 50, 0, 0, 0, 50));
+        fixture.Repository.Online.Add(payment);
+        var result = await fixture.Get();
+        Assert.Equal(50m, result.Totals.DishRevenue.Amount);
+        Assert.Equal(0m, result.Totals.Vat.Amount);
+        Assert.Equal(0m, result.Totals.Discounts.Amount);
+        Assert.DoesNotContain(result.Warnings, warning => warning.Code == "TakeawayRevenueBreakdownUnavailable");
+        payment.ReportSnapshot = payment.ReportSnapshot.Replace("\"SubTotal\":50", "\"SubTotal\":60");
+        Assert.Null((await fixture.Get()).Totals.DishRevenue.Amount);
+    }
+
+    [Fact]
     public async Task BillLinesDoNotMultiplyCollectionsAndDiscountsVatFeesRemainSeparate()
     {
         var fixture = new Fixture();

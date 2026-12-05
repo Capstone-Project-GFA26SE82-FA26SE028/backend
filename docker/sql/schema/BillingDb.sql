@@ -159,6 +159,7 @@ CREATE TABLE dbo.[OnlinePayments]
     [CustomerUserId] uniqueidentifier NOT NULL,
     [ProviderOrderCode] bigint NOT NULL,
     [Amount] decimal(18,2) NOT NULL,
+    [ReportSnapshot] nvarchar(max) NULL,
     [Status] nvarchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [LinkId] nvarchar(100) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
     [CheckoutUrl] nvarchar(2048) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
