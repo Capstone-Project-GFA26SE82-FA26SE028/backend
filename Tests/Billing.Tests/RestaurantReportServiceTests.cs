@@ -25,6 +25,23 @@ public sealed class RestaurantReportServiceTests
         Assert.Equal("Monday", result.WeekStartsOn);
     }
 
+    [Theory]
+    [InlineData("2026-11-25", "2026-11-25")]
+    [InlineData("25/11/2026", "25/11/2026")]
+    public async Task SimpleDatesUseRestaurantZoneAndIncludeTheSelectedEndDate(string from, string to)
+    {
+        var context = new Context();
+        var result = await new RestaurantReportService(context).GetPeriod(context.RestaurantId,
+            new ReportPeriodQueryDTO
+            {
+                From = from,
+                To = to,
+                GroupBy = "day"
+            }, default);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-24T17:00:00Z"), result.FromUtc);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-25T17:00:00Z"), result.ToUtc);
+    }
+
     [Fact]
     public async Task ExplicitOffsetsDisambiguateRepeatedDaylightSavingHour()
     {
@@ -45,7 +62,6 @@ public sealed class RestaurantReportServiceTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    [InlineData("2026-11-25")]
     [InlineData("2026-11-25T00:00:00")]
     [InlineData("2026-13-25T00:00:00Z")]
     [InlineData("2026-11-25T00:00:00+99:00")]

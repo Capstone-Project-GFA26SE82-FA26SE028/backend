@@ -58,6 +58,14 @@ public sealed partial class GatewayFlowTests
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var result = json.RootElement.GetProperty("result");
         var totals = result.GetProperty("totals");
+        var warnings = result.GetProperty("warnings").EnumerateArray().ToArray();
+        Assert.Single(warnings.Select(value => value.GetProperty("message").GetString()).Distinct());
+        Assert.All(warnings, warning => Assert.False(string.IsNullOrWhiteSpace(warning.GetProperty("detail").GetString())));
+        using var simpleDates = await client.GetAsync($"/api/restaurants/{restaurant.RestaurantId}/reports/sales?from=25%2F11%2F2026&to=25%2F11%2F2026&groupBy=week");
+        Assert.Equal(HttpStatusCode.OK, simpleDates.StatusCode);
+        using var simpleJson = JsonDocument.Parse(await simpleDates.Content.ReadAsStringAsync());
+        Assert.Equal(result.GetProperty("period").GetRawText(), simpleJson.RootElement.GetProperty("result").GetProperty("period").GetRawText());
+
         Assert.Equal(158m, totals.GetProperty("collections").GetProperty("amount").GetDecimal());
         Assert.Equal(100m, totals.GetProperty("dishRevenue").GetProperty("knownAmount").GetDecimal());
         Assert.Equal(JsonValueKind.Null, totals.GetProperty("dishRevenue").GetProperty("amount").ValueKind);

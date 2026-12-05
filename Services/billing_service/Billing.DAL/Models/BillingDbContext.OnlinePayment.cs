@@ -21,6 +21,7 @@ public partial class BillingDbContext
             entity.HasIndex(value => value.TransactionReference).IsUnique().HasFilter("[TransactionReference] IS NOT NULL");
             entity.HasIndex(value => value.RefundReference).IsUnique().HasFilter("[RefundReference] IS NOT NULL");
             entity.Property(value => value.Amount).HasPrecision(18, 2);
+            entity.Property(value => value.ReportSnapshot).IsUnicode();
             entity.Property(value => value.Status).HasMaxLength(30);
             entity.Property(value => value.LinkId).HasMaxLength(100);
             entity.Property(value => value.CheckoutUrl).HasMaxLength(2048);

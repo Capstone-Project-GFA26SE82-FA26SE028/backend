@@ -29,9 +29,13 @@ internal static class ReportPaymentValidation
                 && payment.ConfirmedByRef is Guid cashier && cashier != Guid.Empty
                 && payment.CashReceived is decimal received && payment.ChangeAmount is decimal change
                 && received >= payment.Amount && change >= 0 && received - change == payment.Amount
-                && handover is not null && handover.Status == "Confirmed" && handover.WaiterUserRef != Guid.Empty
-                && handover.CashierUserRef == cashier && handover.ConfirmedAt == payment.PaidAt
-                && handover.ConfirmedAmount == received
+                && payment.ProviderPaymentLinkId is null && payment.ProviderTransactionId is null && payment.ProviderOrderCode is null
+                && ((handover is null && payment.CashShift is not null
+                    && payment.CashShift.CashShiftId == payment.CashShiftId && payment.CashShift.CashierUserRef == cashier
+                    && payment.CashMovements.Count == 1 && payment.CashMovements.First().PostedAt == payment.PaidAt)
+                    || (handover is not null && handover.Status == "Confirmed" && handover.WaiterUserRef != Guid.Empty
+                    && handover.CashierUserRef == cashier && handover.ConfirmedAt == payment.PaidAt
+                    && handover.ConfirmedAmount == received))
                 && sale.Count == 1 && sale.Single().Type == PaymentStatuses.SaleMovement
                 && sale.Single().SignedAmount == payment.Amount && sale.Single().CashShiftId == payment.CashShiftId;
         }

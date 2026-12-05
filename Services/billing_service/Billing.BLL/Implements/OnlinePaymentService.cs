@@ -27,6 +27,12 @@ public sealed class OnlinePaymentService(IOnlinePaymentRepository payments, IPay
                 throw new BillingException(400, "Số tiền thanh toán phải là số nguyên dương theo VND và không vượt quá 1 tỷ đồng.");
             }
 
+            if (!string.IsNullOrWhiteSpace(command.ReportSnapshot)
+                && OnlineReportSnapshotDTO.Read(command.ReportSnapshot, command.OrderId, command.RestaurantId, command.Amount) is null)
+            {
+                throw new BillingException(400, "Thông tin tổng tiền do dịch vụ đơn hàng gửi chưa nhất quán. Vui lòng thử lại.");
+            }
+
             await work.ExecuteInTransactionAsync(async () =>
             {
                 var previous = await payments.GetByIdAsync(command.OrderId, ct);
@@ -38,6 +44,7 @@ public sealed class OnlinePaymentService(IOnlinePaymentRepository payments, IPay
                         RestaurantId = command.RestaurantId,
                         CustomerUserId = command.CustomerUserId,
                         Amount = command.Amount,
+                        ReportSnapshot = string.IsNullOrWhiteSpace(command.ReportSnapshot) ? null : command.ReportSnapshot,
                         ProviderOrderCode = long.Parse(await codes.AllocateOrderCodeAsync(ct), CultureInfo.InvariantCulture),
                         ExpiresAt = clock.GetUtcNow().AddMinutes(15).UtcDateTime
                     });
@@ -45,6 +52,16 @@ public sealed class OnlinePaymentService(IOnlinePaymentRepository payments, IPay
                 else
                 {
                     Match(previous, command);
+                    if (previous.Status == "Pending" && previous.ReportSnapshot is null && !string.IsNullOrWhiteSpace(command.ReportSnapshot))
+                    {
+                        previous.ReportSnapshot = command.ReportSnapshot;
+                    }
+                    else if (previous.ReportSnapshot is not null && !string.IsNullOrWhiteSpace(command.ReportSnapshot)
+                        && OnlineReportSnapshotDTO.Read(previous.ReportSnapshot, previous.OrderId, previous.RestaurantId, previous.Amount)
+                            != OnlineReportSnapshotDTO.Read(command.ReportSnapshot, command.OrderId, command.RestaurantId, command.Amount))
+                    {
+                        throw new BillingException(409, "Thông tin giá của lần thử lại không khớp thanh toán đã lưu.");
+                    }
                 }
 
                 return true;

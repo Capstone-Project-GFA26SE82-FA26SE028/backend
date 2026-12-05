@@ -14,6 +14,25 @@ namespace Billing.Tests;
 public sealed class RestaurantDishReportServiceTests
 {
     [Fact]
+    public async Task TakeawayFinancialSnapshotSeparatesTaxFromOriginalItemPrices()
+    {
+        var fixture = new Fixture();
+        fixture.Repository.Payments.Clear();
+        var payment = RestaurantSalesReportServiceTests.Online(fixture.RestaurantId, RestaurantSalesReportServiceTests.At(3));
+        payment.OrderId = fixture.OrderId;
+        payment.Amount = 324;
+        payment.ReportSnapshot = JsonSerializer.Serialize(new OnlineReportSnapshotDTO(1, payment.OrderId,
+            fixture.RestaurantId, 300, 0, 24, 0, 324));
+        fixture.Repository.Online.Add(payment);
+        fixture.SetOrder(status: "Accepted", channel: "Takeaway");
+        var result = await fixture.Get();
+        var item = Assert.Single(result.Items);
+        Assert.Equal(2m, item.Quantity.Quantity);
+        Assert.Equal(200m, item.NetSales.Amount);
+        Assert.DoesNotContain(result.Warnings, warning => warning.Code is "TakeawaySnapshotMismatch" or "TakeawayDishFinancialsUnavailable");
+    }
+
+    [Fact]
     public async Task UsesRemainingQuantityWithoutSubtractingCancellationTwiceOrMultiplyingTotalLineCost()
     {
         var fixture = new Fixture();

@@ -37,6 +37,8 @@ public sealed class CollectionPaymentTests
         Assert.Equal(232, shiftPreview.SaleTotal);
         Assert.Equal("Paid", (await fixture.Db.Bills.SingleAsync()).Status);
         Assert.Null((await fixture.Db.BillCheckouts.SingleAsync()).ReleasedAt);
+        var sales = await Sales(fixture);
+        Assert.DoesNotContain(sales.Warnings, warning => warning.Code == "MissingOrderSnapshot");
 
         var verification = new PaymentSettlementService(new BillRepository(fixture.Db), new BillCheckoutRepository(fixture.Db),
             new PaymentRepository(fixture.Db), new UnitOfWork<BillingDbContext>(fixture.Db),

@@ -11,7 +11,10 @@ public sealed record ReportCountDTO(int KnownCount, int? Count)
     public bool IsComplete => Count.HasValue;
 }
 
-public sealed record ReportWarningDTO(string Code, string Message);
+public sealed record ReportWarningDTO(string Code, string Message)
+{
+    public string? Detail { get; init; }
+}
 
 public sealed record SalesReportTotalsDTO(
     ReportAmountDTO Collections,

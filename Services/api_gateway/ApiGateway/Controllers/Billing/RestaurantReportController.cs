@@ -66,7 +66,7 @@ public sealed class RestaurantReportController(RestaurantReportGrpc.RestaurantRe
                             ExtraPrice = decimal.Parse(option.ExtraPrice, CultureInfo.InvariantCulture)
                         }).ToArray())).ToArray(), Map(item.Discounts), item.HasContributionMarginPercent
                         ? decimal.Parse(item.ContributionMarginPercent, CultureInfo.InvariantCulture) : null)).ToArray(),
-                reply.Warnings.Select(value => new ReportWarningDTO(value.Code, value.Message)).ToArray());
+                reply.Warnings.Select(MapWarning).ToArray());
         }, ct);
     }
 
@@ -96,7 +96,7 @@ public sealed class RestaurantReportController(RestaurantReportGrpc.RestaurantRe
                 reply.Currency,
                 Map(reply.Totals),
                 reply.Groups.Select(value => new SalesReportGroupDTO(value.Key, Map(value.Totals))).ToArray(),
-                reply.Warnings.Select(value => new ReportWarningDTO(value.Code, value.Message)).ToArray(),
+                reply.Warnings.Select(MapWarning).ToArray(),
                 reply.Channels.Select(MapGroup).ToArray(),
                 reply.Methods.Select(MapGroup).ToArray(),
                 reply.Shifts.Select(MapGroup).ToArray(),
@@ -165,5 +165,20 @@ public sealed class RestaurantReportController(RestaurantReportGrpc.RestaurantRe
     {
         return new ReportAmountDTO(decimal.Parse(source.KnownAmount, CultureInfo.InvariantCulture),
             source.HasAmount ? decimal.Parse(source.Amount, CultureInfo.InvariantCulture) : null);
+    }
+
+    private static ReportWarningDTO MapWarning(ReportWarningInfo warning)
+    {
+        var message = warning.Code switch
+        {
+            "DishContributionBeforeRefunds" => "Lợi nhuận theo món chưa trừ hoàn tiền và chi phí vận hành.",
+            "DishCostUnavailable" => "Một số món chưa có đủ giá vốn thực tế. Các món có đủ dữ liệu vẫn được tính bình thường.",
+            "ExclusiveChannelFilter" or "PendingDishesExcluded" => "Báo cáo đang áp dụng bộ lọc và trạng thái đơn đã chọn.",
+            _ => "Một phần dữ liệu chưa đủ để tổng hợp đầy đủ. Báo cáo vẫn hiển thị các khoản đã xác nhận."
+        };
+        return new ReportWarningDTO(warning.Code, message)
+        {
+            Detail = warning.Message
+        };
     }
 }

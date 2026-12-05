@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Backend.Contracts.Billing;
 using Grpc.Core;
 using Ordering.BLL.Interfaces;
@@ -38,7 +39,19 @@ public sealed class TakeawayPaymentClient(OnlinePaymentGrpc.OnlinePaymentGrpcCli
             Action = action,
             Reason = reason,
             Reference = reference,
-            Evidence = evidence
+            Evidence = evidence,
+            // The current takeaway quote charges item/option totals only. Seal this actual policy at creation.
+            ReportSnapshot = action == "Create" ? JsonSerializer.Serialize(new
+            {
+                Version = 1,
+                order.OrderId,
+                RestaurantId = order.RestaurantRef.Value,
+                SubTotal = amount,
+                DiscountAmount = 0m,
+                VatAmount = 0m,
+                ServiceAmount = 0m,
+                TotalAmount = amount
+            }) : string.Empty
         }, headers, deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct);
         return new TakeawayPaymentResult(result.Status, string.IsNullOrEmpty(result.CheckoutUrl) ? null : result.CheckoutUrl,
             DateTimeOffset.TryParse(result.PaidAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var paid) ? paid : null,

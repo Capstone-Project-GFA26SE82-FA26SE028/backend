@@ -46,6 +46,7 @@ public sealed class RestaurantReportRepository(BillingDbContext db) : IRestauran
             .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
             .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Attempts)
             .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.SponsoredItems)
+            .Include(value => value.CashShift)
             .Include(value => value.CashHandover)
             .Include(value => value.CashMovements)
             .AsSplitQuery().ToListAsync(ct);

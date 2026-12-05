@@ -39,7 +39,7 @@ public sealed class OnlinePaymentGrpcService(IOnlinePaymentService service, ICon
             var result = await service.Execute(new OnlinePaymentCommand(Guid.Parse(request.OrderId),
                 Guid.Parse(request.RestaurantId), Guid.Parse(request.CustomerUserId),
                 decimal.Parse(request.Amount, CultureInfo.InvariantCulture), request.Action,
-                request.Reason, request.Reference, request.Evidence), context.CancellationToken);
+                request.Reason, request.Reference, request.Evidence, request.ReportSnapshot), context.CancellationToken);
             return new OnlinePaymentReply
             {
                 Status = result.Status,
