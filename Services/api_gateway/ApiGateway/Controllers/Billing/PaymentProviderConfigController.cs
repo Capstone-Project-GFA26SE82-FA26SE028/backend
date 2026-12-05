@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -10,8 +11,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/restaurants/{restaurantId:guid}/payment-settings/payos")]
 [RequireBearerToken]
-public sealed class PaymentProviderConfigController(PaymentProviderConfigGrpc.PaymentProviderConfigGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+public sealed class PaymentProviderConfigController(
+    PaymentProviderConfigGrpc.PaymentProviderConfigGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpGet]
     public Task<IActionResult> GetById(Guid restaurantId, CancellationToken ct)
@@ -26,16 +29,25 @@ public sealed class PaymentProviderConfigController(PaymentProviderConfigGrpc.Pa
     [RequestSizeLimit(16384)]
     public Task<IActionResult> Update(Guid restaurantId, SavePayOsConfigurationDTO body, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.UpdateAsync(new SavePayOsConfigurationRequest
+        return Execute(async options =>
         {
-            RestaurantId = restaurantId.ToString(),
-            ClientId = body.ClientId ?? string.Empty,
-            ApiKey = body.ApiKey ?? string.Empty,
-            ChecksumKey = body.ChecksumKey ?? string.Empty,
-            ReturnUrl = body.ReturnUrl ?? string.Empty,
-            CancelUrl = body.CancelUrl ?? string.Empty,
-            Enabled = body.Enabled
-        }, options)), ct);
+            var mapped = Map(await client.UpdateAsync(new SavePayOsConfigurationRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                ClientId = body.ClientId ?? string.Empty,
+                ApiKey = body.ApiKey ?? string.Empty,
+                ChecksumKey = body.ChecksumKey ?? string.Empty,
+                ReturnUrl = body.ReturnUrl ?? string.Empty,
+                CancelUrl = body.CancelUrl ?? string.Empty,
+                Enabled = body.Enabled
+            }, options));
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "payment-settings",
+                "payos_updated",
+                ct);
+            return mapped;
+        }, ct);
     }
 
     [HttpPost("test-qr")]

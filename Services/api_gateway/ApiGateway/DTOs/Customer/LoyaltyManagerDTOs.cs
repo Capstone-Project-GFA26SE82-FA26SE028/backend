@@ -46,3 +46,17 @@ public sealed class LoyaltyPolicyResponseDTO
     public decimal MoneyPerRedeemedPoint { get; set; }
     public DateTimeOffset EffectiveFrom { get; set; }
 }
+
+public sealed class LoyaltyMemberResponseDTO
+{
+    public Guid CustomerId { get; set; }
+    public string NormalizedPhone { get; set; } = string.Empty;
+    public string CustomerName { get; set; } = string.Empty;
+    public Guid LoyaltyTierId { get; set; }
+    public string LoyaltyTierName { get; set; } = string.Empty;
+    public string LoyaltyTierCode { get; set; } = string.Empty;
+    public decimal DiscountPercent { get; set; }
+    public int AvailablePoints { get; set; }
+    public decimal TotalSpent { get; set; }
+    public decimal MoneyPerRedeemedPoint { get; set; }
+}

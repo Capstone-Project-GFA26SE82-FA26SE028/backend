@@ -23,8 +23,7 @@ public sealed partial class GatewayFlowTests
         var otherArea = await CreateArea(other.RestaurantId, "OTHER");
         var selectedArea = await CreateArea(selected.RestaurantId, "DINING");
         var table = await CreateTable(selectedArea.AreaId);
-        var qr = await Read<QrCreatedDto>(await _http.PostAsync(
-            $"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var qr = await CreateQr(selected.RestaurantId, table.TableId);
         using (var scope = _restaurant.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
@@ -88,8 +87,7 @@ public sealed partial class GatewayFlowTests
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "CURRENT");
         var table = await CreateTable(area.AreaId);
-        var qr = await Read<QrCreatedDto>(await _http.PostAsync(
-            $"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var qr = await CreateQr(restaurant.RestaurantId, table.TableId);
         _http.DefaultRequestHeaders.Authorization = null;
         var initial = await Read<TableSessionScanDto>(await Scan(qr.Token));
         using (var scope = _restaurant.Services.CreateScope())

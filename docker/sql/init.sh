@@ -70,6 +70,9 @@ echo "Applying RestaurantDb upgrade: RestaurantCloudinary.sql"
 echo "Applying RestaurantDb upgrade: RestaurantReservationOptionalArea.sql"
 "${sqlcmd[@]}" -d RestaurantDb -i /init/upgrades/RestaurantReservationOptionalArea.sql
 
+echo "Applying RestaurantDb upgrade: RestaurantReservationCustomer.sql"
+"${sqlcmd[@]}" -d RestaurantDb -i /init/upgrades/RestaurantReservationCustomer.sql
+
 for upgrade in RestaurantStaffTransferReceipt.sql RestaurantTableTransfer.sql RestaurantCreatedAt.sql NotificationOutbox.sql; do
     echo "Applying RestaurantDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d RestaurantDb -i "/init/upgrades/$upgrade"

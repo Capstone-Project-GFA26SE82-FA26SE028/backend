@@ -2,6 +2,7 @@ using Shared.Common.Pagination;
 using Shared.Common.DTOs;
 using ApiGateway.DTOs.Identity;
 using ApiGateway.DTOs;
+using ApiGateway.Realtime;
 using System.ComponentModel.DataAnnotations;
 using ApiGateway.Swagger;
 using Backend.Contracts.Identity;
@@ -13,7 +14,10 @@ namespace ApiGateway.Controllers.IdentityController;
 [ApiController]
 [Route("api/users")]
 [RequireBearerToken]
-public sealed class UserController(UserGrpc.UserGrpcClient client) : IdentityControllerBase
+public sealed class UserController(
+    UserGrpc.UserGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : IdentityControllerBase
 {
     [HttpGet("me")]
     public Task<IActionResult> GetMe(CancellationToken ct)
@@ -111,7 +115,9 @@ public sealed class UserController(UserGrpc.UserGrpcClient client) : IdentityCon
                 request.AvatarUrl = body.AvatarUrl;
             }
 
-            return UserResponse(await client.UpdateUserAsync(request, Options(ct)));
+            var reply = await client.UpdateUserAsync(request, Options(ct));
+            await PublishStaffActivityAsync(reply, "user_updated", ct);
+            return UserResponse(reply);
         }, ct);
     }
 
@@ -119,11 +125,15 @@ public sealed class UserController(UserGrpc.UserGrpcClient client) : IdentityCon
     public Task<IActionResult> SetStatus(Guid id, StatusDTO body, CancellationToken ct)
     {
         return Execute(async () =>
-        UserResponse(await client.SetUserStatusAsync(new SetUserStatusRequest
         {
-            UserId = id.ToString(),
-            IsActive = body.IsActive!.Value
-        }, Options(ct))), ct);
+            var reply = await client.SetUserStatusAsync(new SetUserStatusRequest
+            {
+                UserId = id.ToString(),
+                IsActive = body.IsActive!.Value
+            }, Options(ct));
+            await PublishStaffActivityAsync(reply, body.IsActive!.Value ? "user_activated" : "user_deactivated", ct);
+            return UserResponse(reply);
+        }, ct);
     }
 
     [HttpPost]
@@ -156,6 +166,7 @@ public sealed class UserController(UserGrpc.UserGrpcClient client) : IdentityCon
             Response.Headers.Location = $"/api/users/{reply.Result.UserId}";
         }
 
+        await PublishStaffActivityAsync(reply, "user_created", ct);
         return UserResponse(reply);
     }, ct);
     }
@@ -164,11 +175,45 @@ public sealed class UserController(UserGrpc.UserGrpcClient client) : IdentityCon
     public Task<IActionResult> SetRole(Guid id, RoleDTO body, CancellationToken ct)
     {
         return Execute(async () =>
-        UserResponse(await client.SetUserRoleAsync(new SetUserRoleRequest
         {
-            UserId = id.ToString(),
-            RoleId = body.RoleId
-        }, Options(ct))), ct);
+            var reply = await client.SetUserRoleAsync(new SetUserRoleRequest
+            {
+                UserId = id.ToString(),
+                RoleId = body.RoleId
+            }, Options(ct));
+            await PublishStaffActivityAsync(reply, "user_role_updated", ct);
+            return UserResponse(reply);
+        }, ct);
+    }
+
+    private async Task PublishStaffActivityAsync(UserReply reply, string action, CancellationToken ct)
+    {
+        if (!reply.IsSuccess || reply.Result is null)
+        {
+            return;
+        }
+
+        Guid? parsedRestaurantId = Guid.TryParse(reply.Result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null;
+        if (platformRealtimePublisher is not null)
+        {
+            await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+            {
+                Scope = "users",
+                Action = action,
+                UserId = Guid.TryParse(reply.Result.UserId, out var uid) && uid != Guid.Empty ? uid : null,
+                RestaurantId = parsedRestaurantId
+            }, ct);
+        }
+
+        if (staffRealtimePublisher is not null && parsedRestaurantId.HasValue)
+        {
+            await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+            {
+                RestaurantId = parsedRestaurantId.Value,
+                Scope = "staff-activity",
+                Action = action
+            }, ct);
+        }
     }
 
     private IActionResult UserResponse(UserReply reply)

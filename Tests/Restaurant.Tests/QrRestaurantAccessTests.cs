@@ -17,18 +17,18 @@ namespace Restaurant.Tests;
 public sealed partial class GatewayFlowTests
 {
     [Fact]
-    public async Task RestaurantAdminManagesOwnQrAndCannotAccessForeignQrThroughGateway()
+    public async Task ManagerManagesOwnQrAndCannotAccessForeignQrThroughGateway()
     {
+        const string token = "manager";
         var own = await CreateRestaurant();
         var foreign = await CreateRestaurant();
         var ownArea = await CreateArea(own.RestaurantId, "OWN");
         var foreignArea = await CreateArea(foreign.RestaurantId, "OTHER");
         var ownTable = await CreateTable(ownArea.AreaId);
         var foreignTable = await CreateTable(foreignArea.AreaId);
-        var foreignQr = await Read<QrCreatedDto>(await _http.PostAsync(
-            $"/api/qr/tables/{foreignTable.TableId}", null), HttpStatusCode.Created);
+        var foreignQr = await CreateQr(foreign.RestaurantId, foreignTable.TableId);
         await AssignQrAdministrator(own.RestaurantId);
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "restaurant-admin");
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var issued = await Read<QrCreatedDto>(await _http.PostAsync(
             $"/api/qr/tables/{ownTable.TableId}", null), HttpStatusCode.Created);
@@ -79,7 +79,7 @@ public sealed partial class GatewayFlowTests
         var directError = await Assert.ThrowsAsync<RpcException>(async () => await client.GetImageAsync(new IdRequest
         {
             Id = foreignQr.Qr.QrId.ToString()
-        }, new Metadata { { "authorization", "Bearer restaurant-admin" } }));
+        }, new Metadata { { "authorization", $"Bearer {token}" } }));
         Assert.Equal(StatusCode.PermissionDenied, directError.StatusCode);
 
         using var scope = _restaurant.Services.CreateScope();
@@ -96,9 +96,9 @@ public sealed partial class GatewayFlowTests
         var own = await CreateRestaurant();
         var area = await CreateArea(own.RestaurantId, "REVOKED");
         var table = await CreateTable(area.AreaId);
-        var qr = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var qr = await CreateQr(own.RestaurantId, table.TableId);
         await AssignQrAdministrator(own.RestaurantId, active: false);
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "restaurant-admin");
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "manager");
         Assert.Equal(HttpStatusCode.Forbidden, (await _http.GetAsync("/api/qr")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await _http.GetAsync($"/api/qr/{qr.Qr.QrId}/image")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await _http.PostAsync($"/api/qr/tables/{table.TableId}", null)).StatusCode);
@@ -116,13 +116,14 @@ public sealed partial class GatewayFlowTests
         var error = await Assert.ThrowsAsync<RpcException>(async () => await client.CreateAsync(new IdRequest
         {
             Id = table.TableId.ToString()
-        }, new Metadata { { "authorization", "Bearer restaurant-admin" } }));
+        }, new Metadata { { "authorization", "Bearer manager" } }));
         Assert.Equal(StatusCode.PermissionDenied, error.StatusCode);
         Assert.Single(_qrImages.Images);
     }
 
     [Theory]
-    [InlineData("manager")]
+    [InlineData("admin")]
+    [InlineData("restaurant-admin")]
     [InlineData("cashier")]
     [InlineData("kitchen")]
     [InlineData("inventory")]
@@ -150,7 +151,7 @@ public sealed partial class GatewayFlowTests
         var second = await CreateRestaurant();
         await AssignQrAdministrator(first.RestaurantId);
         await AssignQrAdministrator(second.RestaurantId);
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "restaurant-admin");
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "manager");
 
         Assert.Equal(HttpStatusCode.BadRequest, (await _http.GetAsync("/api/qr")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync($"/api/qr?restaurantId={first.RestaurantId}")).StatusCode);

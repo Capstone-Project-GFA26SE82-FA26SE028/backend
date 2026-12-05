@@ -120,6 +120,22 @@ public sealed class CustomerLoyaltyService(
         return (dtos, total);
     }
 
+    public async Task<(List<CustomerDTO> Items, int Total)> GetAllByRestaurant(
+        Guid restaurantId,
+        int page,
+        int pageSize,
+        string? keyword,
+        CancellationToken ct)
+    {
+        if (restaurantId == Guid.Empty)
+        {
+            throw new CustomerException(400, "Mã nhà hàng không hợp lệ.");
+        }
+
+        await managerAccess.EnsureMemberReadAccessAsync(restaurantId, ct);
+        return await GetAll(page, pageSize, keyword, ct);
+    }
+
     public async Task<List<LoyaltyTierDTO>> GetTiers(CancellationToken ct)
     {
         var tiers = await loyalty.GetAllTiersAsync(ct);
@@ -492,7 +508,7 @@ public sealed class CustomerLoyaltyService(
         }
 
         var policy = await loyalty.GetCurrentPolicyAsync(ct);
-        var moneyPerPoint = policy?.MoneyPerRedeemedPoint ?? 1000m;
+        var moneyPerPoint = policy is { MoneyPerRedeemedPoint: > 0 } ? policy.MoneyPerRedeemedPoint : 100m;
         var discount = request.Points * moneyPerPoint;
 
         return await transaction.ExecuteAsync(async () =>
@@ -624,6 +640,8 @@ public sealed class CustomerLoyaltyService(
         var resolvedTier = tier ?? customer.LoyaltyTier ?? await loyalty.GetTierByIdAsync(customer.LoyaltyTierId, ct);
         var points = await loyalty.GetAvailablePointsAsync(customer.CustomerId, ct);
         var totalSpent = await loyalty.GetTotalSpentAsync(customer.CustomerId, ct);
+        var policy = await loyalty.GetCurrentPolicyAsync(ct);
+        var moneyPerRedeemedPoint = policy is { MoneyPerRedeemedPoint: > 0 } ? policy.MoneyPerRedeemedPoint : 100m;
 
         return new CustomerDTO
         {
@@ -635,7 +653,8 @@ public sealed class CustomerLoyaltyService(
             LoyaltyTierCode = resolvedTier?.LoyaltyTierCode ?? "BRONZE",
             DiscountPercent = resolvedTier?.DiscountPercent ?? 0m,
             AvailablePoints = points,
-            TotalSpent = totalSpent
+            TotalSpent = totalSpent,
+            MoneyPerRedeemedPoint = moneyPerRedeemedPoint
         };
     }
 }

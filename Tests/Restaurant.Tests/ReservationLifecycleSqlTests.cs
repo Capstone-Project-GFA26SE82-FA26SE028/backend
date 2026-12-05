@@ -336,7 +336,7 @@ public sealed partial class ReservationSqlServerTests
 
     private async Task<Guid> ExtraTable(LocationIds location, string code)
     {
-        return (await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "admin", new
+        return (await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "manager", new
         {
             areaId = location.AreaId,
             tableCode = code,

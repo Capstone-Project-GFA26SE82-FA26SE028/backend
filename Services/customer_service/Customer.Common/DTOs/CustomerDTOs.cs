@@ -11,6 +11,7 @@ public sealed class CustomerDTO
     public decimal DiscountPercent { get; set; }
     public int AvailablePoints { get; set; }
     public decimal TotalSpent { get; set; }
+    public decimal MoneyPerRedeemedPoint { get; set; } = 100m;
 }
 
 public sealed class CreateCustomerDTO

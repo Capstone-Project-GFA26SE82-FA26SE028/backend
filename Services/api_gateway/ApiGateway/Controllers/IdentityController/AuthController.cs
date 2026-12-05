@@ -1,6 +1,7 @@
 using Shared.Common.DTOs;
 using ApiGateway.DTOs.Identity;
 using ApiGateway.DTOs;
+using ApiGateway.Realtime;
 using Backend.Contracts.Identity;
 using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +10,9 @@ namespace ApiGateway.Controllers.IdentityController;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(IdentityGrpc.IdentityGrpcClient client) : ControllerBase
+public sealed class AuthController(
+    IdentityGrpc.IdentityGrpcClient client,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : ControllerBase
 {
     [HttpPost("register")]
     public Task<IActionResult> Register(RegisterCustomerDTO body, CancellationToken ct)
@@ -33,7 +36,7 @@ public sealed class AuthController(IdentityGrpc.IdentityGrpcClient client) : Con
             Password = body.Password ?? string.Empty,
             IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
             UserAgent = Request.Headers.UserAgent.ToString()
-        }, ClientHeaders(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: cancellationToken), cancellationToken);
+        }, ClientHeaders(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: cancellationToken), cancellationToken, "session_created");
     }
 
     [HttpPost("refresh")]
@@ -42,7 +45,7 @@ public sealed class AuthController(IdentityGrpc.IdentityGrpcClient client) : Con
         return ExecuteAuth(async () => await client.RefreshAsync(new RefreshRequest
         {
             RefreshToken = body.RefreshToken ?? string.Empty
-        }, ClientHeaders(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: cancellationToken), cancellationToken);
+        }, ClientHeaders(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: cancellationToken), cancellationToken, "session_refreshed");
     }
 
     [ApiGateway.Swagger.RequireBearerToken]
@@ -66,7 +69,7 @@ public sealed class AuthController(IdentityGrpc.IdentityGrpcClient client) : Con
                 Message = reply.Message,
                 IsSuccess = reply.IsSuccess
             };
-        }, cancellationToken);
+        }, cancellationToken, "session_revoked");
     }
 
     private Metadata ClientHeaders()
@@ -110,7 +113,10 @@ public sealed class AuthController(IdentityGrpc.IdentityGrpcClient client) : Con
         }, ct);
     }
 
-    private async Task<IActionResult> ExecuteAuth(Func<Task<LoginReply>> call, CancellationToken cancellationToken)
+    private async Task<IActionResult> ExecuteAuth(
+        Func<Task<LoginReply>> call,
+        CancellationToken cancellationToken,
+        string? sessionAction = null)
     {
         Response.Headers.CacheControl = "no-store";
         try
@@ -119,6 +125,16 @@ public sealed class AuthController(IdentityGrpc.IdentityGrpcClient client) : Con
 
             var result = reply.Result;
             var user = result?.User;
+            if (reply.IsSuccess && !string.IsNullOrEmpty(sessionAction) && platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "sessions",
+                    Action = sessionAction,
+                    UserId = Guid.TryParse(user?.UserId, out var parsedUserId) ? parsedUserId : null
+                }, cancellationToken);
+            }
+
             return StatusCode(reply.StatusCode, new ResponseDTO
             {
                 StatusCode = reply.StatusCode,

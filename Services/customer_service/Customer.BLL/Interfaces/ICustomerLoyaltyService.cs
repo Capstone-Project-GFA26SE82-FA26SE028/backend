@@ -12,6 +12,8 @@ public interface ICustomerLoyaltyService
 
     Task<(List<CustomerDTO> Items, int Total)> GetAll(int page, int pageSize, string? keyword, CancellationToken ct);
 
+    Task<(List<CustomerDTO> Items, int Total)> GetAllByRestaurant(Guid restaurantId, int page, int pageSize, string? keyword, CancellationToken ct);
+
     Task<List<LoyaltyTierDTO>> GetTiers(CancellationToken ct);
 
     Task<List<LoyaltyTierDTO>> GetTiersByRestaurant(Guid restaurantId, CancellationToken ct);

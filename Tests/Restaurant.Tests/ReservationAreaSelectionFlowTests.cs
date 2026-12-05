@@ -82,7 +82,9 @@ public sealed partial class GatewayFlowTests
         Assert.Equal("Confirmed", confirmed.Status);
         Assert.Equal(secondArea.AreaId, confirmed.RequestedAreaId);
         Assert.Equal(secondArea.AreaId, confirmed.AssignedAreaId);
+        Assert.Equal(secondArea.AreaName, confirmed.AssignedAreaName);
         Assert.Equal(secondTable.TableId, Assert.Single(confirmed.AssignedTableIds));
+        Assert.Equal(secondTable.TableCode, Assert.Single(confirmed.AssignedTableCodes));
 
         using var duplicate = await _http.PostAsJsonAsync($"/api/reservations/{pending.ReservationId}/confirm", new
         {
@@ -109,7 +111,7 @@ public sealed partial class GatewayFlowTests
 
     private async Task<ReservationDto> CreateUnassignedReservation(Guid restaurantId)
     {
-        _http.DefaultRequestHeaders.Authorization = null;
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
         return await Read<ReservationDto>(await _http.PostAsJsonAsync("/api/reservations", new
         {
             RestaurantId = restaurantId,

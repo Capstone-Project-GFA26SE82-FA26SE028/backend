@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -12,17 +13,61 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [RequireBearerToken]
 [Route("api")]
-public sealed class PaymentSubmissionController(PaymentSubmissionGrpc.PaymentSubmissionGrpcClient client,
+public sealed class PaymentSubmissionController(
+    PaymentSubmissionGrpc.PaymentSubmissionGrpcClient client,
+    ITableSessionRealtimePublisher sessionRealtimePublisher,
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher,
+    IRestaurantStaffScopeResolver scopeResolver,
     IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
 {
     [HttpPost("table-sessions/{sessionId:guid}/payment-requests/{id:guid}/submit")]
     public Task<IActionResult> Submit(Guid sessionId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => MapSubmission(await client.SubmitAsync(new SubmitPaymentRequest
+        return Execute(async options =>
         {
-            TableSessionId = sessionId.ToString(),
-            ServiceRequestId = id.ToString()
-        }, options)), ct);
+            var reply = await client.SubmitAsync(new SubmitPaymentRequest
+            {
+                TableSessionId = sessionId.ToString(),
+                ServiceRequestId = id.ToString()
+            }, options);
+
+            await sessionRealtimePublisher.PublishPaymentRequestUpdatedAsync(new TableSessionServiceRequestRealtimeEvent
+            {
+                TableSessionId = sessionId,
+                ServiceRequestId = id,
+                Status = reply.Status,
+                Type = "Payment",
+                Action = "submitted"
+            }, ct);
+            await sessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+            {
+                TableSessionId = sessionId,
+                CheckoutId = reply.HasCheckoutId && Guid.TryParse(reply.CheckoutId, out var checkoutId) ? checkoutId : null,
+                BillId = reply.HasBillId && Guid.TryParse(reply.BillId, out var billId) ? billId : null,
+                Action = "submitted"
+            }, ct);
+
+            var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+            if (restaurantId.HasValue)
+            {
+                await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+                {
+                    RestaurantId = restaurantId.Value,
+                    Scope = "cash-collection",
+                    Action = "payment_submitted",
+                    TableSessionId = sessionId
+                }, ct);
+                await staffRealtimePublisher.PublishCashierAsync(
+                    restaurantId.Value.ToString(),
+                    "billing",
+                    "payment_submitted",
+                    ct,
+                    billId: reply.HasBillId ? CashierRealtimeExtensions.ParseGuidOrNull(reply.BillId) : null,
+                    tableSessionId: sessionId);
+            }
+
+            return MapSubmission(reply);
+        }, ct);
     }
 
     [HttpGet("restaurants/{restaurantId:guid}/payment-requests/incoming")]

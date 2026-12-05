@@ -58,3 +58,25 @@ public sealed class BillOptionSnapshot
     public int Quantity { get; set; }
     public decimal ExtraPrice { get; set; }
 }
+
+public sealed class BillingLoyaltyCustomerDTO
+{
+    public Guid CustomerId { get; set; }
+    public string NormalizedPhone { get; set; } = string.Empty;
+    public string CustomerName { get; set; } = string.Empty;
+    public Guid LoyaltyTierId { get; set; }
+    public string LoyaltyTierName { get; set; } = string.Empty;
+    public string LoyaltyTierCode { get; set; } = string.Empty;
+    public decimal DiscountPercent { get; set; }
+    public int AvailablePoints { get; set; }
+    public decimal TotalSpent { get; set; }
+    public decimal MoneyPerRedeemedPoint { get; set; } = 100m;
+}
+
+public sealed class BillingPointReservationDTO
+{
+    public Guid PointReservationId { get; set; }
+    public int ReservedPoints { get; set; }
+    public decimal DiscountAmount { get; set; }
+    public int RemainingPoints { get; set; }
+}

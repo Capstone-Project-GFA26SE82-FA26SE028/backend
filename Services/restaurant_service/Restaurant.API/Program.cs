@@ -21,6 +21,10 @@ builder.Services.AddScoped<Restaurant.BLL.Interfaces.IStaffProfiles, Restaurant.
 builder.Services.AddScoped<Restaurant.BLL.Interfaces.IStaffIdentity, Restaurant.API.Management.IdentityStaffAccess>();
 builder.Services.AddScoped<Restaurant.BLL.Interfaces.IReservationAccess, Restaurant.BLL.Implements.ReservationAccess>();
 builder.Services.AddScoped<Restaurant.BLL.Interfaces.IReservationService, Restaurant.BLL.Implements.ReservationService>();
+builder.Services.AddHttpClient<Restaurant.BLL.Interfaces.IReservationExpirationRealtimeDispatcher, Restaurant.API.Reservations.GatewayReservationRealtimeDispatcher>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
+});
 builder.Services.AddScoped<Restaurant.BLL.Interfaces.IReservationExpirationService, Restaurant.BLL.Implements.ReservationExpirationService>();
 builder.Services.AddHostedService<Restaurant.API.Reservations.ReservationExpirationWorker>();
 builder.Services.AddScoped<Restaurant.BLL.Interfaces.ITableSessionOrderAccess, Restaurant.API.Management.IdentityTableSessionOrderAccess>();

@@ -526,6 +526,7 @@ public sealed partial class OrderService
     private static OrderDTO MapTakeaway(Order order, TakeawayActor actor, string? refundEvidence = null)
     {
         var result = Map(order);
+        result.CustomerUserId = order.CustomerUserRef;
         result.Source = "Customer";
         result.PickupName = order.PickupName;
         result.PickupPhone = order.PickupPhone;

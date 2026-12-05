@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using ApiGateway.DTOs.Restaurant;
 using Xunit;
@@ -28,7 +29,7 @@ public sealed partial class GatewayFlowTests
             CloseAt = "23:59"
         }).ToList();
         var restaurant = await Read<RestaurantDto>(await _http.PostAsJsonAsync("/api/restaurants", body), HttpStatusCode.Created);
-        _http.DefaultRequestHeaders.Authorization = null;
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
 
         using var response = await _http.PostAsJsonAsync("/api/reservations", new
         {

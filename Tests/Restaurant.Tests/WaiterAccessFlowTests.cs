@@ -46,7 +46,7 @@ public sealed partial class GatewayFlowTests
         var area = await CreateArea(restaurant.RestaurantId, "WAITER");
         await AssignWaiter(restaurant.RestaurantId);
         var table = await CreateTable(area.AreaId);
-        var qr = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var qr = await CreateQr(restaurant.RestaurantId, table.TableId);
         var session = await Read<TableSessionScanDto>(await Scan(qr.Token));
         var other = await CreateRestaurant();
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", role);
@@ -112,8 +112,7 @@ public sealed partial class GatewayFlowTests
             Assert.Single(await db.SessionTables.ToListAsync());
             Assert.Empty(await db.GuestAccesses.ToListAsync());
         }
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "admin");
-        var qr = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var qr = await CreateQr(restaurant.RestaurantId, table.TableId);
         var scanned = await Read<TableSessionScanDto>(await Scan(qr.Token));
         Assert.Equal(first.TableSessionId, scanned.TableSessionId);
         Assert.False(scanned.IsNewSession);

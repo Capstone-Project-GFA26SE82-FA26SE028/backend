@@ -217,7 +217,7 @@ public sealed partial class GatewayFlowTests
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "GUEST");
         var table = await CreateTable(area.AreaId);
-        var qr = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var qr = await CreateQr(restaurant.RestaurantId, table.TableId);
         _http.DefaultRequestHeaders.Authorization = null;
         return await Read<TableSessionScanDto>(await Scan(qr.Token));
     }

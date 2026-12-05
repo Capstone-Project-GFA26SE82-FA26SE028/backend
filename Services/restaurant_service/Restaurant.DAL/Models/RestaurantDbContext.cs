@@ -135,6 +135,8 @@ public partial class RestaurantDbContext : DbContext
 
             entity.HasIndex(e => new { e.RestaurantId, e.Status, e.StartAt }, "IX_Reservation_RestaurantId_Status_StartAt");
 
+            entity.HasIndex(e => new { e.CustomerUserRef, e.StartAt }, "IX_Reservation_CustomerUserRef_StartAt");
+
             entity.HasIndex(e => e.RequestedAreaId, "IX_Reservation_RequestedAreaId");
 
             entity.HasOne(d => d.Restaurant).WithMany()

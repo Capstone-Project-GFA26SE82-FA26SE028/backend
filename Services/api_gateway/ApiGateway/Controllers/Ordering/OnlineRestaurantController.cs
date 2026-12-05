@@ -33,7 +33,14 @@ public sealed class OnlineRestaurantController(RestaurantGrpc.RestaurantGrpcClie
                 item.RestaurantName,
                 item.Address,
                 item.Hotline,
-                item.LogoUrl
+                item.LogoUrl,
+                item.TimeZone,
+                OpeningHours = item.OpeningHours.Select(hour => new
+                {
+                    hour.DayOfWeek,
+                    hour.OpenAt,
+                    hour.CloseAt
+                })
             })
         }));
     }

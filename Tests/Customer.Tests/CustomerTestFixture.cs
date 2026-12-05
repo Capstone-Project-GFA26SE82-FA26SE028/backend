@@ -108,12 +108,22 @@ public sealed class CustomerTestFixture : IDisposable
     public sealed class TestLoyaltyManagerAccess : ILoyaltyManagerAccess
     {
         public bool DenyAccess { get; set; }
+        public bool DenyMemberRead { get; set; }
 
         public Task EnsureManagerAccessAsync(Guid restaurantId, CancellationToken ct)
         {
             if (DenyAccess)
             {
                 throw new Customer.Common.Exceptions.CustomerException(403, "Chỉ quản lý được phân công tại nhà hàng này mới có quyền cấu hình hạng và chính sách tích điểm.");
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task EnsureMemberReadAccessAsync(Guid restaurantId, CancellationToken ct)
+        {
+            if (DenyAccess || DenyMemberRead)
+            {
+                throw new Customer.Common.Exceptions.CustomerException(403, "Chỉ quản lý hoặc thu ngân tại nhà hàng này mới có quyền xem danh sách thành viên.");
             }
             return Task.CompletedTask;
         }

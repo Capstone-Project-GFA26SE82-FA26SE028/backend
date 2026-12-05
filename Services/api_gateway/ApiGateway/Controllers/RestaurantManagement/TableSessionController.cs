@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Restaurant;
+using ApiGateway.Realtime;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,7 +8,10 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 
 [ApiController]
 [Route("api/table-sessions")]
-public sealed class TableSessionController(TableSessionGrpc.TableSessionGrpcClient client) : ManagementControllerBase
+public sealed class TableSessionController(
+    TableSessionGrpc.TableSessionGrpcClient client,
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher,
+    IRestaurantStaffScopeResolver scopeResolver) : ManagementControllerBase
 {
     [HttpPost("tables/{tableId:guid}/open")]
     [ApiGateway.Swagger.RequireBearerToken]
@@ -19,7 +23,9 @@ public sealed class TableSessionController(TableSessionGrpc.TableSessionGrpcClie
             {
                 Id = tableId.ToString()
             }, Options(ct));
-            return MapScan(reply);
+            var mapped = MapScan(reply);
+            await PublishTableSessionEventAsync(mapped.RestaurantId, "session_opened", mapped.TableSessionId, mapped.TableId, ct);
+            return mapped;
         }, ct);
     }
 
@@ -33,6 +39,7 @@ public sealed class TableSessionController(TableSessionGrpc.TableSessionGrpcClie
             {
                 Id = tableId.ToString()
             }, Options(ct));
+            await PublishTableCancelAsync(null, tableId, ct);
             return new { success = true, message = "Đã hủy phiên bàn thành công." };
         }, ct);
     }
@@ -47,6 +54,7 @@ public sealed class TableSessionController(TableSessionGrpc.TableSessionGrpcClie
             {
                 Id = sessionId.ToString()
             }, Options(ct));
+            await PublishTableCancelAsync(sessionId, null, ct);
             return new { success = true, message = "Đã hủy phiên bàn thành công." };
         }, ct);
     }
@@ -60,8 +68,48 @@ public sealed class TableSessionController(TableSessionGrpc.TableSessionGrpcClie
             {
                 Token = body.Token ?? ""
             }, Options(ct));
-            return MapScan(reply);
+            var mapped = MapScan(reply);
+            if (mapped.IsNewSession)
+            {
+                await PublishTableSessionEventAsync(mapped.RestaurantId, "session_opened", mapped.TableSessionId, mapped.TableId, ct);
+            }
+
+            return mapped;
         }, ct);
+    }
+
+    private async Task PublishTableCancelAsync(Guid? sessionId, Guid? tableId, CancellationToken ct)
+    {
+        var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        if (!restaurantId.HasValue)
+        {
+            return;
+        }
+
+        await PublishTableSessionEventAsync(restaurantId.Value, "session_cancelled", sessionId, tableId, ct);
+    }
+
+    private async Task PublishTableSessionEventAsync(
+        Guid restaurantId,
+        string action,
+        Guid? sessionId,
+        Guid? tableId,
+        CancellationToken ct)
+    {
+        await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+        {
+            RestaurantId = restaurantId,
+            Scope = "tables",
+            Action = action,
+            TableSessionId = sessionId,
+            TableId = tableId
+        }, ct);
+        await staffRealtimePublisher.PublishCashierAsync(
+            restaurantId.ToString(),
+            "billing",
+            action,
+            ct,
+            tableSessionId: sessionId);
     }
 
     private static TableSessionScanDto MapScan(TableSessionScanReply reply)

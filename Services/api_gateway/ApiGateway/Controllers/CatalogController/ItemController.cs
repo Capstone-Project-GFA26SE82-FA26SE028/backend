@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Catalog;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
@@ -14,7 +15,10 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class ItemController(
     ItemGrpc.ItemGrpcClient client,
-    IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
+    IKitchenRealtimePublisher kitchenRealtimePublisher,
+    IRestaurantStaffScopeResolver scopeResolver,
+    IOptions<CatalogClientSettings> settings,
+    IMenuRealtimePublisher? menuRealtimePublisher = null) : CatalogControllerBase(settings)
 {
     [HttpPatch("{id:guid}/restaurant/{restaurantId:guid}")]
     public Task<IActionResult> SetRestaurant(Guid id, Guid restaurantId, [FromQuery] string version, CancellationToken ct)
@@ -60,6 +64,14 @@ public sealed class ItemController(
             if (reply.IsSuccess && reply.StatusCode == 201 && reply.Result is not null)
             {
                 Response.Headers.Location = $"/api/items/{Uri.EscapeDataString(reply.Result.ItemId)}";
+            }
+
+            if (reply.IsSuccess)
+            {
+                var createdId = Guid.TryParse(reply.Result?.ItemId, out var parsed) ? parsed : (Guid?)null;
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "item_created", cancellationToken,
+                    itemId: createdId, categoryId: body.CategoryId);
             }
 
             return ToResponse(reply);
@@ -146,6 +158,13 @@ public sealed class ItemController(
             }
 
             var reply = await client.UpdateAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "item_updated", cancellationToken,
+                    itemId: id, categoryId: body.CategoryId);
+            }
+
             return ToResponse(reply);
         }, cancellationToken);
     }
@@ -164,7 +183,14 @@ public sealed class ItemController(
             {
                 request.KitchenStationId = body.KitchenStationId.Value.ToString();
             }
-            return ToResponse(await client.SetKitchenStationAsync(request, Options(cancellationToken)));
+            var reply = await client.SetKitchenStationAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "item_kitchen_station", cancellationToken, itemId: id);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -179,6 +205,29 @@ public sealed class ItemController(
                 Availability = body.Availability ?? string.Empty,
                 Version = body.Version ?? string.Empty
             }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, cancellationToken);
+                if (restaurantId.HasValue)
+                {
+                    await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
+                    {
+                        RestaurantId = restaurantId.Value,
+                        Action = "item_availability"
+                    }, cancellationToken);
+                    if (menuRealtimePublisher is not null)
+                    {
+                        await menuRealtimePublisher.PublishMenuUpdatedAsync(new MenuRealtimeEvent
+                        {
+                            RestaurantId = restaurantId.Value,
+                            Action = "item_availability",
+                            ItemId = id,
+                            Availability = reply.Result?.Availability ?? body.Availability
+                        }, cancellationToken);
+                    }
+                }
+            }
+
             return ToResponse(reply);
         }, cancellationToken);
     }

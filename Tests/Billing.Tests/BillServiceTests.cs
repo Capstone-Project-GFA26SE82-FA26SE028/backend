@@ -87,6 +87,174 @@ public sealed class BillServiceTests
     }
 
     [Fact]
+    public async Task Create_WithCustomerRefHavingTierDiscount_AutoAppliesTierDiscount()
+    {
+        await using var fixture = await BillFixture.Create();
+        var customerId = fixture.Customers.CustomerId;
+        fixture.Source.Value.CustomerRef = customerId;
+        fixture.Customers.Profile = new BillingLoyaltyCustomerDTO
+        {
+            CustomerId = customerId,
+            NormalizedPhone = "0901234567",
+            CustomerName = "Khách Vàng",
+            LoyaltyTierId = Guid.NewGuid(),
+            LoyaltyTierCode = "GOLD",
+            LoyaltyTierName = "Hạng Vàng",
+            DiscountPercent = 10m,
+            AvailablePoints = 50,
+            MoneyPerRedeemedPoint = 100m
+        };
+
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        Assert.Equal(20.13m, bill.DiscountAmount);
+        var tierAdj = Assert.Single(bill.Adjustments);
+        Assert.Equal(BillService.TierAdjustmentType, tierAdj.Type);
+        Assert.Equal(20.13m, tierAdj.Amount);
+        Assert.True(bill.TotalAmount < 232m);
+    }
+
+    [Fact]
+    public async Task AssignCustomer_AutoAppliesTierDiscount_AndAllowsRemoveAndReapply()
+    {
+        await using var fixture = await BillFixture.Create();
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        var customerId = fixture.Customers.CustomerId;
+        fixture.Customers.Profile = new BillingLoyaltyCustomerDTO
+        {
+            CustomerId = customerId,
+            NormalizedPhone = "0901234567",
+            CustomerName = "Khách Bạc",
+            LoyaltyTierId = Guid.NewGuid(),
+            LoyaltyTierCode = "SILVER",
+            LoyaltyTierName = "Hạng Bạc",
+            DiscountPercent = 10m,
+            AvailablePoints = 20,
+            MoneyPerRedeemedPoint = 100m
+        };
+
+        var assigned = await fixture.Service.AssignCustomer(bill.BillId, null, "0901234567", default);
+        Assert.Equal(20.13m, assigned.DiscountAmount);
+        Assert.Single(assigned.Adjustments, a => a.Type == BillService.TierAdjustmentType);
+
+        var removed = await fixture.Service.RemoveTierDiscount(bill.BillId, default);
+        Assert.Equal(0m, removed.DiscountAmount);
+        Assert.Empty(removed.Adjustments);
+
+        var reapplied = await fixture.Service.ApplyTierDiscount(bill.BillId, default);
+        Assert.Equal(20.13m, reapplied.DiscountAmount);
+        Assert.Single(reapplied.Adjustments, a => a.Type == BillService.TierAdjustmentType);
+    }
+
+    [Fact]
+    public async Task RedeemPoints_StacksWithTierDiscount_AndRemoveCancelsReservation()
+    {
+        await using var fixture = await BillFixture.Create();
+        fixture.Source.Value.Items[0].Item.BaseUnitPrice = 10000m;
+        fixture.Source.Value.Items[0].Item.Options.Clear();
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        var customerId = fixture.Customers.CustomerId;
+        fixture.Customers.Profile = new BillingLoyaltyCustomerDTO
+        {
+            CustomerId = customerId,
+            NormalizedPhone = "0901234567",
+            CustomerName = "Khách Vàng",
+            LoyaltyTierId = Guid.NewGuid(),
+            LoyaltyTierCode = "GOLD",
+            LoyaltyTierName = "Hạng Vàng",
+            DiscountPercent = 10m,
+            AvailablePoints = 50,
+            MoneyPerRedeemedPoint = 100m
+        };
+
+        var withTier = await fixture.Service.AssignCustomer(bill.BillId, null, "0901234567", default);
+        Assert.Equal(1000m, withTier.DiscountAmount);
+
+        var withPoints = await fixture.Service.RedeemPoints(bill.BillId, 20, default);
+        Assert.Equal(3000m, withPoints.DiscountAmount);
+        Assert.Equal(2, withPoints.Adjustments.Count);
+        Assert.Contains(withPoints.Adjustments, a => a.Type == BillService.TierAdjustmentType && a.Amount == 1000m);
+        Assert.Contains(withPoints.Adjustments, a => a.Type == BillService.PointsAdjustmentType && a.Amount == 2000m);
+
+        var afterCancel = await fixture.Service.RemoveRedeemedPoints(bill.BillId, default);
+        Assert.Equal(1000m, afterCancel.DiscountAmount);
+        Assert.Single(afterCancel.Adjustments, a => a.Type == BillService.TierAdjustmentType);
+        Assert.Single(fixture.Customers.Cancellations);
+    }
+
+    [Fact]
+    public async Task RedeemPoints_ExceedingRemainingSubTotal_CancelsReservationAndThrows400()
+    {
+        await using var fixture = await BillFixture.Create();
+        fixture.Source.Value.Items[0].Item.BaseUnitPrice = 1000m;
+        fixture.Source.Value.Items[0].Item.Options.Clear();
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        fixture.Customers.Profile = new BillingLoyaltyCustomerDTO
+        {
+            CustomerId = fixture.Customers.CustomerId,
+            NormalizedPhone = "0901234567",
+            CustomerName = "Khách",
+            LoyaltyTierId = Guid.NewGuid(),
+            LoyaltyTierCode = "BRONZE",
+            LoyaltyTierName = "Hạng Đồng",
+            DiscountPercent = 0m,
+            AvailablePoints = 100,
+            MoneyPerRedeemedPoint = 100m
+        };
+        await fixture.Service.AssignCustomer(bill.BillId, null, "0901234567", default);
+
+        await Status(400, () => fixture.Service.RedeemPoints(bill.BillId, 20, default));
+        Assert.Single(fixture.Customers.Cancellations);
+        var stored = await fixture.Service.GetById(bill.BillId, default);
+        Assert.Equal(0m, stored.DiscountAmount);
+        Assert.Empty(stored.Adjustments);
+    }
+
+    [Fact]
+    public async Task AssignCustomer_SwitchingToDifferentCustomer_CancelsOldPointReservation()
+    {
+        await using var fixture = await BillFixture.Create();
+        fixture.Source.Value.Items[0].Item.BaseUnitPrice = 10000m;
+        fixture.Source.Value.Items[0].Item.Options.Clear();
+        var bill = await fixture.Service.Create(fixture.Source.Value.TableSessionId, default);
+        var firstCustomer = fixture.Customers.CustomerId;
+        fixture.Customers.Profile = new BillingLoyaltyCustomerDTO
+        {
+            CustomerId = firstCustomer,
+            NormalizedPhone = "0901234567",
+            CustomerName = "Khách 1",
+            LoyaltyTierId = Guid.NewGuid(),
+            LoyaltyTierCode = "BRONZE",
+            LoyaltyTierName = "Hạng Đồng",
+            DiscountPercent = 0m,
+            AvailablePoints = 50,
+            MoneyPerRedeemedPoint = 100m
+        };
+        await fixture.Service.AssignCustomer(bill.BillId, null, "0901234567", default);
+        await fixture.Service.RedeemPoints(bill.BillId, 10, default);
+
+        var secondCustomer = Guid.NewGuid();
+        fixture.Customers.NextCustomerId = secondCustomer;
+        fixture.Customers.Profile = new BillingLoyaltyCustomerDTO
+        {
+            CustomerId = secondCustomer,
+            NormalizedPhone = "0909999999",
+            CustomerName = "Khách 2",
+            LoyaltyTierId = Guid.NewGuid(),
+            LoyaltyTierCode = "GOLD",
+            LoyaltyTierName = "Hạng Vàng",
+            DiscountPercent = 10m,
+            AvailablePoints = 0,
+            MoneyPerRedeemedPoint = 100m
+        };
+
+        var switched = await fixture.Service.AssignCustomer(bill.BillId, null, "0909999999", default);
+        Assert.Equal(secondCustomer, switched.CustomerRef);
+        Assert.Single(fixture.Customers.Cancellations);
+        Assert.Equal(1000m, switched.DiscountAmount);
+        Assert.Single(switched.Adjustments, a => a.Type == BillService.TierAdjustmentType);
+    }
+
+    [Fact]
     public async Task CookingAndServingProgressDoesNotInvalidateFinancialSnapshot()
     {
         await using var fixture = await BillFixture.Create();
@@ -329,7 +497,7 @@ public sealed class BillServiceTests
                 {
                     CashierRoleIds = ["cashier"],
                     ManagerRoleIds = ["manager"]
-                }), Options.Create(Settings), TimeProvider.System, Customers);
+                }), Options.Create(Settings), TimeProvider.System, Customers, new BillAdjustmentRepository(Db));
         }
 
         public static async Task<BillFixture> Create()
@@ -353,12 +521,48 @@ public sealed class BillServiceTests
     internal sealed class BillCustomerClient : ICustomerLoyaltyClient
     {
         public Guid CustomerId { get; } = Guid.NewGuid();
+        public Guid? NextCustomerId { get; set; }
+        public BillingLoyaltyCustomerDTO? Profile { get; set; }
+        public Func<Guid, Guid, int, BillingPointReservationDTO>? OnReserve { get; set; }
         public List<(Guid RestaurantId, Guid? CustomerId, string? PhoneNumber)> Requests { get; } = [];
+        public List<(Guid RestaurantId, Guid BillId)> Cancellations { get; } = [];
 
         public Task<Guid> ResolveForBillAsync(Guid restaurantId, Guid? customerId, string? phoneNumber, CancellationToken ct)
         {
             Requests.Add((restaurantId, customerId, phoneNumber));
-            return Task.FromResult(CustomerId);
+            return Task.FromResult(NextCustomerId ?? CustomerId);
+        }
+
+        public Task<BillingLoyaltyCustomerDTO?> GetCustomerAsync(Guid restaurantId, Guid customerId, CancellationToken ct)
+        {
+            if (Profile is not null && Profile.CustomerId == customerId)
+            {
+                return Task.FromResult<BillingLoyaltyCustomerDTO?>(Profile);
+            }
+
+            return Task.FromResult<BillingLoyaltyCustomerDTO?>(null);
+        }
+
+        public Task<BillingPointReservationDTO> ReservePointsAsync(Guid restaurantId, Guid customerId, Guid billId, int points, CancellationToken ct)
+        {
+            if (OnReserve is not null)
+            {
+                return Task.FromResult(OnReserve(customerId, billId, points));
+            }
+
+            return Task.FromResult(new BillingPointReservationDTO
+            {
+                PointReservationId = Guid.NewGuid(),
+                ReservedPoints = points,
+                DiscountAmount = points * 100m,
+                RemainingPoints = 0
+            });
+        }
+
+        public Task CancelPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
+        {
+            Cancellations.Add((restaurantId, billId));
+            return Task.CompletedTask;
         }
 
         public Task EarnPointsAsync(Guid restaurantId, Guid customerId, Guid billId, decimal finalAmount, CancellationToken ct)

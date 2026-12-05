@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Restaurant;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
@@ -8,16 +9,24 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [ApiController]
 [Route("api/restaurants/{restaurantId}/staff")]
 [RequireBearerToken]
-public sealed class RestaurantStaffController(RestaurantStaffGrpc.RestaurantStaffGrpcClient client) : ReservationControllerBase
+public sealed class RestaurantStaffController(
+    RestaurantStaffGrpc.RestaurantStaffGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : ReservationControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Create(Guid restaurantId, AssignRestaurantStaffDto body, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.CreateAsync(new RestaurantStaffRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            UserIdRef = body.UserIdRef.ToString()
-        }, Options(ct))), ct, "Đã tạo phân công nhà hàng thành công.", 201);
+            var dto = Map(await client.CreateAsync(new RestaurantStaffRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                UserIdRef = body.UserIdRef.ToString()
+            }, Options(ct)));
+            await PublishStaffActivityAsync(restaurantId, "staff_assigned", ct);
+            return dto;
+        }, ct, "Đã tạo phân công nhà hàng thành công.", 201);
     }
 
     [HttpGet]
@@ -32,11 +41,44 @@ public sealed class RestaurantStaffController(RestaurantStaffGrpc.RestaurantStaf
     [HttpDelete("{userIdRef}")]
     public Task<IActionResult> Delete(Guid restaurantId, Guid userIdRef, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.DeleteAsync(new RestaurantStaffRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            UserIdRef = userIdRef.ToString()
-        }, Options(ct))), ct, "Đã thu hồi phân công nhà hàng thành công.");
+            var dto = Map(await client.DeleteAsync(new RestaurantStaffRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                UserIdRef = userIdRef.ToString()
+            }, Options(ct)));
+            await PublishStaffActivityAsync(restaurantId, "staff_removed", ct);
+            return dto;
+        }, ct, "Đã thu hồi phân công nhà hàng thành công.");
+    }
+
+    private async Task PublishStaffActivityAsync(Guid restaurantId, string action, CancellationToken ct)
+    {
+        if (restaurantId == Guid.Empty)
+        {
+            return;
+        }
+
+        if (platformRealtimePublisher is not null)
+        {
+            await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+            {
+                Scope = "users",
+                Action = action,
+                RestaurantId = restaurantId
+            }, ct);
+        }
+
+        if (staffRealtimePublisher is not null)
+        {
+            await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+            {
+                RestaurantId = restaurantId,
+                Scope = "staff-activity",
+                Action = action
+            }, ct);
+        }
     }
 
     private static RestaurantStaffDto Map(RestaurantStaffInfo value)

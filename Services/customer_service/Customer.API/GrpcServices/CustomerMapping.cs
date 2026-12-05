@@ -1,3 +1,4 @@
+using System.Globalization;
 using Backend.Contracts.Customer;
 using Customer.Common.DTOs;
 
@@ -15,9 +16,10 @@ public static class CustomerMapping
             LoyaltyTierId = dto.LoyaltyTierId.ToString(),
             LoyaltyTierName = dto.LoyaltyTierName,
             LoyaltyTierCode = dto.LoyaltyTierCode,
-            DiscountPercent = dto.DiscountPercent.ToString("0.##"),
+            DiscountPercent = dto.DiscountPercent.ToString("0.##", CultureInfo.InvariantCulture),
             AvailablePoints = dto.AvailablePoints,
-            TotalSpent = dto.TotalSpent.ToString("0.##")
+            TotalSpent = dto.TotalSpent.ToString("0.##", CultureInfo.InvariantCulture),
+            MoneyPerRedeemedPoint = dto.MoneyPerRedeemedPoint.ToString("0.##", CultureInfo.InvariantCulture)
         };
     }
 

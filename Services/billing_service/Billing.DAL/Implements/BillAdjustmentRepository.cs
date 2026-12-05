@@ -24,6 +24,12 @@ public class BillAdjustmentRepository : GenericRepository<BillAdjustment, Billin
         await _context.BillAdjustments.AddAsync(adjustment, ct);
     }
 
+    public Task RemoveAsync(BillAdjustment adjustment, CancellationToken ct)
+    {
+        _context.BillAdjustments.Remove(adjustment);
+        return Task.CompletedTask;
+    }
+
     public async Task RemoveByBillAndVoucherAsync(Guid billId, Guid voucherId, CancellationToken ct)
     {
         var adjustments = await _context.BillAdjustments

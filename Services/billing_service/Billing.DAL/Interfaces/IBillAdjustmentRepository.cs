@@ -7,6 +7,7 @@ public interface IBillAdjustmentRepository : IGenericRepository<BillAdjustment>
 {
     Task<List<BillAdjustment>> GetByBillIdAsync(Guid billId, CancellationToken ct);
     Task AddAsync(BillAdjustment adjustment, CancellationToken ct);
+    Task RemoveAsync(BillAdjustment adjustment, CancellationToken ct);
     Task RemoveByBillAndVoucherAsync(Guid billId, Guid voucherId, CancellationToken ct);
     Task RemoveByBillIdAsync(Guid billId, CancellationToken ct);
 }

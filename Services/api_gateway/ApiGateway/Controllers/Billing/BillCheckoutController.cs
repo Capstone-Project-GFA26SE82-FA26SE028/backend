@@ -1,4 +1,5 @@
 using ApiGateway.Controllers.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -11,7 +12,9 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/checkout")]
 [RequireBearerToken(Optional = true)]
-public sealed class BillCheckoutController(BillCheckoutGrpc.BillCheckoutGrpcClient client,
+public sealed class BillCheckoutController(
+    BillCheckoutGrpc.BillCheckoutGrpcClient client,
+    ITableSessionRealtimePublisher sessionRealtimePublisher,
     IOptions<OrderingClientSettings> settings) : OrderingControllerBase(settings)
 {
     [HttpPost]
@@ -24,7 +27,9 @@ public sealed class BillCheckoutController(BillCheckoutGrpc.BillCheckoutGrpcClie
                 return BadRequest(new ResponseDTO("Idempotency-Key phải là UUID hợp lệ không được rỗng. Dùng lại khóa này khi thử lại thanh toán.", 400));
             }
 
-            return Result(Map(await client.RequestAsync(Write(sessionId, id), Options(ct))));
+            var reply = await client.RequestAsync(Write(sessionId, id), Options(ct));
+            await PublishAsync(reply, "checkout_requested", ct);
+            return Result(Map(reply));
         }, ct);
     }
 
@@ -37,13 +42,39 @@ public sealed class BillCheckoutController(BillCheckoutGrpc.BillCheckoutGrpcClie
     [HttpPost("{checkoutId:guid}/synchronize")]
     public Task<IActionResult> Synchronize(Guid sessionId, Guid checkoutId, CancellationToken ct)
     {
-        return Execute(async () => Result(Map(await client.SynchronizeAsync(Write(sessionId, checkoutId), Options(ct)))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.SynchronizeAsync(Write(sessionId, checkoutId), Options(ct));
+            await PublishAsync(reply, "checkout_synchronized", ct);
+            return Result(Map(reply));
+        }, ct);
     }
 
     [HttpPost("{checkoutId:guid}/cancel")]
     public Task<IActionResult> Cancel(Guid sessionId, Guid checkoutId, CancellationToken ct)
     {
-        return Execute(async () => Result(Map(await client.CancelAsync(Write(sessionId, checkoutId), Options(ct)))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.CancelAsync(Write(sessionId, checkoutId), Options(ct));
+            await PublishAsync(reply, "checkout_cancelled", ct);
+            return Result(Map(reply));
+        }, ct);
+    }
+
+    private Task PublishAsync(BillCheckoutInfo reply, string action, CancellationToken ct)
+    {
+        if (!Guid.TryParse(reply.TableSessionId, out var sessionId) || sessionId == Guid.Empty)
+        {
+            return Task.CompletedTask;
+        }
+
+        return sessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+        {
+            TableSessionId = sessionId,
+            CheckoutId = Guid.TryParse(reply.CheckoutId, out var checkoutId) ? checkoutId : null,
+            BillId = reply.HasBillId && Guid.TryParse(reply.BillId, out var billId) ? billId : null,
+            Action = action
+        }, ct);
     }
 
     private BillCheckoutRequest Write(Guid sessionId, Guid id)

@@ -97,11 +97,35 @@ public sealed partial class GatewayFlowTests
     }
 
     [Fact]
-    public async Task CreateDoesNotSilentlyDiscardTheRequestedLocation()
+    public async Task CreateRequiresAuthenticatedCustomerAndDoesNotDiscardLocationRules()
     {
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "BOOK");
         _http.DefaultRequestHeaders.Authorization = null;
+        var anonymousResponse = await _http.PostAsJsonAsync("/api/reservations", new
+        {
+            restaurantId = restaurant.RestaurantId,
+            requestedAreaId = area.AreaId,
+            contactName = "Test Guest",
+            phone = "+84901234567",
+            partySize = 2,
+            startAt = _reservationClock.Now.AddHours(1).ToString("O")
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymousResponse.StatusCode);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "waiter");
+        var staffResponse = await _http.PostAsJsonAsync("/api/reservations", new
+        {
+            restaurantId = restaurant.RestaurantId,
+            requestedAreaId = area.AreaId,
+            contactName = "Test Guest",
+            phone = "+84901234567",
+            partySize = 2,
+            startAt = _reservationClock.Now.AddHours(1).ToString("O")
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, staffResponse.StatusCode);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
         var response = await _http.PostAsJsonAsync("/api/reservations", new
         {
             restaurantId = restaurant.RestaurantId,
@@ -113,6 +137,8 @@ public sealed partial class GatewayFlowTests
         });
         var created = await Read<ReservationDto>(response, HttpStatusCode.Created);
         Assert.Equal(restaurant.RestaurantId, created.RestaurantId);
+        Assert.Equal(restaurant.RestaurantName, created.RestaurantName);
+        Assert.Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"), created.CustomerUserRef);
         Assert.Null(created.RequestedAreaId);
         Assert.Equal(ReservationStatuses.Pending, created.Status);
         Assert.Null(created.ApprovedByRef);
@@ -121,12 +147,15 @@ public sealed partial class GatewayFlowTests
         Assert.Empty(created.AssignedTableIds);
         Assert.Equal(TimeSpan.FromMinutes(120), created.EndAt - created.StartAt);
         Assert.Equal(created.StartAt.AddMinutes(30), created.HoldUntil);
+        var mine = await Read<PageResult<ReservationDto>>(await _http.GetAsync("/api/customers/me/reservations"));
+        Assert.Equal(created.ReservationId, Assert.Single(mine.Items).ReservationId);
         using var scope = _restaurant.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
         var stored = await db.Reservations.SingleAsync();
         Assert.Equal(created.ReservationId, stored.ReservationId);
         Assert.Null(stored.RequestedAreaId);
         Assert.Equal(restaurant.RestaurantId, stored.RestaurantId);
+        Assert.Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"), stored.CustomerUserRef);
         Assert.Empty(await db.TableSessions.ToListAsync());
         Assert.Empty(await db.SessionTables.ToListAsync());
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "admin");
@@ -140,6 +169,7 @@ public sealed partial class GatewayFlowTests
     [Fact]
     public async Task CustomerCannotProvideAnEndTimeStatusOrExactTable()
     {
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
         Assert.Equal(HttpStatusCode.BadRequest, (await _http.PostAsJsonAsync("/api/reservations", new
         {
             restaurantId = Guid.NewGuid(),
@@ -174,7 +204,7 @@ public sealed partial class GatewayFlowTests
             await db.SaveChangesAsync();
         }
 
-        _http.DefaultRequestHeaders.Authorization = null;
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
         var response = await _http.PostAsJsonAsync("/api/reservations", new
         {
             restaurantId = scenario == "missing-restaurant" ? Guid.NewGuid() : restaurant.RestaurantId,
@@ -223,7 +253,7 @@ public sealed partial class GatewayFlowTests
         using var scope = _restaurant.Services.CreateScope();
         var settings = scope.ServiceProvider.GetRequiredService<IOptions<ReservationSettings>>().Value;
         settings.DurationMinutesByRestaurant[restaurant.RestaurantId] = durationHours * 60;
-        _http.DefaultRequestHeaders.Authorization = null;
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
         var response = await _http.PostAsJsonAsync("/api/reservations", new
         {
             restaurantId = restaurant.RestaurantId,
@@ -503,5 +533,143 @@ public sealed partial class GatewayFlowTests
         _http.DefaultRequestHeaders.Authorization = token is null ? null : new AuthenticationHeaderValue("Bearer", token);
         Assert.Equal(expected, (await _http.GetAsync("/api/reservations")).StatusCode);
         Assert.Equal(expected, (await _http.GetAsync($"/api/reservations/{Guid.NewGuid()}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task MyReservationsIsolatesByCustomerAndReturnsAssignmentDetails()
+    {
+        var restaurant = await CreateRestaurant();
+        var area = await CreateArea(restaurant.RestaurantId, "VIP");
+        var table = await CreateTable(area.AreaId);
+        using (var scope = _restaurant.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+            db.RestaurantStaffs.Add(new RestaurantStaff
+            {
+                RestaurantId = restaurant.RestaurantId,
+                UserIdRef = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+                IsActive = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        _http.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _http.GetAsync("/api/customers/me/reservations")).StatusCode);
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "waiter");
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.GetAsync("/api/customers/me/reservations")).StatusCode);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
+        var mine = await Read<ReservationDto>(await _http.PostAsJsonAsync("/api/reservations", new
+        {
+            restaurantId = restaurant.RestaurantId,
+            contactName = "Khách 1",
+            phone = "0901111111",
+            partySize = 2,
+            startAt = _reservationClock.Now.AddHours(1).ToString("O")
+        }), HttpStatusCode.Created);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer-2");
+        var other = await Read<ReservationDto>(await _http.PostAsJsonAsync("/api/reservations", new
+        {
+            restaurantId = restaurant.RestaurantId,
+            contactName = "Khách 2",
+            phone = "0902222222",
+            partySize = 2,
+            startAt = _reservationClock.Now.AddHours(1).ToString("O")
+        }), HttpStatusCode.Created);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "waiter");
+        await Read<ReservationDto>(await _http.PostAsJsonAsync($"/api/reservations/{mine.ReservationId}/confirm", new
+        {
+            TableIds = new[] { table.TableId }
+        }));
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
+        var customerOneList = await Read<PageResult<ReservationDto>>(await _http.GetAsync("/api/customers/me/reservations?status=Confirmed"));
+        var item = Assert.Single(customerOneList.Items);
+        Assert.Equal(mine.ReservationId, item.ReservationId);
+        Assert.Equal(restaurant.RestaurantName, item.RestaurantName);
+        Assert.Equal(area.AreaName, item.AssignedAreaName);
+        Assert.Equal(table.TableCode, Assert.Single(item.AssignedTableCodes));
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer-2");
+        var customerTwoList = await Read<PageResult<ReservationDto>>(await _http.GetAsync("/api/customers/me/reservations"));
+        Assert.Equal(other.ReservationId, Assert.Single(customerTwoList.Items).ReservationId);
+    }
+
+    [Fact]
+    public async Task CustomerCanCancelOwnPendingAndConfirmedReservationsAndCannotCancelOthersOrPastDeadline()
+    {
+        var restaurant = await CreateRestaurant();
+        var area = await CreateArea(restaurant.RestaurantId, "MAIN");
+        var table = await CreateTable(area.AreaId);
+        using (var scope = _restaurant.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+            db.RestaurantStaffs.Add(new RestaurantStaff
+            {
+                RestaurantId = restaurant.RestaurantId,
+                UserIdRef = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+                IsActive = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
+        var pending = await Read<ReservationDto>(await _http.PostAsJsonAsync("/api/reservations", new
+        {
+            restaurantId = restaurant.RestaurantId,
+            contactName = "Khách hủy Pending",
+            phone = "0901234567",
+            partySize = 2,
+            startAt = _reservationClock.Now.AddHours(2).ToString("O")
+        }), HttpStatusCode.Created);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer-2");
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await _http.PostAsync($"/api/customers/me/reservations/{pending.ReservationId}/cancel", null)).StatusCode);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
+        var cancelledPending = await Read<ReservationDto>(
+            await _http.PostAsync($"/api/customers/me/reservations/{pending.ReservationId}/cancel", null));
+        Assert.Equal(ReservationStatuses.Cancelled, cancelledPending.Status);
+        Assert.NotNull(cancelledPending.CancelledAt);
+
+        var toConfirm = await Read<ReservationDto>(await _http.PostAsJsonAsync("/api/reservations", new
+        {
+            restaurantId = restaurant.RestaurantId,
+            contactName = "Khách hủy Confirmed",
+            phone = "0901234567",
+            partySize = 2,
+            startAt = _reservationClock.Now.AddHours(2).ToString("O")
+        }), HttpStatusCode.Created);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "waiter");
+        await Read<ReservationDto>(await _http.PostAsJsonAsync($"/api/reservations/{toConfirm.ReservationId}/confirm", new
+        {
+            TableIds = new[] { table.TableId }
+        }));
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
+        var cancelledConfirmed = await Read<ReservationDto>(
+            await _http.PostAsync($"/api/customers/me/reservations/{toConfirm.ReservationId}/cancel", null));
+        Assert.Equal(ReservationStatuses.Cancelled, cancelledConfirmed.Status);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "waiter");
+        var preview = await Read<ReservationAvailabilityDto>(await Availability(restaurant.RestaurantId, area.AreaId, toConfirm.StartAt));
+        Assert.True(preview.HasEnoughCapacity);
+
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "customer");
+        var late = await Read<ReservationDto>(await _http.PostAsJsonAsync("/api/reservations", new
+        {
+            restaurantId = restaurant.RestaurantId,
+            contactName = "Khách sát giờ",
+            phone = "0901234567",
+            partySize = 2,
+            startAt = _reservationClock.Now.AddHours(1).ToString("O")
+        }), HttpStatusCode.Created);
+        _reservationClock.Now = late.StartAt.AddMinutes(-20);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await _http.PostAsync($"/api/customers/me/reservations/{late.ReservationId}/cancel", null)).StatusCode);
     }
 }

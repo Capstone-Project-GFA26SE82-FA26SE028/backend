@@ -325,9 +325,34 @@ service BillGrpc {
   rpc RemoveVoucher(RemoveVoucherRequest) returns (BillInfo);
   rpc GetAvailablePromotions(BillIdRequest) returns (ApplicablePromotionListReply);
   rpc AssignCustomer(AssignCustomerRequest) returns (BillInfo);
+  rpc GetLoyalty(BillIdRequest) returns (BillLoyaltyReply);
+  rpc RedeemPoints(RedeemBillPointsRequest) returns (BillInfo);
+  rpc RemoveRedeemedPoints(BillIdRequest) returns (BillInfo);
+  rpc ApplyTierDiscount(BillIdRequest) returns (BillInfo);
+  rpc RemoveTierDiscount(BillIdRequest) returns (BillInfo);
 }
 message CreateBillRequest { string table_session_id = 1; }
 message BillIdRequest { string bill_id = 1; }
+message RedeemBillPointsRequest {
+  string bill_id = 1;
+  int32 points = 2;
+}
+message BillLoyaltyCustomerInfo {
+  string customer_id = 1;
+  string normalized_phone = 2;
+  string customer_name = 3;
+  string loyalty_tier_id = 4;
+  string loyalty_tier_name = 5;
+  string loyalty_tier_code = 6;
+  string discount_percent = 7;
+  int32 available_points = 8;
+  string total_spent = 9;
+  string money_per_redeemed_point = 10;
+}
+message BillLoyaltyReply {
+  bool has_customer = 1;
+  optional BillLoyaltyCustomerInfo customer = 2;
+}
 message AssignCustomerRequest {
   string bill_id = 1;
   string customer_id = 2;
@@ -512,7 +537,15 @@ message CreatePayOsPaymentRequest {
 }
 message PayOsPaymentReply { PayOsPaymentInfo payment = 1; bool created = 2; }
 message PaymentWebhookRequest { string payload = 1; string restaurant_id = 2; }
-message PaymentWebhookReply { bool received = 1; }
+message PaymentWebhookReply {
+  bool received = 1;
+  optional string takeaway_order_id = 2;
+  optional string takeaway_restaurant_id = 3;
+  optional string takeaway_customer_id = 4;
+  optional string billing_restaurant_id = 5;
+  optional string billing_bill_id = 6;
+  optional string billing_payment_id = 7;
+}
 message PayOsPaymentInfo {
   string payment_id = 1;
   string bill_id = 2;

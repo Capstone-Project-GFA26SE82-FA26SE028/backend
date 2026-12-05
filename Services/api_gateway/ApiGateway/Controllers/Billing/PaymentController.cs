@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -12,7 +13,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/payments")]
 [RequireBearerToken]
-public sealed class PaymentController(PaymentGrpc.PaymentGrpcClient client, IOptions<BillingClientSettings> settings)
+public sealed class PaymentController(
+    PaymentGrpc.PaymentGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null)
     : BillingControllerBase(settings)
 {
     [HttpPost("/api/bills/{billId:guid}/payments/cash")]
@@ -39,6 +43,13 @@ public sealed class PaymentController(PaymentGrpc.PaymentGrpcClient client, IOpt
             if (reply.Created)
             {
                 Response.Headers.Location = $"/api/payments/{reply.Payment.PaymentId}";
+                await staffRealtimePublisher.PublishCashierAsync(
+                    reply.Payment.RestaurantId,
+                    "billing",
+                    "cash_paid",
+                    ct,
+                    billId: billId,
+                    paymentId: CashierRealtimeExtensions.ParseGuidOrNull(reply.Payment.PaymentId));
             }
 
             return (Map(reply.Payment), reply.Created ? 201 : 200);

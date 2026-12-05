@@ -1,3 +1,4 @@
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +10,9 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [ApiController]
 [Route("api/restaurants")]
 [RequireBearerToken]
-public sealed class RestaurantController(RestaurantGrpc.RestaurantGrpcClient client) : ManagementControllerBase
+public sealed class RestaurantController(
+    RestaurantGrpc.RestaurantGrpcClient client,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : ManagementControllerBase
 {
     [HttpGet]
     public Task<IActionResult> GetAll([FromQuery] ListQuery query, CancellationToken ct)
@@ -46,6 +49,16 @@ public sealed class RestaurantController(RestaurantGrpc.RestaurantGrpcClient cli
         {
             var result = await client.CreateAsync(ToRequest(Guid.Empty, body), Options(ct));
             Response.Headers.Location = $"/api/restaurants/{result.RestaurantId}";
+            if (platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "restaurants",
+                    Action = "restaurant_created",
+                    RestaurantId = Guid.TryParse(result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null
+                }, ct);
+            }
+
             return ManagementMapping.ToDto(result);
         }, ct, 201);
     }
@@ -55,7 +68,18 @@ public sealed class RestaurantController(RestaurantGrpc.RestaurantGrpcClient cli
     {
         return Execute(async () =>
         {
-            return ManagementMapping.ToDto(await client.UpdateAsync(ToRequest(id, body), Options(ct)));
+            var dto = ManagementMapping.ToDto(await client.UpdateAsync(ToRequest(id, body), Options(ct)));
+            if (platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "restaurants",
+                    Action = "restaurant_updated",
+                    RestaurantId = id
+                }, ct);
+            }
+
+            return dto;
         }, ct);
     }
 

@@ -35,6 +35,8 @@ public partial class Reservation
 
     public Guid? CancelledByRef { get; set; }
 
+    public Guid? CustomerUserRef { get; set; }
+
     public virtual TableSession TableSession { get; set; }
 
     public virtual Restaurant Restaurant { get; set; }

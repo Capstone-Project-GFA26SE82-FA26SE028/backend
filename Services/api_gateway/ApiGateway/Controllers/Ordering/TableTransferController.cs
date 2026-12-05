@@ -1,5 +1,6 @@
 using ApiGateway.DTOs.Ordering;
 using System.Text.Json;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -11,7 +12,10 @@ namespace ApiGateway.Controllers.Ordering;
 
 [ApiController]
 [RequireBearerToken]
-public sealed class TableTransferController(TableTransferGrpc.TableTransferGrpcClient client,
+public sealed class TableTransferController(
+    TableTransferGrpc.TableTransferGrpcClient client,
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher,
+    IRestaurantStaffScopeResolver scopeResolver,
     IOptions<OrderingClientSettings> settings) : OrderingControllerBase(settings)
 {
     [HttpPost("/api/table-sessions/{sessionId:guid}/split")]
@@ -59,6 +63,26 @@ public sealed class TableTransferController(TableTransferGrpc.TableTransferGrpcC
             {
                 Payload = JsonSerializer.Serialize(request)
             }, Options(ct));
+            var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+            if (restaurantId.HasValue)
+            {
+                var action = mode.ToLowerInvariant();
+                await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+                {
+                    RestaurantId = restaurantId.Value,
+                    Scope = "tables",
+                    Action = action,
+                    TableSessionId = sessionId,
+                    TableId = table
+                }, ct);
+                await staffRealtimePublisher.PublishCashierAsync(
+                    restaurantId.Value.ToString(),
+                    "billing",
+                    "table_transfer_" + action,
+                    ct,
+                    tableSessionId: sessionId);
+            }
+
             return Result(JsonSerializer.Deserialize<TableTransferResultDTO>(reply.Payload));
         }, ct);
     }

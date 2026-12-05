@@ -81,7 +81,7 @@ message OrderInfo { string order_id = 1; string order_number = 2; string table_s
   string pickup_name = 15; string pickup_phone = 16; reserved 17; reserved "pickup_at"; string pickup_code = 18;
   string payment_status = 19; string checkout_url = 20; string cancellation_reason = 21;
   bool cancellation_requested = 22; string ready_for_pickup_at = 23; string refunded_at = 24; string refund_reference = 25;
-  string refund_evidence = 26;
+  string refund_evidence = 26; optional string customer_user_id = 27;
 }
 message CreateOrderReply { OrderInfo result = 1; bool created = 2; }
 message OrderListReply { repeated OrderInfo items = 1; }
@@ -168,6 +168,8 @@ message KitchenTaskInfo {
   optional string due_at = 22;
   bool is_late = 23;
   string channel = 24;
+  optional string customer_user_id = 25;
+  optional string order_status = 26;
 }
 message KitchenTaskPage {
   repeated KitchenTaskInfo items = 1;
@@ -212,9 +214,16 @@ message KitchenBatchListReply {
 message KitchenBatchActionRequest {
   repeated string task_ids = 1;
 }
+message TakeawayOrderTargetInfo {
+  string order_id = 1;
+  string restaurant_id = 2;
+  string customer_user_id = 3;
+  string status = 4;
+}
 message KitchenBatchActionReply {
   int32 affected_count = 1;
   string status = 2;
+  repeated TakeawayOrderTargetInfo takeaway_orders = 3;
 }
 message KitchenTaskRemakeRequest {
   string id = 1;

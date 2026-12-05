@@ -42,6 +42,7 @@ message CustomerInfo {
   string discount_percent = 7;
   int32 available_points = 8;
   string total_spent = 9;
+  optional string money_per_redeemed_point = 10;
 }
 
 message EarnPointsRequest {
@@ -119,6 +120,20 @@ message SaveLoyaltyPolicyRequest {
   string money_per_redeemed_point = 3;
 }
 
+message CustomerListRequest {
+  string restaurant_id = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+  optional string keyword = 4;
+}
+
+message CustomerListReply {
+  repeated CustomerInfo items = 1;
+  int32 total_count = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
 service CustomerGrpc {
   rpc GetOrCreate(CreateCustomerRequest) returns (CustomerInfo);
   rpc GetByPhone(PhoneRequest) returns (CustomerInfo);
@@ -134,6 +149,7 @@ service CustomerGrpc {
   rpc DeleteTier(DeleteLoyaltyTierRequest) returns (google.protobuf.Empty);
   rpc GetRestaurantPolicy(RestaurantPolicyRequest) returns (LoyaltyPolicyInfo);
   rpc SavePolicy(SaveLoyaltyPolicyRequest) returns (LoyaltyPolicyInfo);
+  rpc GetRestaurantCustomers(CustomerListRequest) returns (CustomerListReply);
 }
 
 message FeedbackAccessRequest {

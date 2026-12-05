@@ -4,6 +4,7 @@ using ApiGateway.Swagger;
 using Backend.Contracts.Customer;
 using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
+using Shared.Common.Pagination;
 
 namespace ApiGateway.Controllers.Customer;
 
@@ -108,6 +109,33 @@ public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient cli
         }, ct);
     }
 
+    [HttpGet("customers")]
+    public Task<IActionResult> GetCustomers(
+        Guid restaurantId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        CancellationToken ct = default)
+    {
+        return Execute(async () =>
+        {
+            var request = new CustomerListRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                Page = page,
+                PageSize = pageSize
+            };
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                request.Keyword = search.Trim();
+            }
+
+            var reply = await client.GetRestaurantCustomersAsync(request, ScopedOptions(restaurantId, ct));
+            var items = reply.Items.Select(MapMember).ToArray();
+            return new PagedResult<LoyaltyMemberResponseDTO>(items, reply.TotalCount, reply.Page, reply.PageSize);
+        }, ct);
+    }
+
     private CallOptions ScopedOptions(Guid restaurantId, CancellationToken ct)
     {
         var headers = new Metadata
@@ -141,5 +169,19 @@ public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient cli
         SpendPerPoint = decimal.TryParse(item.SpendPerPoint, NumberStyles.Any, CultureInfo.InvariantCulture, out var spend) ? spend : 0m,
         MoneyPerRedeemedPoint = decimal.TryParse(item.MoneyPerRedeemedPoint, NumberStyles.Any, CultureInfo.InvariantCulture, out var money) ? money : 0m,
         EffectiveFrom = DateTimeOffset.TryParse(item.EffectiveFrom, out var dto) ? dto : DateTimeOffset.UtcNow
+    };
+
+    private static LoyaltyMemberResponseDTO MapMember(CustomerInfo item) => new()
+    {
+        CustomerId = Guid.TryParse(item.CustomerId, out var id) ? id : Guid.Empty,
+        NormalizedPhone = item.NormalizedPhone,
+        CustomerName = item.CustomerName,
+        LoyaltyTierId = Guid.TryParse(item.LoyaltyTierId, out var tierId) ? tierId : Guid.Empty,
+        LoyaltyTierName = item.LoyaltyTierName,
+        LoyaltyTierCode = item.LoyaltyTierCode,
+        DiscountPercent = decimal.TryParse(item.DiscountPercent, NumberStyles.Any, CultureInfo.InvariantCulture, out var discount) ? discount : 0m,
+        AvailablePoints = item.AvailablePoints,
+        TotalSpent = decimal.TryParse(item.TotalSpent, NumberStyles.Any, CultureInfo.InvariantCulture, out var spent) ? spent : 0m,
+        MoneyPerRedeemedPoint = item.HasMoneyPerRedeemedPoint && decimal.TryParse(item.MoneyPerRedeemedPoint, NumberStyles.Any, CultureInfo.InvariantCulture, out var rate) ? rate : 100m
     };
 }

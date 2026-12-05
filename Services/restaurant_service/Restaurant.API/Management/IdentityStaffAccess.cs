@@ -13,6 +13,12 @@ public sealed class IdentityStaffAccess(UserGrpc.UserGrpcClient users, IManageme
     {
         var reply = await users.GetMeAsync(new GetMeRequest(), Options(ct));
         var actor = Parse(reply);
+        if (actor.RoleId == "customer")
+        {
+            actor.IsAdministrator = false;
+            return actor;
+        }
+
         try
         {
             await management.RequireAdmin(ct);

@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -10,7 +11,12 @@ namespace ApiGateway.Controllers.Ordering;
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/cancellation-requests")]
 [RequireBearerToken(Optional = true)]
-public sealed class CancellationRequestController(CancellationRequestGrpc.CancellationRequestGrpcClient client,
+public sealed class CancellationRequestController(
+    CancellationRequestGrpc.CancellationRequestGrpcClient client,
+    ITableSessionRealtimePublisher sessionRealtimePublisher,
+    IKitchenRealtimePublisher kitchenRealtimePublisher,
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher,
+    IRestaurantStaffScopeResolver scopeResolver,
     IOptions<OrderingClientSettings> settings) : OrderingControllerBase(settings)
 {
     [HttpPost]
@@ -27,6 +33,11 @@ public sealed class CancellationRequestController(CancellationRequestGrpc.Cancel
                 Quantity = body.Quantity,
                 Reason = body.Reason ?? ""
             }, Options(ct));
+            if (reply.Created)
+            {
+                await PublishOrderUpdateAsync(sessionId, reply.Result.OrderId, "cancellation_requested", ct);
+            }
+
             return Result(Map(reply.Result), reply.Created ? 201 : 200);
         }, ct);
     }
@@ -46,6 +57,12 @@ public sealed class CancellationRequestController(CancellationRequestGrpc.Cancel
                 Quantity = body.Quantity,
                 Reason = body.Reason ?? ""
             }, Options(ct));
+            if (reply.Created)
+            {
+                await PublishOrderUpdateAsync(sessionId, reply.Result.OrderId, "cancelled_by_staff", ct);
+                await PublishStaffOrderCancellationAsync(sessionId, reply.Result.OrderId, "cancelled_by_staff", includeKitchen: true, ct);
+            }
+
             return Result(Map(reply.Result), reply.Created ? 201 : 200);
         }, ct);
     }
@@ -82,11 +99,14 @@ public sealed class CancellationRequestController(CancellationRequestGrpc.Cancel
     {
         return Execute(async () =>
         {
-            return Result(Map(await client.ApproveAsync(new CancellationDecisionRequest
+            var info = await client.ApproveAsync(new CancellationDecisionRequest
             {
                 Access = Access(sessionId),
                 Id = id.ToString()
-            }, Options(ct))));
+            }, Options(ct));
+            await PublishOrderUpdateAsync(sessionId, info.OrderId, "cancellation_approved", ct);
+            await PublishStaffOrderCancellationAsync(sessionId, info.OrderId, "cancellation_approved", includeKitchen: true, ct);
+            return Result(Map(info));
         }, ct);
     }
 
@@ -96,12 +116,59 @@ public sealed class CancellationRequestController(CancellationRequestGrpc.Cancel
     {
         return Execute(async () =>
         {
-            return Result(Map(await client.RejectAsync(new CancellationDecisionRequest
+            var info = await client.RejectAsync(new CancellationDecisionRequest
             {
                 Access = Access(sessionId),
                 Id = id.ToString(),
                 Reason = body.Reason ?? ""
-            }, Options(ct))));
+            }, Options(ct));
+            await PublishOrderUpdateAsync(sessionId, info.OrderId, "cancellation_rejected", ct);
+            await PublishStaffOrderCancellationAsync(sessionId, info.OrderId, "cancellation_rejected", includeKitchen: false, ct);
+            return Result(Map(info));
+        }, ct);
+    }
+
+    private Task PublishOrderUpdateAsync(Guid sessionId, string? orderId, string action, CancellationToken ct)
+    {
+        return sessionRealtimePublisher.PublishOrdersUpdatedAsync(new TableSessionOrdersRealtimeEvent
+        {
+            TableSessionId = sessionId,
+            OrderId = Guid.TryParse(orderId, out var parsedOrderId) ? parsedOrderId : null,
+            Action = action
+        }, ct);
+    }
+
+    private async Task PublishStaffOrderCancellationAsync(
+        Guid sessionId,
+        string? orderId,
+        string action,
+        bool includeKitchen,
+        CancellationToken ct)
+    {
+        var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        if (!restaurantId.HasValue)
+        {
+            return;
+        }
+
+        Guid? parsedOrderId = Guid.TryParse(orderId, out var oid) ? oid : null;
+        if (includeKitchen)
+        {
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
+            {
+                RestaurantId = restaurantId.Value,
+                OrderId = parsedOrderId,
+                Action = "item_cancelled"
+            }, ct);
+        }
+
+        await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+        {
+            RestaurantId = restaurantId.Value,
+            Scope = "orders",
+            Action = action,
+            TableSessionId = sessionId,
+            OrderId = parsedOrderId
         }, ct);
     }
 

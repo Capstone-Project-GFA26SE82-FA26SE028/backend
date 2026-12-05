@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -13,8 +14,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/shift-reports")]
 [RequireBearerToken]
-public sealed class ShiftReportController(ShiftReportGrpc.ShiftReportGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+public sealed class ShiftReportController(
+    ShiftReportGrpc.ShiftReportGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpGet("/api/cash-shifts/{cashShiftId:guid}/reconciliation")]
     [ProducesResponseType(typeof(ResponseDTO<ShiftReconciliationDTO>), 200)]
@@ -77,6 +80,7 @@ public sealed class ShiftReportController(ShiftReportGrpc.ShiftReportGrpcClient 
             if (result.Created)
             {
                 Response.Headers.Location = $"/api/shift-reports/{result.Report.ShiftReportId}";
+                await staffRealtimePublisher.PublishCashierAsync(result.Report.RestaurantId, "shifts", "shift_closed", ct);
             }
 
             return (Map(result.Report), result.Created ? 201 : 200);

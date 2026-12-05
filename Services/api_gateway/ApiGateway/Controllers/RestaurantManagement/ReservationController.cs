@@ -1,8 +1,7 @@
-using System.Globalization;
 using ApiGateway.DTOs.Restaurant;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
-using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using Shared.Common.DTOs;
 
@@ -10,36 +9,39 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 
 [ApiController]
 [Route("api/reservations")]
-public sealed class ReservationController(ReservationGrpc.ReservationGrpcClient client) : ReservationControllerBase
+public sealed class ReservationController(
+    ReservationGrpc.ReservationGrpcClient client,
+    IRestaurantStaffRealtimePublisher staffRealtimePublisher,
+    ICustomerReservationRealtimePublisher? customerRealtimePublisher = null) : ReservationControllerBase
 {
     [HttpPost("{id}/reject")]
     [RequireBearerToken]
     public Task<IActionResult> Reject(Guid id, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.RejectAsync(new ReservationIdRequest
+        return Execute(async () => await PublishAndMapAsync(await client.RejectAsync(new ReservationIdRequest
         {
             ReservationId = id.ToString()
-        }, Options(ct))), ct, "Đã từ chối yêu cầu đặt bàn thành công.");
+        }, Options(ct)), "rejected", ct), ct, "Đã từ chối yêu cầu đặt bàn thành công.");
     }
 
     [HttpPost("{id}/check-in")]
     [RequireBearerToken]
     public Task<IActionResult> CheckIn(Guid id, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.CheckInAsync(new ReservationIdRequest
+        return Execute(async () => await PublishAndMapAsync(await client.CheckInAsync(new ReservationIdRequest
         {
             ReservationId = id.ToString()
-        }, Options(ct))), ct, "Đã ghi nhận khách đến thành công.");
+        }, Options(ct)), "checked_in", ct), ct, "Đã ghi nhận khách đến thành công.");
     }
 
     [HttpPost("{id}/cancel")]
     [RequireBearerToken]
     public Task<IActionResult> Cancel(Guid id, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.CancelAsync(new ReservationIdRequest
+        return Execute(async () => await PublishAndMapAsync(await client.CancelAsync(new ReservationIdRequest
         {
             ReservationId = id.ToString()
-        }, Options(ct))), ct, "Đã hủy đặt bàn thành công.");
+        }, Options(ct)), "cancelled", ct), ct, "Đã hủy đặt bàn thành công.");
     }
 
     [HttpPut("{id}")]
@@ -54,7 +56,7 @@ public sealed class ReservationController(ReservationGrpc.ReservationGrpcClient 
                 StartAt = body.StartAt ?? string.Empty
             };
             request.TableIds.AddRange((body.TableIds ?? []).Select(value => value.ToString()));
-            return Map(await client.UpdateAsync(request, Options(ct)));
+            return await PublishAndMapAsync(await client.UpdateAsync(request, Options(ct)), "updated", ct);
         }, ct, "Đã cập nhật lịch đặt bàn thành công.");
     }
 
@@ -69,21 +71,29 @@ public sealed class ReservationController(ReservationGrpc.ReservationGrpcClient 
                 ReservationId = id.ToString()
             };
             request.TableIds.AddRange((body.TableIds ?? []).Select(value => value.ToString()));
-            return Map(await client.ConfirmAsync(request, Options(ct)));
+            return await PublishAndMapAsync(await client.ConfirmAsync(request, Options(ct)), "confirmed", ct);
         }, ct, "Đã xác nhận đặt bàn thành công.");
     }
 
     [HttpPost]
+    [RequireBearerToken]
     public Task<IActionResult> Create(CreateReservationDto body, CancellationToken ct)
     {
-        return Execute(async () => Map(await client.CreateAsync(new CreateReservationRequest
+        return Execute(async () => await PublishAndMapAsync(await client.CreateAsync(new CreateReservationRequest
         {
             RestaurantId = body.RestaurantId.ToString(),
             ContactName = body.ContactName ?? string.Empty,
             Phone = body.Phone ?? string.Empty,
             PartySize = body.PartySize,
             StartAt = body.StartAt ?? string.Empty
-        }, Options(ct))), ct, "Đã tiếp nhận yêu cầu đặt bàn và đang chờ duyệt. Nhà hàng sẽ liên hệ qua điện thoại để xác nhận tình trạng bàn trống.", 201);
+        }, Options(ct)), "created", ct), ct, "Đã tiếp nhận yêu cầu đặt bàn và đang chờ duyệt. Nhà hàng sẽ liên hệ qua điện thoại để xác nhận tình trạng bàn trống.", 201);
+    }
+
+    private async Task<ReservationDto> PublishAndMapAsync(ReservationInfo reservation, string action, CancellationToken ct)
+    {
+        var dto = Map(reservation);
+        await PublishRealtimeAsync(staffRealtimePublisher, customerRealtimePublisher, dto, action, ct);
+        return dto;
     }
 
     [HttpGet]
@@ -193,36 +203,5 @@ public sealed class ReservationController(ReservationGrpc.ReservationGrpcClient 
                 }).ToArray()
             };
         }, ct, "Lấy thông tin xem trước tình trạng bàn trống thành công. Thao tác này không giữ bàn.");
-    }
-
-    private static ReservationDto Map(ReservationInfo reservation)
-    {
-        return new ReservationDto
-        {
-            ReservationId = Guid.Parse(reservation.ReservationId),
-            RestaurantId = Guid.Parse(reservation.RestaurantId),
-            RequestedAreaId = reservation.HasRequestedAreaId ? Guid.Parse(reservation.RequestedAreaId) : null,
-            ContactName = reservation.ContactName,
-            Phone = reservation.Phone,
-            PartySize = reservation.PartySize,
-            StartAt = Timestamp(reservation.StartAt),
-            EndAt = Timestamp(reservation.EndAt),
-            HoldUntil = reservation.HasHoldUntil ? Timestamp(reservation.HoldUntil) : null,
-            Status = reservation.Status,
-            ApprovedByRef = reservation.HasApprovedByRef ? Guid.Parse(reservation.ApprovedByRef) : null,
-            ConfirmedAt = reservation.HasConfirmedAt ? Timestamp(reservation.ConfirmedAt) : null,
-            CancelledAt = reservation.HasCancelledAt ? Timestamp(reservation.CancelledAt) : null,
-            CancelledByRef = reservation.HasCancelledByRef ? Guid.Parse(reservation.CancelledByRef) : null,
-            AssignedRestaurantId = reservation.HasAssignedRestaurantId ? Guid.Parse(reservation.AssignedRestaurantId) : null,
-            AssignedAreaId = reservation.HasAssignedAreaId ? Guid.Parse(reservation.AssignedAreaId) : null,
-            HasConsistentAssignment = reservation.HasConsistentAssignment,
-            TableSessionId = reservation.HasTableSessionId ? Guid.Parse(reservation.TableSessionId) : null,
-            AssignedTableIds = reservation.AssignedTableIds.Select(Guid.Parse).ToArray()
-        };
-    }
-
-    private static DateTimeOffset Timestamp(string value)
-    {
-        return DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
     }
 }

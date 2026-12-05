@@ -53,6 +53,7 @@ public sealed class ReservationService(
 
     public async Task<ReservationDto> Create(CreateReservationDto request, CancellationToken ct)
     {
+        var customerId = await access.RequireCustomerAsync(ct);
         if (request is null || request.RestaurantId == Guid.Empty
             || string.IsNullOrWhiteSpace(request.ContactName) || request.ContactName.Trim().Length > 255
             || request.ContactName.Any(char.IsControl) || string.IsNullOrWhiteSpace(request.Phone)
@@ -77,6 +78,7 @@ public sealed class ReservationService(
             {
                 ReservationId = Guid.NewGuid(),
                 RestaurantId = request.RestaurantId,
+                CustomerUserRef = customerId,
                 RequestedAreaId = null,
                 ContactName = request.ContactName.Trim(),
                 Phone = request.Phone.Trim(),
@@ -87,7 +89,7 @@ public sealed class ReservationService(
                 Status = ReservationStatuses.Pending
             };
             await reservations.AddAsync(reservation, ct);
-            return Map(reservation);
+            return Map(reservation, restaurant.RestaurantName);
         }, ct);
     }
 
@@ -227,11 +229,55 @@ public sealed class ReservationService(
             var actorId = await access.RequireMutationAsync(reservation.RestaurantId, ct);
             RequireConfirmed(reservation);
             RequireChangeDeadline(reservation);
-            reservation.Status = ReservationStatuses.Cancelled;
-            reservation.CancelledAt = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
-            reservation.CancelledByRef = actorId;
-            return Map(reservation);
+            return ApplyCancellation(reservation, actorId);
         }, ct);
+    }
+
+    public async Task<ReservationDto> CancelByCustomer(Guid id, CancellationToken ct)
+    {
+        if (id == Guid.Empty)
+        {
+            throw new ManagementException(400, "Mã đặt bàn không hợp lệ hoặc bị trống.");
+        }
+
+        var customerId = await access.RequireCustomerAsync(ct);
+        ReservationRules.Configuration(settings.Value);
+        var result = await transaction.ExecuteAsync(async () =>
+        {
+            var reservation = await reservations.LockAsync(id, ct)
+                ?? throw new ManagementException(404, "Không tìm thấy thông tin đặt bàn.");
+            if (reservation.CustomerUserRef != customerId)
+            {
+                throw new ManagementException(403, "Bạn không có quyền hủy yêu cầu đặt bàn này.");
+            }
+
+            if (reservation.Status is not (ReservationStatuses.Pending or ReservationStatuses.Confirmed))
+            {
+                throw new ManagementException(409, "Chỉ có thể hủy đặt bàn đang ở trạng thái Chờ xác nhận hoặc Đã xác nhận.");
+            }
+
+            if (clock.GetUtcNow().UtcDateTime > reservation.StartAt.AddMinutes(-settings.Value.MinimumAdvanceMinutes))
+            {
+                if (reservation.Status == ReservationStatuses.Pending)
+                {
+                    reservation.Status = ReservationStatuses.Expired;
+                    return (ReservationDto?)null;
+                }
+
+                throw new ManagementException(409, "Chỉ có thể hủy đặt bàn trước giờ bắt đầu ít nhất 30 phút.");
+            }
+
+            return ApplyCancellation(reservation, customerId);
+        }, ct);
+        return result ?? throw new ManagementException(409, "Đã quá hạn xử lý đặt bàn. Yêu cầu đã hết hạn (Expired).");
+    }
+
+    private ReservationDto ApplyCancellation(Reservation reservation, Guid actorId)
+    {
+        reservation.Status = ReservationStatuses.Cancelled;
+        reservation.CancelledAt = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
+        reservation.CancelledByRef = actorId;
+        return Map(reservation);
     }
 
     public async Task<ReservationDto> Update(Guid id, UpdateReservationDto request, CancellationToken ct)
@@ -309,7 +355,27 @@ public sealed class ReservationService(
         var page = await reservations.GetPageAsync(search, ct);
         return new PageResult<ReservationDto>
         {
-            Items = page.Items.Select(Map).ToList(),
+            Items = page.Items.Select(item => Map(item)).ToList(),
+            TotalCount = page.TotalCount,
+            Page = page.Page,
+            PageSize = page.PageSize
+        };
+    }
+
+    public async Task<PageResult<ReservationDto>> GetMyReservations(ReservationQuery query, CancellationToken ct)
+    {
+        var customerId = await access.RequireCustomerAsync(ct);
+        var search = Search(new ReservationQuery
+        {
+            Status = query?.Status,
+            Page = query?.Page ?? 1,
+            PageSize = query?.PageSize ?? 20
+        });
+        search.CustomerUserRef = customerId;
+        var page = await reservations.GetPageAsync(search, ct);
+        return new PageResult<ReservationDto>
+        {
+            Items = page.Items.Select(item => Map(item)).ToList(),
             TotalCount = page.TotalCount,
             Page = page.Page,
             PageSize = page.PageSize
@@ -620,7 +686,7 @@ public sealed class ReservationService(
             && TimeOnly.FromDateTime(end) <= hour.CloseAt);
     }
 
-    private static ReservationDto Map(Reservation reservation)
+    private static ReservationDto Map(Reservation reservation, string? restaurantName = null)
     {
         var assigned = reservation.Tables.ToArray();
         var restaurantIds = assigned.Select(table => table.Area.RestaurantId).Distinct().ToArray();
@@ -629,6 +695,8 @@ public sealed class ReservationService(
         {
             ReservationId = reservation.ReservationId,
             RestaurantId = reservation.RestaurantId,
+            RestaurantName = restaurantName ?? reservation.Restaurant?.RestaurantName ?? string.Empty,
+            CustomerUserRef = reservation.CustomerUserRef,
             RequestedAreaId = reservation.RequestedAreaId,
             ContactName = reservation.ContactName,
             Phone = reservation.Phone,
@@ -643,9 +711,11 @@ public sealed class ReservationService(
             CancelledByRef = reservation.CancelledByRef,
             AssignedRestaurantId = restaurantIds.Length == 1 ? restaurantIds[0] : null,
             AssignedAreaId = areaIds.Length == 1 ? areaIds[0] : null,
+            AssignedAreaName = areaIds.Length == 1 ? assigned[0].Area?.AreaName : null,
             HasConsistentAssignment = assigned.Length > 0 && restaurantIds.Length == 1 && areaIds.Length == 1,
             TableSessionId = reservation.TableSession?.TableSessionId,
-            AssignedTableIds = assigned.Select(table => table.TableId).Order().ToArray()
+            AssignedTableIds = assigned.Select(table => table.TableId).Order().ToArray(),
+            AssignedTableCodes = assigned.OrderBy(table => table.TableCode).Select(table => table.TableCode).ToArray()
         };
     }
 }

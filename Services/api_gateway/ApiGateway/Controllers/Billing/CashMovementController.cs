@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -13,8 +14,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/cash-movements")]
 [RequireBearerToken]
-public sealed class CashMovementController(CashMovementGrpc.CashMovementGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+public sealed class CashMovementController(
+    CashMovementGrpc.CashMovementGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpPost("/api/cash-shifts/{cashShiftId:guid}/movements")]
     [ProducesResponseType(typeof(ResponseDTO<CashMovementDTO>), 201)]
@@ -40,6 +43,7 @@ public sealed class CashMovementController(CashMovementGrpc.CashMovementGrpcClie
             if (result.Created)
             {
                 Response.Headers.Location = $"/api/cash-movements/{result.Movement.CashMovementId}";
+                await staffRealtimePublisher.PublishCashierAsync(result.Movement.RestaurantId, "shifts", "movement_created", ct);
             }
 
             return (Map(result.Movement), result.Created ? 201 : 200);
