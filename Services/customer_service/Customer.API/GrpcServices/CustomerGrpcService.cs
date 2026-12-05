@@ -14,8 +14,45 @@ namespace Customer.API.GrpcServices;
 public sealed class CustomerGrpcService(
     ICustomerLoyaltyService service,
     CustomerDbContext db,
-    RestaurantDataScope scope) : Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcBase
+    RestaurantDataScope scope, IGuestCustomerScopeClient? guestScopes = null) : Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcBase
 {
+    public override async Task<GuestCustomerReply> GetOrCreateForGuest(GuestCustomerRequest request, ServerCallContext context)
+    {
+        if (guestScopes is null || !Guid.TryParse(request.TableSessionId, out var sessionId) || sessionId == Guid.Empty
+            || request.Phone.Length != 10 || request.Phone[0] != '0' || request.Phone[1] == '0'
+            || request.Phone.Any(value => value < '0' || value > '9'))
+        {
+            throw new RpcException(new Status(guestScopes is null ? StatusCode.Unavailable : StatusCode.InvalidArgument,
+                "Yêu cầu phiên bàn và số điện thoại 10 chữ số hợp lệ."));
+        }
+
+        var restaurantId = await guestScopes.Resolve(sessionId, request.Phone, context.CancellationToken);
+        var header = ReadRestaurantHeader(context);
+        if ((scope.RestaurantId.HasValue && scope.RestaurantId != restaurantId)
+            || (header.HasValue && header != restaurantId))
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Nhà hàng không khớp với phiên bàn đã xác minh."));
+        }
+
+        scope.Select(restaurantId);
+        try
+        {
+            var customer = await service.GetOrCreate(new CreateCustomerDTO
+            {
+                PhoneNumber = request.Phone
+            }, context.CancellationToken);
+            return new GuestCustomerReply
+            {
+                RestaurantId = restaurantId.ToString(),
+                Customer = CustomerMapping.Map(customer)
+            };
+        }
+        catch (CustomerException error)
+        {
+            throw new RpcException(new Status(MapStatusCode(error.StatusCode), error.Message));
+        }
+    }
+
     public override async Task<CustomerInfo> GetOrCreate(CreateCustomerRequest request, ServerCallContext context)
     {
         try

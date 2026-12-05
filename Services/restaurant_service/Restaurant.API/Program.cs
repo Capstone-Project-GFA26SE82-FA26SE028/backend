@@ -129,6 +129,12 @@ builder.Services.AddGrpcClient<Backend.Contracts.Ordering.StaffTransferGuardGrpc
 
 builder.Services.AddScoped<Restaurant.DAL.Interfaces.ITableTransferSessionRepository, Restaurant.DAL.Implements.TableTransferSessionRepository>();
 builder.Services.AddScoped<Restaurant.BLL.Interfaces.ITableTransferSessionService, Restaurant.BLL.Implements.TableTransferSessionService>();
+builder.Services.AddScoped<Restaurant.BLL.Interfaces.IGuestLoyaltyCustomerClient, Restaurant.API.Management.GuestLoyaltyCustomerClient>();
+builder.Services.AddGrpcClient<Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Customer"] ?? "https://localhost:5005");
+});
+
 var app = builder.Build();
 app.MapGrpcService<Restaurant.API.GrpcServices.TableTransferSessionGrpcService>();
 app.MapGrpcService<Restaurant.API.GrpcServices.StaffTransferReceiptGrpcService>();

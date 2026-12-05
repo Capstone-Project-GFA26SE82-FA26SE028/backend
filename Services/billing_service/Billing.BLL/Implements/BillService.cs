@@ -140,7 +140,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
             var latest = await source.GetBySessionAsync(tableSessionId, ct);
             ValidateSource(latest, tableSessionId);
-            if (Fingerprint(latest) != fingerprint)
+            if (Fingerprint(latest) != fingerprint || latest.CustomerRef != snapshot.CustomerRef)
             {
                 throw new BillingException(409, "Dữ liệu đơn hàng đã thay đổi trong khi tạo hóa đơn. Vui lòng kiểm tra lại đơn hàng và thử lại.");
             }
@@ -236,7 +236,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             var draft = BuildRefresh(stored, snapshot, fingerprint);
             var latest = await source.GetBySessionAsync(sessionId, ct);
             ValidateSource(latest, sessionId, requireItems: false);
-            if (Fingerprint(latest) != fingerprint)
+            if (Fingerprint(latest) != fingerprint || latest.CustomerRef != snapshot.CustomerRef)
             {
                 throw new BillingException(409, "Dữ liệu đơn hàng đã thay đổi trong khi làm mới hóa đơn. Vui lòng kiểm tra lại đơn hàng và thử lại.");
             }
@@ -264,6 +264,15 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             stored.ServiceAmount = draft.ServiceAmount;
             stored.VatAmount = draft.VatAmount;
             stored.TotalAmount = draft.TotalAmount;
+            if (!stored.CustomerRef.HasValue && snapshot.CustomerRef is Guid linkedCustomer && linkedCustomer != Guid.Empty)
+            {
+                stored.CustomerRef = linkedCustomer;
+                if (customers is not null)
+                {
+                    await ApplyTierDiscountCoreAsync(stored, linkedCustomer, actor.UserId, throwIfNoDiscount: false, persistedBill: true, ct);
+                }
+            }
+
             return stored;
         }, ct);
         var result = Map(bill);
@@ -432,6 +441,11 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         ValidateSource(current, sessions[0], requireItems: false);
         result.SourceStatus = current.PendingOrderCount == 0 && current.RestaurantId == bill.RestaurantId
             && result.Items.All(line => line.Item.SourceFingerprint == Fingerprint(current)) ? "Current" : "Stale";
+        if (bill.Status == "Unpaid" && !bill.CustomerRef.HasValue && current.CustomerRef.HasValue)
+        {
+            result.SourceStatus = "Stale";
+        }
+
         if (result.SourceStatus == "Stale")
         {
             result.Warnings.Add("Dữ liệu đơn hàng đã thay đổi sau khi tạo hóa đơn. Không được thu tiền bằng bản chụp này.");

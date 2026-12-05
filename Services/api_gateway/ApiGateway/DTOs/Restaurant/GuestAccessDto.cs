@@ -8,4 +8,5 @@ public sealed class GuestAccessDto
     public string? CustomerName { get; set; }
     public int? AvailablePoints { get; set; }
     public string? LoyaltyTierName { get; set; }
+    public string LoyaltyLinkStatus { get; set; } = "NotRequested";
 }

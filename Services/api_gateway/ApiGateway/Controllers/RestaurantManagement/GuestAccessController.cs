@@ -2,65 +2,51 @@ using System.Globalization;
 using ApiGateway.DTOs.Restaurant;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
+using Grpc.Core;
+using Shared.Common.DTOs;
 
 namespace ApiGateway.Controllers.RestaurantManagement;
 
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/guest-access")]
 public sealed class GuestAccessController(
-    GuestAccessGrpc.GuestAccessGrpcClient client,
-    Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcClient customerClient) : ManagementControllerBase
+    GuestAccessGrpc.GuestAccessGrpcClient client) : ManagementControllerBase
 {
     [HttpPost("join")]
     public Task<IActionResult> Join(Guid sessionId, JoinTableSessionDto body, CancellationToken ct)
     {
         return Execute(async () =>
         {
-            var input = body.PhoneOrCode?.Trim() ?? "";
-            string? customerId = null;
-            string? customerName = null;
-            int? availablePoints = null;
-            string? loyaltyTierName = null;
-
-            if (input.Length == 10 && input[0] == '0' && input.All(char.IsDigit))
+            GuestAccessReply reply;
+            try
             {
-                try
+                reply = await client.JoinAsync(new GuestJoinRequest
                 {
-                    var customer = await customerClient.GetOrCreateAsync(new Backend.Contracts.Customer.CreateCustomerRequest
-                    {
-                        Phone = input,
-                        Name = ""
-                    }, Options(ct));
-                    customerId = customer.CustomerId;
-                    customerName = customer.CustomerName;
-                    availablePoints = customer.AvailablePoints;
-                    loyaltyTierName = customer.LoyaltyTierName;
-                }
-                catch
+                    TableSessionId = sessionId.ToString(),
+                    PhoneOrCode = body.PhoneOrCode?.Trim() ?? string.Empty
+                }, Options(ct));
+            }
+            catch (RpcException error) when (!ct.IsCancellationRequested
+                && error.Trailers.GetValue("management-error-code") is string code && code.StartsWith("Loyalty", StringComparison.Ordinal))
+            {
+                var status = error.StatusCode switch
                 {
-                    // Proceed with guest access if customer lookup fails
-                }
+                    Grpc.Core.StatusCode.InvalidArgument => 400,
+                    Grpc.Core.StatusCode.PermissionDenied => 403,
+                    Grpc.Core.StatusCode.NotFound => 404,
+                    Grpc.Core.StatusCode.AlreadyExists or Grpc.Core.StatusCode.FailedPrecondition => 409,
+                    _ => 503
+                };
+                return StatusCode(status, new ResponseDTO(error.Status.Detail, status, result: new
+                {
+                    TableSessionId = sessionId,
+                    LoyaltyLinkStatus = status == 409 ? "Conflict" : "Failed",
+                    Code = code,
+                    Retryable = status == 503
+                }));
             }
 
-            var request = new GuestJoinRequest
-            {
-                TableSessionId = sessionId.ToString(),
-                PhoneOrCode = input
-            };
-            if (!string.IsNullOrEmpty(customerId))
-            {
-                request.CustomerId = customerId;
-            }
-
-            var reply = await client.JoinAsync(request, Options(ct));
             var result = Map(reply);
-            if (!string.IsNullOrEmpty(customerId))
-            {
-                result.CustomerId = Guid.Parse(customerId);
-                result.CustomerName = customerName;
-                result.AvailablePoints = availablePoints;
-                result.LoyaltyTierName = loyaltyTierName;
-            }
             var isHttps = Request.IsHttps;
             Response.Cookies.Append(CookieName(sessionId), reply.Token, new CookieOptions
             {
@@ -98,7 +84,13 @@ public sealed class GuestAccessController(
         return new GuestAccessDto
         {
             TableSessionId = Guid.Parse(reply.TableSessionId),
-            ExpiresAt = DateTime.Parse(reply.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+            ExpiresAt = DateTime.Parse(reply.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            CustomerId = reply.HasCustomerId && Guid.TryParse(reply.CustomerId, out var customerId) ? customerId : null,
+            CustomerName = reply.HasCustomerName ? reply.CustomerName : null,
+            AvailablePoints = reply.HasAvailablePoints ? reply.AvailablePoints : null,
+            LoyaltyTierName = reply.HasLoyaltyTierName ? reply.LoyaltyTierName : null,
+            LoyaltyLinkStatus = string.IsNullOrEmpty(reply.LoyaltyLinkStatus)
+                ? reply.HasCustomerId ? "Linked" : "NotRequested" : reply.LoyaltyLinkStatus
         };
     }
 }

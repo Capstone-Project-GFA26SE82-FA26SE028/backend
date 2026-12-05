@@ -134,7 +134,18 @@ message CustomerListReply {
   int32 page_size = 4;
 }
 
+message GuestCustomerRequest {
+  string table_session_id = 1;
+  string phone = 2;
+}
+
+message GuestCustomerReply {
+  string restaurant_id = 1;
+  CustomerInfo customer = 2;
+}
+
 service CustomerGrpc {
+  rpc GetOrCreateForGuest(GuestCustomerRequest) returns (GuestCustomerReply);
   rpc GetOrCreate(CreateCustomerRequest) returns (CustomerInfo);
   rpc GetByPhone(PhoneRequest) returns (CustomerInfo);
   rpc GetById(CustomerIdRequest) returns (CustomerInfo);
