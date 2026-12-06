@@ -72,7 +72,7 @@ public sealed class AssistantTestContext : IGuestAccessClient, ICatalogMenuClien
         return new RecommendationService(this, this, new MenuContextReader(this, options), model ?? this, options, TimeProvider.System);
     }
 
-    public ChatRequestDTO Question(string message = "Is beef rice available?")
+    public ChatRequestDTO Question(string message = "Beef rice")
     {
         return new ChatRequestDTO(Guest, message, []);
     }

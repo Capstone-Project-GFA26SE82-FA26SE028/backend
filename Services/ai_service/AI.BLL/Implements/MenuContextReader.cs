@@ -35,13 +35,31 @@ public sealed class MenuContextReader(ICatalogMenuClient catalog, IOptions<AISet
 
     public IReadOnlyList<MenuItemDTO> Candidates(IEnumerable<MenuItemDTO> menu, string query)
     {
-        var words = Regex.Matches(query, @"[\p{L}\p{N}]+")
-            .Select(match => match.Value).Where(word => word.Length > 2).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return menu.OrderByDescending(item => words.Sum(word =>
-                (item.ItemName.Contains(word, StringComparison.OrdinalIgnoreCase) ? 6 : 0)
-                + (item.CategoryName.Contains(word, StringComparison.OrdinalIgnoreCase) ? 3 : 0)
-                + (item.Description?.Contains(word, StringComparison.OrdinalIgnoreCase) == true ? 1 : 0)))
-            .ThenBy(item => item.ItemId).Take(options.Value.ModelCandidateCount).ToArray();
+        var ignored = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "cho", "minh", "toi", "ban", "mon", "nao", "gi", "co", "goi", "mot", "gia", "duoi", "nghin", "ngan",
+            "the", "and", "for", "please", "what", "can", "order", "some", "suggest", "recommend"
+        };
+        var folded = ChatConversation.Fold(query);
+        var words = Regex.Matches(folded, @"[\p{L}\p{N}]+")
+            .Select(match => match.Value).Where(word => word.Length >= 2 && !ignored.Contains(word)).Distinct().ToList();
+        if (words.Any(word => word is "nuoc" or "uong" or "drink" or "drinks" or "beverage"))
+        {
+            words.AddRange(["do uong", "drink", "beverage"]);
+        }
+
+        return menu.Select(item => new
+            {
+                Item = item,
+                Name = ChatConversation.Fold(item.ItemName),
+                Category = ChatConversation.Fold(item.CategoryName),
+                Description = ChatConversation.Fold(item.Description ?? string.Empty)
+            })
+            .OrderByDescending(value => words.Distinct().Sum(word =>
+                (value.Name.Contains(word, StringComparison.Ordinal) ? 6 : 0)
+                + (value.Category.Contains(word, StringComparison.Ordinal) ? 3 : 0)
+                + (value.Description.Contains(word, StringComparison.Ordinal) ? 1 : 0)))
+            .ThenBy(value => value.Item.ItemId).Take(options.Value.ModelCandidateCount).Select(value => value.Item).ToArray();
     }
 
     public async Task<MenuItemDTO?> Refresh(GuestContext guest, Guid restaurantId, Guid itemId, CancellationToken ct)

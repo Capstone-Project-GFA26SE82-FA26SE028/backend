@@ -25,8 +25,20 @@ public sealed class ChatService(
         var detectedLanguage = ChatConversation.PreferredLanguage(request.Message);
         var language = detectedLanguage.Length > 0 ? detectedLanguage : state.Language;
         state = state with { Language = language };
+        var smallTalk = ChatAnswer.SmallTalk(question);
+        if (smallTalk is not null && (request.ConversationContext is not null || request.History.Count == 0))
+        {
+            language = smallTalk[..2];
+            state = state with { Language = language };
+            var text = smallTalk.EndsWith("thanks", StringComparison.Ordinal)
+                ? ChatText.Pick(language, "You're welcome. Ask me if you need another dish or price checked.", "Không có gì nhé. Bạn cần xem món khác hoặc kiểm tra giá thì cứ hỏi mình.")
+                : NonMenuReply("greeting", language);
+            return Reply(text, [], false, state, guest);
+        }
+
         var foodFacts = ChatConversation.AsksFoodFacts(question);
-        var itemFacts = ChatConversation.AsksItemFacts(question);
+        var focus = ChatAnswer.Focus(question);
+        var itemFacts = ChatConversation.AsksItemFacts(question) || focus is "description" or "compare";
         if (foodFacts && !itemFacts && (request.ConversationContext is not null || request.History.Count == 0))
         {
             state = ChatConversation.Update(state, question, []);
@@ -45,6 +57,11 @@ public sealed class ChatService(
         var (references, ambiguous) = ChatConversation.References(question, named, state.PresentedItems);
         var excluding = ChatConversation.ExcludesDishes(question);
         state = ChatConversation.Update(state, question, references);
+        if (references.Count == 2 && ChatConversation.WantsCheaper(question))
+        {
+            focus = "compare";
+            itemFacts = true;
+        }
         if (foodFacts && !itemFacts)
         {
             return Reply(ChatText.MissingFoodFacts(language), [], false, state, guest);
@@ -59,6 +76,16 @@ public sealed class ChatService(
             var directItems = await ReadSelected(request, guest, references, state, false, null, ct);
             var searchLimited = source.TotalCount > source.Items.Count;
             return Reply(Answer(directItems, directLanguage, state, false, false, searchLimited), directItems, searchLimited, state, guest);
+        }
+
+        if (!ambiguous && !foodFacts && !state.HasAllergyConcern && !state.HasDietaryRestriction
+            && (!ChatConversation.WantsSelection(question) || focus == "compare") && !ChatConversation.AsksForAdditionalSuggestions(question)
+            && (references.Count == 1 && focus is "description" or "availability" || references.Count == 2 && focus == "compare"))
+        {
+            AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+            var directItems = await ReadSelected(request, guest, references, state, false, null, ct);
+            var searchLimited = source.TotalCount > source.Items.Count;
+            return Reply(Answer(directItems, language, state, false, false, searchLimited, focus), directItems, searchLimited, state, guest);
         }
 
         var candidates = await Candidates(request, guest, source.Items, state, references, ct);
@@ -144,8 +171,15 @@ public sealed class ChatService(
         }
 
         var ids = SelectItems(plan, keyed, references, state, informationRequested, recommend, cheaperThan);
+        if (recommend && ChatConversation.AsksForAlternatives(question) && references.Count == 0)
+        {
+            ids = ids.Concat(keyed.Values.Where(item => AssistantRules.CanRecommend(item)
+                && !ChatConversation.IsExcluded(item, state) && ChatConversation.MatchesPreference(item, state)
+                && ChatConversation.WithinBudget(item, state, cheaperThan)).Select(item => item.ItemId)).Distinct().ToArray();
+        }
+
         var selected = await ReadSelected(request, guest, ids, state, recommend, cheaperThan, ct);
-        var answer = Answer(selected, language, state, recommend, uncertainFood, limited);
+        var answer = Answer(selected, language, state, recommend, uncertainFood, limited, focus);
         if (informationRequested && itemFacts && ChatConversation.AsksForAdditionalSuggestions(question)
             && !uncertainFood && !state.HasAllergyConcern && !state.HasDietaryRestriction)
         {
@@ -297,12 +331,26 @@ public sealed class ChatService(
     }
 
     private static string Answer(IReadOnlyList<MenuItemDTO> items, string language, ChatContextDTO state,
-        bool recommend, bool foodFacts, bool limited)
+        bool recommend, bool foodFacts, bool limited, string focus = "general")
     {
         var answer = items.Count > 0
-            ? string.Join("\n", items.Select(item => ChatText.Item(item, language, recommend ? null : state.MaximumPrice, state.StrictPriceLimit)))
+            ? string.Join("\n", items.Select(item => ChatAnswer.Item(item, language, recommend ? "recommendation" : focus, recommend ? null : state.MaximumPrice, state.StrictPriceLimit)))
             : ChatText.Pick(language, "I couldn't find a verified match in the current menu. You can try a dish name or ask a staff member.",
                 "Mình chưa tìm được món phù hợp trong thực đơn hiện tại. Bạn có thể nhắc tên món hoặc hỏi nhân viên.");
+        if (focus == "compare" && items.Count > 0)
+        {
+            var comparison = ChatAnswer.Compare(items, language);
+            if (comparison.Length > 0)
+            {
+                answer += "\n" + comparison;
+            }
+        }
+
+        if (recommend && items.Count > 0)
+        {
+            answer = ChatText.Pick(language, "You can consider:\n", "Bạn có thể cân nhắc:\n") + answer;
+        }
+
         if (foodFacts)
         {
             answer += "\n" + ChatText.MissingFoodFacts(language);
