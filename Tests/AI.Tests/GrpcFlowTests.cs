@@ -122,7 +122,7 @@ public sealed class GrpcFlowTests
         return new ChatRequest
         {
             Access = Access(data),
-            Message = "Is beef rice available?"
+            Message = "Beef rice"
         };
     }
 

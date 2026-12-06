@@ -176,6 +176,39 @@ public sealed class ClientContractTests
     }
 
     [Fact]
+    public async Task ChatUsesCompactMenuRowsWithoutLosingFactsOrConversationOrder()
+    {
+        var context = new AssistantTestContext();
+        var menu = Enumerable.Range(0, 8).Select(index => new ModelItemDTO($"m{index}", $"Dish {index}",
+            "Main dishes", new string('d', 90), index == 0 ? null : 45000, index != 0)).ToArray();
+        var data = new ChatModelRequestDTO("Recommend another dish", [new ConversationTurn("user", "My budget is 50000")], menu)
+        {
+            PreviousItems = [null, "m1"],
+            ExcludedItems = ["m1"],
+            MaximumPrice = 50000
+        };
+        using var capacity = new ModelCapacity(Options.Create(context.Settings));
+        using var http = Http(new Handler(async (request, ct) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var text = body.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
+            using var input = JsonDocument.Parse(text);
+            var first = input.RootElement.GetProperty("menu")[0];
+            Assert.Equal("m0", first[0].GetString());
+            Assert.Equal(JsonValueKind.Null, first[3].ValueKind);
+            Assert.False(first[4].GetBoolean());
+            Assert.Equal(new string('d', 90), first[5].GetString());
+            Assert.Equal(JsonValueKind.Null, input.RootElement.GetProperty("context").GetProperty("previousItems")[0].ValueKind);
+            Assert.Equal("My budget is 50000", input.RootElement.GetProperty("history")[0][1].GetString());
+            var previousFormat = JsonSerializer.Serialize(data, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Assert.True(text.Length < previousFormat.Length * 0.85, "Compact input should save at least 15% characters for this fixed menu without dropping data.");
+            return Completed("{\"intent\":\"recommendation\",\"language\":\"en\",\"preference\":\"none\",\"needsFoodVerification\":false,\"rememberFoodRestriction\":false,\"informationKeys\":[],\"recommendationKeys\":[\"m2\"],\"maximumPrice\":50000}");
+        }));
+        var plan = await Model(http, capacity, context).ChatAsync(data, default);
+        Assert.Equal("m2", Assert.Single(plan.RecommendationKeys));
+    }
+
+    [Fact]
     public async Task RecommendationRequestUsesCartAndOnlySuppliedCandidateKeys()
     {
         var context = new AssistantTestContext();

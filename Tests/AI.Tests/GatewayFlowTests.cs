@@ -46,7 +46,7 @@ public sealed class GatewayFlowTests
         client.DefaultRequestHeaders.Add("Cookie", $"guest_access_{data.Guest.TableSessionId:N}={data.Guest.Token}");
         var path = $"/api/ai/table-sessions/{data.Guest.TableSessionId}/chat";
 
-        using var timedOut = await client.PostAsJsonAsync(path, new { message = "Is beef rice available?" });
+        using var timedOut = await client.PostAsJsonAsync(path, new { message = "Beef rice" });
         using var body = JsonDocument.Parse(await timedOut.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.GatewayTimeout, timedOut.StatusCode);
         Assert.Contains("nhân viên", body.RootElement.GetProperty("message").GetString());
@@ -107,7 +107,7 @@ public sealed class GatewayFlowTests
         using var client = gateway.GetTestClient();
         client.DefaultRequestHeaders.Add("Cookie", $"guest_access_{data.Guest.TableSessionId:N}={data.Guest.Token}");
 
-        using var result = await client.PostAsJsonAsync($"/api/ai/table-sessions/{data.Guest.TableSessionId}/chat", new { message = "Is beef rice available?" });
+        using var result = await client.PostAsJsonAsync($"/api/ai/table-sessions/{data.Guest.TableSessionId}/chat", new { message = "Beef rice" });
         using var body = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
 
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
@@ -133,7 +133,7 @@ public sealed class GatewayFlowTests
         using var client = gateway.GetTestClient();
         client.DefaultRequestHeaders.Add("Cookie", $"guest_access_{data.Guest.TableSessionId:N}={data.Guest.Token}");
         var root = $"/api/ai/table-sessions/{data.Guest.TableSessionId}";
-        using var chat = await client.PostAsJsonAsync(root + "/chat", new { message = "Is beef rice available?", history = Array.Empty<object>() });
+        using var chat = await client.PostAsJsonAsync(root + "/chat", new { message = "Beef rice", history = Array.Empty<object>() });
         Assert.Equal(HttpStatusCode.OK, chat.StatusCode);
         Assert.Equal("no-store", chat.Headers.CacheControl!.ToString());
         using var response = JsonDocument.Parse(await chat.Content.ReadAsStringAsync());
@@ -184,7 +184,7 @@ public sealed class GatewayFlowTests
         client.DefaultRequestHeaders.Add("Cookie", $"guest_access_{data.Guest.TableSessionId:N}={data.Guest.Token}");
 
         using var result = await client.PostAsJsonAsync($"/api/ai/table-sessions/{data.Guest.TableSessionId}/chat",
-            new { message = "Is beef rice available?" });
+            new { message = "Beef rice" });
         Assert.Equal(HttpStatusCode.Forbidden, result.StatusCode);
         Assert.Equal(1, data.ModelCalls);
         Assert.DoesNotContain("Beef rice", await result.Content.ReadAsStringAsync());

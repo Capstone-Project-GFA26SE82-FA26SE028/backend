@@ -49,7 +49,7 @@ internal static class ChatConversation
     private static readonly Regex Cheaper = Pattern(@"\b(?:re hon|cheaper|less expensive)\b");
     private static readonly Regex Vietnamese = Pattern(@"\b(?:xin chao|cam on|tiep di|minh|chao ban|goi y|mon (?:do|ay|nay|thu|gi|nao|an|nong|nhe)|gia bao nhieu|bao nhieu|con hang|con khong|an gi|am bung|am nguoi|nhe bung|it cay|khong cay|khong an|dau phong|di ung|phuc vu|thuc don|nha hang|duoi|dat duoc|ke chuyen|viet cho|cho hoi)\b");
 
-    private static readonly Regex English = Pattern(@"\b(?:what|which|how|is|are|does|please|i|my|safe|vegetarian|vegan|contain|gluten|spicy|recommend|suggest|price|available|hello|thanks|thank you)\b");
+    private static readonly Regex English = Pattern(@"\b(?:what|which|how|is|are|does|please|i|my|safe|vegetarian|vegan|contain|gluten|spicy|recommend|suggest|price|available|hello|thanks|thank you|describe|description|compare|category)\b");
     private static readonly Regex Neutral = Pattern(@"^\s*(?:ok|okay|yes|no|hmm|uh|[0-9]+)\s*[.!?]*\s*$");
 
     public static bool IsLanguageNeutral(string message)
@@ -288,6 +288,12 @@ internal static class ChatConversation
         else if (ExcludesDishes(question))
         {
             excluded = excluded.Concat(references).Distinct().TakeLast(MaximumExclusions).ToArray();
+        }
+
+        if (AsksForAlternatives(question) && references.Count == 0 && !Restore.IsMatch(question))
+        {
+            excluded = excluded.Concat(state.PresentedItems).Where(id => id != Guid.Empty)
+                .Distinct().TakeLast(MaximumExclusions).ToArray();
         }
 
         var maximum = state.MaximumPrice;

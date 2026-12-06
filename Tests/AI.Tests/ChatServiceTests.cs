@@ -699,7 +699,7 @@ public sealed class ChatServiceTests
         {
             ConversationContext = excluded.ConversationContext
         }, default);
-        Assert.Equal("Súp bí đỏ", Assert.Single(next.Items).ItemName);
+        Assert.Empty(next.Items); // The only remaining dish was already presented; do not repeat it.
 
         var restored = await context.Chat().Chat(context.Question("Gợi ý lại cháo cho mình.") with
         {
