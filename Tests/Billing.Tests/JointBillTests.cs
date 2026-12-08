@@ -9,6 +9,8 @@ using Billing.DAL.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Shared.Common.Billing;
+using Shared.Common.Realtime;
+using Shared.Persistence.Notifications;
 using Shared.Persistence.UnitOfWorks;
 
 namespace Billing.Tests;
@@ -167,6 +169,13 @@ public sealed class JointBillTests
         Assert.Equal("Paid", (await f.Db.Bills.SingleAsync()).Status);
         Assert.All(await f.Db.BillCheckouts.ToListAsync(), value => Assert.Equal("Paid", value.Status));
         Assert.Single(await f.Db.Payments.ToListAsync());
+        var rows = await f.Db.Set<NotificationOutbox>().AsNoTracking()
+            .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync();
+        var paid = Assert.Single(rows.Select(value => JsonSerializer.Deserialize<CashierStateEvent>(value.Payload)!),
+            value => value.Action == "joint_bill_paid");
+        Assert.Equal("Paid", paid.Status);
+        Assert.Equal(f.Id, paid.JointBillId);
+        Assert.Equal(f.Sources.Keys.Order(), paid.TableSessionIds.Order());
     }
 
     [Fact]
@@ -188,6 +197,12 @@ public sealed class JointBillTests
         Assert.False(replay.Created);
         Assert.Equal(100m, first.Payment.ChangeAmount);
         Assert.Single(await f.Db.CashMovements.ToListAsync());
+        var realtime = (await f.Db.Set<NotificationOutbox>().AsNoTracking()
+            .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync())
+            .Select(value => JsonSerializer.Deserialize<CashierStateEvent>(value.Payload)!).ToArray();
+        var paidEvent = Assert.Single(realtime.Where(value => value.Action == "joint_bill_paid"));
+        Assert.Equal("Paid", paidEvent.Status);
+        Assert.Equal(f.Sources.Keys.Order(), paidEvent.TableSessionIds.Order());
         var settlement = new PaymentSettlementService(new BillRepository(f.Db), new BillCheckoutRepository(f.Db),
             new PaymentRepository(f.Db), new UnitOfWork<BillingDbContext>(f.Db), Options.Create(new CashPaymentSettings
             {
@@ -266,6 +281,93 @@ public sealed class JointBillTests
             Assert.Equal(42.50m, item.CogsSnapshot);
             Assert.Equal("Served", item.Item.Status);
         });
+    }
+
+    [Fact]
+    public async Task PendingItemsRemainVisibleWithoutEnteringTotalsAndInvalidateTheToken()
+    {
+        await using var f = await Fixture.Create();
+        var before = await f.Preview();
+        var source = f.Sources.Values.First();
+        var pending = JsonSerializer.Deserialize<BillSourceLineDTO>(JsonSerializer.Serialize(source.Items[0]))!;
+        pending.OrderItemId = Guid.NewGuid();
+        pending.OrderStatus = "PendingConfirmation";
+        source.PendingOrderCount = 1;
+        source.PendingItems.Add(pending);
+        var stale = await f.Service.Create(f.Restaurant, f.Id, f.Request, default);
+        Assert.Equal("PreviewChanged", stale.Code);
+        Assert.Empty(await f.Db.Bills.ToListAsync());
+        var preview = await f.Preview();
+        Assert.Equal("PendingOrders", preview.Code);
+        Assert.False(preview.CanCreate);
+        Assert.Equal(before.Preview.Bill.TotalAmount, preview.Preview.Bill.TotalAmount);
+        var row = Assert.Single(preview.Preview.Items.Where(value => !value.IsBillable));
+        Assert.Equal("PendingConfirmation", row.OrderStatus);
+        Assert.Null(row.BillableLineTotal);
+        Assert.Equal("T06", row.SourceTableCode);
+        Assert.Equal("PendingOrders", (await Assert.ThrowsAsync<BillingException>(() =>
+            f.Service.Create(f.Restaurant, f.Id, f.Request, default))).Code);
+        source.PendingItems.Clear();
+        source.PendingOrderCount = 0;
+        pending.OrderStatus = "Confirmed";
+        source.Items.Add(pending);
+        Assert.Equal("PreviewChanged", (await f.Service.Create(f.Restaurant, f.Id, f.Request, default)).Code);
+        Assert.True((await f.Preview()).CanCreate);
+    }
+
+    [Fact]
+    public async Task JointBillEventsContainEverySessionAndCommittedLifecycleStatus()
+    {
+        await using var f = await Fixture.Create();
+        await f.CreateBill();
+        await f.Service.Print(f.Restaurant, f.Id, default);
+        await f.Service.Recall(f.Restaurant, f.Id, default);
+        await f.Service.Cancel(f.Restaurant, f.Id, default);
+        var events = (await f.Db.Set<NotificationOutbox>().AsNoTracking()
+            .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync())
+            .Select(value => JsonSerializer.Deserialize<CashierStateEvent>(value.Payload)!).ToArray();
+        foreach (var pair in new[]
+        {
+            ("joint_bill_created", "Prepared"), ("joint_bill_printed", "Printed"),
+            ("joint_bill_recalled", "Prepared"), ("joint_bill_cancelled", "Cancelled")
+        })
+        {
+            var value = Assert.Single(events.Where(value => value.Action == pair.Item1));
+            Assert.Equal(pair.Item2, value.Status);
+            Assert.Equal(f.Restaurant, value.RestaurantId);
+            Assert.Equal(f.Id, value.JointBillId);
+            Assert.NotNull(value.BillId);
+            Assert.Equal(f.Sources.Keys.Order(), value.TableSessionIds.Order());
+        }
+
+        var count = events.Length;
+        await f.Service.Cancel(f.Restaurant, f.Id, default);
+        Assert.Equal(count, await f.Db.Set<NotificationOutbox>()
+            .CountAsync(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)));
+    }
+
+    [Fact]
+    public async Task RealtimeOutboxRollsBackWithBusinessTransaction()
+    {
+        await using var f = await Fixture.Create();
+        await using (var transaction = await f.Db.Database.BeginTransactionAsync())
+        {
+            CashierRealtimeOutbox.Enqueue(f.Db, new CashierStateEvent
+            {
+                RestaurantId = f.Restaurant,
+                Scope = "orders",
+                OrderId = Guid.NewGuid(),
+                TableSessionIds = [f.Request.PrimarySessionId],
+                Action = "order_created",
+                Status = "PendingConfirmation"
+            });
+            await f.Db.SaveChangesAsync();
+            await transaction.RollbackAsync();
+        }
+
+        f.Db.ChangeTracker.Clear();
+        Assert.Empty(await f.Db.Set<NotificationOutbox>()
+            .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync());
     }
 
     internal sealed class Fixture : IAsyncDisposable, IBillSourceClient, IBillingSessionDisplayClient, ICheckoutSourceClient

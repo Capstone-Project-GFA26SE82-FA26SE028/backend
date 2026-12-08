@@ -2,6 +2,16 @@ namespace ApiGateway.Realtime;
 
 public sealed class RestaurantStaffRealtimeEvent
 {
+    public Guid? EventId { get; set; }
+
+    public Guid? JointBillId { get; set; }
+
+    public IReadOnlyList<Guid> TableSessionIds { get; set; } = [];
+
+    public string? Status { get; set; }
+
+    public DateTimeOffset? OccurredAt { get; set; }
+
     public Guid RestaurantId { get; set; }
 
     public string Scope { get; set; } = string.Empty;

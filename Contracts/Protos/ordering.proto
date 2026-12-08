@@ -37,6 +37,7 @@ message BillingOrderSnapshot {
   int32 pending_order_count = 3;
   repeated BillingOrderLine items = 4;
   optional string customer_ref = 5;
+  repeated BillingOrderLine pending_items = 6;
 }
 message BillingOrderLine {
   string order_id = 1;
@@ -50,6 +51,7 @@ message BillingOrderLine {
   string status = 9;
   repeated QuotedOptionInfo options = 10;
   optional string cogs_snapshot = 11;
+  string order_status = 12;
 }
 
 message OrderingAccess { string table_session_id = 1; string guest_token = 2; }

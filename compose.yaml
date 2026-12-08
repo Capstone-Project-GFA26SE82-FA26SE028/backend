@@ -129,6 +129,7 @@ services:
       context: .
       dockerfile: Services/ordering_service/Ordering.API/Dockerfile
     environment:
+      Notifications__GatewayUrl: http://gateway:5000
       TableTransfer__ServiceKey: ${TABLE_TRANSFER_SERVICE_KEY:-${JWT_SECRET_KEY}}
       ASPNETCORE_ENVIRONMENT: Docker
       Cloudinary__CloudName: ${CLOUDINARY_CLOUD_NAME:-dworxzse0}

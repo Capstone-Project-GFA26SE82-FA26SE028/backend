@@ -23,6 +23,13 @@ builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationGrpc.
 });
 builder.Services.AddHostedService<RestaurantIsolation.NotificationOutboxWorker<Billing.DAL.Models.BillingDbContext>>();
 
+builder.Services.AddHostedService<RestaurantIsolation.CashierRealtimeOutboxWorker<Billing.DAL.Models.BillingDbContext>>();
+
+builder.Services.AddHttpClient("CashierRealtime", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).RedactLoggedHeaders(_ => true);
+
 var app = builder.Build();
 app.MapGrpcService<Billing.API.GrpcServices.TableTransferBillingGrpcService>();
 

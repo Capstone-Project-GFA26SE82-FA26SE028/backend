@@ -16,6 +16,12 @@ public sealed class RestaurantStaffRealtimePublisher(
         return PublishGroupEventAsync("CashierUpdated", payload, ct);
     }
 
+    public Task PublishCashierCommittedAsync(RestaurantStaffRealtimeEvent payload, CancellationToken ct)
+    {
+        return hubContext.Clients.Group(RestaurantStaffHub.RestaurantGroup(payload.RestaurantId))
+            .SendAsync("CashierUpdated", payload, ct);
+    }
+
     public Task PublishInventoryUpdatedAsync(RestaurantStaffRealtimeEvent payload, CancellationToken ct)
     {
         return PublishGroupEventAsync("InventoryUpdated", payload, ct);

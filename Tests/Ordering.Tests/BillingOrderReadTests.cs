@@ -79,6 +79,10 @@ public sealed class BillingOrderReadTests
         Assert.Equal(confirmed.OrderItems.Single().OriginalTableRef, line.OriginalTableId);
         Assert.Equal(1000, Assert.Single(line.Options).ExtraPrice);
         Assert.Equal(1, result.PendingOrderCount);
+        var pendingLine = Assert.Single(result.PendingItems);
+        Assert.Equal("PendingConfirmation", pendingLine.OrderStatus);
+        Assert.Equal(pending.OrderItems.Single().OrderItemId, pendingLine.OrderItemId);
+        Assert.Equal("Confirmed", line.OrderStatus);
         Assert.Equal(3, confirmed.OrderItems.Single().Quantity);
         Assert.Equal(0, repository.Writes);
     }

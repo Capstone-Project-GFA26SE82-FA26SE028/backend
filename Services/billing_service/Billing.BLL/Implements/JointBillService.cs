@@ -27,7 +27,12 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
         var plan = await Build(restaurantId, request, null, ct);
         return new JointBillResult
         {
-            Preview = plan.Preview
+            Preview = plan.Preview,
+            CanCreate = plan.Preview.PendingOrderCount == 0 && plan.Preview.Bill.Items.Count > 0
+                && !plan.Preview.RequiresCustomerConfirmation,
+            Code = plan.Preview.PendingOrderCount > 0 ? "PendingOrders"
+                : plan.Preview.Bill.Items.Count == 0 ? "NoBillableItems"
+                : plan.Preview.RequiresCustomerConfirmation ? "LoyaltyConfirmationRequired" : null
         };
     }
 
@@ -84,6 +89,16 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                     Status = "PreviewChanged",
                     PlanJson = JsonSerializer.Serialize(plan)
                 };
+            }
+
+            if (plan.Preview.PendingOrderCount > 0)
+            {
+                throw new BillingException(409, "Còn món chờ xác nhận. Vui lòng xử lý trước khi lập hóa đơn.", "PendingOrders");
+            }
+
+            if (plan.Preview.Bill.Items.Count == 0)
+            {
+                throw new BillingException(409, "Chưa có món đủ điều kiện tính tiền.", "NoBillableItems");
             }
 
             if (plan.Preview.RequiresCustomerConfirmation
@@ -288,6 +303,22 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
 
     private static void Enrich(JointBillPreview preview)
     {
+        preview.Items = preview.Sessions.SelectMany(session => session.Items.Select(item => (Item: item, Billable: true))
+            .Concat(session.PendingItems.Select(item => (Item: item, Billable: false)))
+            .Select(row => new JointBillPreviewLine
+            {
+                TableSessionId = session.TableSessionId,
+                OriginalTableId = row.Item.OriginalTableId,
+                SourceTableCode = session.Tables.FirstOrDefault(table => table.TableId == row.Item.OriginalTableId)?.TableCode
+                    ?? string.Join(" + ", session.Tables.Select(table => table.TableCode)),
+                OrderItemId = row.Item.OrderItemId,
+                OrderStatus = row.Item.OrderStatus,
+                Item = row.Item.Item,
+                Quantity = row.Item.Quantity,
+                UnitPrice = BillService.UnitPrice(row.Item.Item),
+                BillableLineTotal = row.Billable ? BillService.UnitPrice(row.Item.Item) * row.Item.Quantity : null,
+                IsBillable = row.Billable
+            })).ToList();
         var order = preview.Sessions.Select((value, index) => (value.TableSessionId, index))
             .ToDictionary(value => value.TableSessionId, value => value.index);
         preview.Bill.Items = preview.Bill.Items.OrderBy(value => order[value.TableSessionRef])

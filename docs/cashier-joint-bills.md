@@ -1,5 +1,7 @@
 # Hóa đơn chung cho nhiều phiên bàn
 
+Realtime và cách tải lại tạm tính: [Contract Bàn & hóa đơn](cashier-realtime.md).
+
 ## Phạm vi
 
 Chọn các **phiên phục vụ**, không chuyển món giữa bàn, không gộp phiên phục vụ. Một hóa đơn Bill chứa các BillLine có TableSessionRef và OriginalTableRef gốc. Một Payment và một khoản thu quỹ tiền mặt khi thu thành công. Điểm được quyết toán theo BillId duy nhất. Các phiên vẫn độc lập; waiter kết thúc từng phiên sau khi được xác minh đã thanh toán.
