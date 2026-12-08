@@ -118,7 +118,7 @@ public sealed partial class PayOsPaymentService
             var result = Map(payment);
             result.ProviderAmountPaid = bank?.AmountPaid;
             result.ProviderAmountRemaining = bank?.AmountRemaining;
-            return (result, result.Status == PaymentStatuses.Paid ? (Guid?)sessionId : null, loyaltyPayload);
+            return (result, result.Status == PaymentStatuses.Paid && payment.Bill.PrimarySessionRef is null ? (Guid?)sessionId : null, loyaltyPayload);
         }, ct));
         if (loyaltyPayload is { } earn && loyaltyClient is not null)
         {
@@ -262,8 +262,14 @@ public sealed partial class PayOsPaymentService
         payment.ConfirmedByRef = null;
         payment.Bill.Status = PaymentStatuses.Paid;
         payment.Bill.PaidAt = payment.PaidAt;
+        foreach (var redemption in payment.Bill.VoucherRedemptions.Where(value => value.Status == "Reserved"))
+        {
+            redemption.Status = "Committed";
+            redemption.CommittedAt = payment.PaidAt;
+        }
         var writable = await checkouts.GetByIdAsync(checkout.CheckoutId, ct) ?? throw new BillingException(409, "Không còn tìm thấy lần chốt hóa đơn.");
         writable.Status = PaymentStatuses.Paid;
+        await checkouts.MarkBillPaidAsync(payment.BillId, ct);
         foreach (var cash in payment.Bill.Payments.Where(PayOsPaymentRules.IsPendingCashHandover))
         {
             cash.Status = CashHandoverStatuses.SupersededByPayOs;

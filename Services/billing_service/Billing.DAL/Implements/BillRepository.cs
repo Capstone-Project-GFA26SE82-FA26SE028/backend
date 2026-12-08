@@ -39,7 +39,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
 
     public Task<bool> SessionHasBillAsync(Guid sessionId, CancellationToken ct)
     {
-        return _context.BillLines.AnyAsync(line => line.TableSessionRef == sessionId, ct);
+        return _context.BillLines.AnyAsync(line => line.TableSessionRef == sessionId && line.Bill.Status != "Cancelled", ct);
     }
 
     public Task<BillCheckout?> GetActiveCheckoutAsync(Guid sessionId, CancellationToken ct)
@@ -68,7 +68,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
         var query = _context.Database.IsSqlServer()
             ? _context.Bills.FromSqlInterpolated($"SELECT * FROM dbo.Bill WITH (UPDLOCK, HOLDLOCK) WHERE BillId = {id}")
             : _context.Bills.Where(bill => bill.BillId == id);
-        return query.Include(bill => bill.BillLines)
+        return query.Include(bill => bill.ReceiptPrints).Include(bill => bill.BillLines)
             .Include(bill => bill.Payments).ThenInclude(value => value.CollectionAllocation)
                 .ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
             .Include(bill => bill.Payments).ThenInclude(value => value.CollectionAllocation)
@@ -85,7 +85,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
     public Task<Bill?> GetBySessionForReceiptAsync(Guid sessionId, CancellationToken ct)
     {
         return _context.Bills.AsNoTrackingWithIdentityResolution()
-            .Where(bill => bill.BillLines.Any(line => line.TableSessionRef == sessionId))
+            .Where(bill => bill.Status != "Cancelled" && bill.BillLines.Any(line => line.TableSessionRef == sessionId))
             .Include(bill => bill.BillLines)
             .Include(bill => bill.Payments).ThenInclude(value => value.CashMovements)
             .Include(bill => bill.Payments).ThenInclude(value => value.Refunds)

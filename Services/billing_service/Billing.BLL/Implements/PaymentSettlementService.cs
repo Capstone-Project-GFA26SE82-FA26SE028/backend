@@ -30,7 +30,8 @@ public sealed class PaymentSettlementService(IBillRepository bills, IBillCheckou
             var bill = await bills.GetForRefreshAsync(checkout.BillId!.Value, ct);
             if (bill is null || bill.RestaurantId != restaurantId || bill.Status != PaymentStatuses.Paid || !bill.PaidAt.HasValue
                 || bill.Currency != "VND" || bill.TotalAmount <= 0 || decimal.Truncate(bill.TotalAmount) != bill.TotalAmount
-                || bill.BillLines.Count == 0 || bill.BillLines.Any(line => line.TableSessionRef != sessionId)
+                || bill.BillLines.Count == 0 || (!bill.PrimarySessionRef.HasValue && bill.BillLines.Any(line => line.TableSessionRef != sessionId))
+                || !bill.BillLines.Any(line => line.TableSessionRef == sessionId)
                 || PayOsPaymentService.Hash(bill) != checkout.SourceHash)
             {
                 return null;
@@ -55,7 +56,7 @@ public sealed class PaymentSettlementService(IBillRepository bills, IBillCheckou
                 return null;
             }
 
-            var verified = PayOsPaymentRules.BelongsToCheckout(payment, checkout.CheckoutId) && PayOsPaymentRules.IsVerifiedPaid(payment)
+            var verified = PayOsPaymentRules.BelongsToCheckout(payment, bill.PrimarySessionRef.HasValue ? bill.BillId : checkout.CheckoutId) && PayOsPaymentRules.IsVerifiedPaid(payment)
                 || IsVerifiedCash(payment);
             return verified ? checkout.CheckoutId : null;
         }, ct);

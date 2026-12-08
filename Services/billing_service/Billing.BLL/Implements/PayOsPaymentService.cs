@@ -263,13 +263,7 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
 
     private static Guid Session(Bill value)
     {
-        var ids = value.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
-        if (ids.Length != 1 || ids[0] == Guid.Empty)
-        {
-            throw new BillingException(409, "Thanh toán yêu cầu hóa đơn của một phiên bàn có thể xác minh.");
-        }
-
-        return ids[0];
+        return BillSessions.Primary(value);
     }
 
     internal static string Hash(Bill value)

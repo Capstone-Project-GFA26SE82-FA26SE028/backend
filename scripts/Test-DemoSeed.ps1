@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([switch]$KeepEnvironment, [string]$OutputDirectory = 'TestResults/DemoSeed', [string]$ReuseProject = '')
+param([switch]$KeepEnvironment, [switch]$SkipJointBills, [string]$OutputDirectory = 'TestResults/DemoSeed', [string]$ReuseProject = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $project = 'demo-seed-' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
@@ -215,6 +215,9 @@ SELECT CONVERT(varchar(64), HASHBYTES('SHA2_256', CONCAT(
     }
     finally { $redirectClient.Dispose() }
     Assert-True ($beforeRedirects -eq (Invoke-Sql 'BillingDb' $paymentStateSql)) 'Browser callback changed payment, order or loyalty state.'
+    if (-not $SkipJointBills) {
+        & (Join-Path $PSScriptRoot 'Test-JointBills.ps1') -ReuseProject $project -OutputDirectory (Join-Path $OutputDirectory 'JointBills')
+    }
     Write-Host "Demo seed passed: $($checks.Count) HTTP checks, SQL invariants and repeat initializer."
 }
 catch {

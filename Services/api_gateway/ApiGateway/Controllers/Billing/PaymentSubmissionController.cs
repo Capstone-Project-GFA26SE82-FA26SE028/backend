@@ -134,6 +134,8 @@ public sealed class PaymentSubmissionController(
             CashRegisterId = Guid.Parse(value.CashRegisterId),
             SubmittedAt = value.HasSubmittedAt ? DateTimeOffset.Parse(value.SubmittedAt, CultureInfo.InvariantCulture) : (DateTimeOffset?)null,
             Status = value.Status,
+            JointBillId = value.HasJointBillId ? Guid.Parse(value.JointBillId) : (Guid?)null,
+            TableSessionIds = value.TableSessionIds.Select(Guid.Parse).ToArray(),
             BillCode = value.HasBillCode ? value.BillCode : null,
             TotalAmount = value.HasTotalAmount ? decimal.Parse(value.TotalAmount, CultureInfo.InvariantCulture) : (decimal?)null,
             TableId = value.HasTableId ? Guid.Parse(value.TableId) : (Guid?)null,

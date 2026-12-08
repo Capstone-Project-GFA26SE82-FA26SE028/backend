@@ -53,7 +53,7 @@ public sealed class PaymentWebhookService(IPaymentRepository payments, IPaymentW
             if (target is not null)
             {
                 var bill = await bills.GetDetailsAsync(target.BillId, ct) ?? throw new BillingException(409, "Không tìm thấy hóa đơn tương ứng với webhook.");
-                var sessions = bill.BillLines.Select(value => value.TableSessionRef).Distinct().ToArray();
+                var sessions = new[] { BillSessions.Primary(bill) };
                 if (sessions.Length != 1 || !await bills.LockSessionAsync(sessions[0], ct))
                 {
                     throw new BillingException(503, "Lần chốt hóa đơn tương ứng với webhook đang bận hoặc không thể xác minh.");

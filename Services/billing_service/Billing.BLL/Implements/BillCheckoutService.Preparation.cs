@@ -33,6 +33,11 @@ public sealed partial class BillCheckoutService
             }
 
             var existing = await checkouts.GetActiveAsync(sessionId, ct);
+            if (existing?.JointBillId is not null)
+            {
+                throw new BillingException(409, "Phiên thuộc hóa đơn chung.", "JointBillReserved");
+            }
+
             if (existing is not null)
             {
                 if (IsEmptyFrozenCandidate(existing)
@@ -423,6 +428,11 @@ public sealed partial class BillCheckoutService
         return await InSession(sessionId, async () =>
         {
             var current = await Find(sessionId, id, ct);
+            if (current.JointBillId.HasValue)
+            {
+                throw new BillingException(409, "Thao tác qua API hóa đơn chung.", "JointBillReserved");
+            }
+
             if (!(allowPaid && current.Status == PaymentStatuses.Paid && PayOsPaymentRules.HasPreparedBill(current)))
             {
                 RequireRouted(current);

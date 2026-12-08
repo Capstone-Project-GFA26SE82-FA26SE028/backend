@@ -25,14 +25,14 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
 
     public Task<Guid?> GetBillIdAsync(Guid sessionId, CancellationToken ct)
     {
-        return db.BillLines.Where(line => line.TableSessionRef == sessionId)
+        return db.BillLines.Where(line => line.TableSessionRef == sessionId && line.Bill.Status != "Cancelled")
             .Select(line => (Guid?)line.BillId).Distinct().SingleOrDefaultAsync(ct);
     }
 
     public async Task<bool> HasPaymentOrFinalBillAsync(Guid sessionId, CancellationToken ct, Expression<Func<Payment, bool>>? blocking = null)
     {
         return await db.Bills.AnyAsync(bill => bill.BillLines.Any(line => line.TableSessionRef == sessionId)
-            && (bill.Status != "Unpaid" || bill.PaidAt.HasValue), ct)
+            && ((bill.Status != "Unpaid" && bill.Status != "Cancelled") || bill.PaidAt.HasValue), ct)
             || await db.Payments.Where(blocking ?? (value => true))
                 .AnyAsync(value => value.Bill.BillLines.Any(line => line.TableSessionRef == sessionId), ct);
     }
@@ -41,12 +41,12 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
         Guid cashRegisterId, CancellationToken ct)
     {
         var unpaid = db.Bills.AsNoTracking().Where(bill => bill.RestaurantId == restaurantId
-            && bill.Status == "Unpaid" && bill.PaidAt == null
+            && bill.PrimarySessionRef == null && bill.Status == "Unpaid" && bill.PaidAt == null
             && !bill.Payments.Any(payment => payment.Status == "Paid" || payment.PaidAt != null));
         var active = db.BillCheckouts.AsNoTracking().Where(checkout => checkout.ReleasedAt == null
             && checkout.Status != "Paid" && checkout.Status != "ReleasePending");
         var routed = active.Where(checkout => checkout.CashRegisterId == cashRegisterId
-            && checkout.SubmittedAt != null && checkout.BillId == null)
+            && checkout.SubmittedAt != null && checkout.BillId == null && checkout.JointBillId == null)
             .Select(checkout => new
             {
                 CheckoutId = (Guid?)checkout.CheckoutId,
@@ -82,20 +82,22 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
         var queue = bills.Concat(routed.Where(row => !bills.Any(bill => bill.CheckoutId == row.CheckoutId)));
         var rows = await queue.OrderBy(row => row.SubmittedAt).ThenBy(row => row.TableSessionId)
             .ThenBy(row => row.CheckoutId).ThenBy(row => row.BillId).ToListAsync(ct);
-        return rows.Select(row => new PaymentSubmissionDTO(row.CheckoutId, row.TableSessionId, cashRegisterId,
+        var ordinary = rows.Select(row => new PaymentSubmissionDTO(row.CheckoutId, row.TableSessionId, cashRegisterId,
             row.SubmittedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(row.SubmittedAt.Value, DateTimeKind.Utc)) : null,
             row.Status, row.BillId)
         {
             BillCode = row.BillCode,
             TotalAmount = row.TotalAmount
         }).ToArray();
+        return ordinary.Concat(await GetJointCandidatesAsync(restaurantId, cashRegisterId, null, ct))
+            .OrderBy(row => row.SubmittedAt).ThenBy(row => row.TableSessionId).ToArray();
     }
 
     public async Task<IReadOnlyList<PaymentSubmissionDTO>> GetPaidCandidatesAsync(Guid restaurantId,
         Guid cashRegisterId, Guid cashShiftId, CancellationToken ct)
     {
         var bills = from bill in db.Bills.AsNoTracking()
-            where bill.RestaurantId == restaurantId && bill.Status == "Paid" && bill.PaidAt != null
+            where bill.RestaurantId == restaurantId && bill.PrimarySessionRef == null && bill.Status == "Paid" && bill.PaidAt != null
                 && bill.Payments.Any(payment => payment.Status == "Paid" && payment.PaidAt != null
                     && payment.CashShiftId == cashShiftId)
             from line in bill.BillLines
@@ -117,7 +119,7 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
                 SubmittedAt = checkout == null ? (DateTime?)null : checkout.SubmittedAt
             };
         var rows = await query.ToListAsync(ct);
-        return rows.Select(row => new PaymentSubmissionDTO(row.CheckoutId, row.TableSessionId, cashRegisterId,
+        var ordinary = rows.Select(row => new PaymentSubmissionDTO(row.CheckoutId, row.TableSessionId, cashRegisterId,
             row.SubmittedAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(row.SubmittedAt.Value, DateTimeKind.Utc)) : null,
             "Paid", row.BillId)
         {
@@ -125,6 +127,49 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
             TotalAmount = row.TotalAmount,
             PaidAt = new DateTimeOffset(DateTime.SpecifyKind(row.PaidAt!.Value, DateTimeKind.Utc))
         }).ToArray();
+        return ordinary.Concat(await GetJointCandidatesAsync(restaurantId, cashRegisterId, cashShiftId, ct))
+            .OrderByDescending(row => row.PaidAt).ThenBy(row => row.BillId).ToArray();
+    }
+
+    private async Task<IReadOnlyList<PaymentSubmissionDTO>> GetJointCandidatesAsync(Guid restaurantId,
+        Guid registerId, Guid? paidShiftId, CancellationToken ct)
+    {
+        var found = await (from operation in db.Set<JointBill>().AsNoTracking()
+            join shift in db.CashShifts on operation.CashShiftId equals shift.CashShiftId
+            join stored in db.Bills on operation.BillId equals stored.BillId into joined
+            from bill in joined.DefaultIfEmpty()
+            where operation.RestaurantId == restaurantId && shift.CashRegisterId == registerId
+                && operation.Status != "Cancelled"
+                && (paidShiftId.HasValue ? bill != null && bill.Status == "Paid" && operation.CashShiftId == paidShiftId
+                    : bill == null || bill.Status != "Paid")
+            select new { Group = operation, Bill = bill }).ToListAsync(ct);
+        var ids = found.Select(value => value.Group.JointBillId).ToArray();
+        var members = await db.BillCheckouts.AsNoTracking().Where(value => value.JointBillId.HasValue
+            && ids.Contains(value.JointBillId.Value)).ToArrayAsync(ct);
+        return found.Select(value => new PaymentSubmissionDTO(value.Group.JointBillId,
+            value.Group.PrimarySessionRef, registerId, new DateTimeOffset(DateTime.SpecifyKind(value.Group.CreatedAt, DateTimeKind.Utc)),
+            value.Bill?.Status == "Paid" ? "Paid" : members.First(item => item.CheckoutId == value.Group.JointBillId).Status,
+            value.Group.BillId)
+        {
+            JointBillId = value.Group.JointBillId,
+            TableSessionIds = members.Where(item => item.JointBillId == value.Group.JointBillId)
+                .OrderBy(item => item.TableSessionRef == value.Group.PrimarySessionRef ? 0 : 1)
+                .ThenBy(item => item.TableSessionRef).Select(item => item.TableSessionRef).ToArray(),
+            BillCode = value.Bill?.BillNumber,
+            TotalAmount = value.Bill?.TotalAmount,
+            PaidAt = value.Bill?.PaidAt is DateTime paidAt
+                ? new DateTimeOffset(DateTime.SpecifyKind(paidAt, DateTimeKind.Utc)) : null
+        }).ToArray();
+    }
+
+    public async Task MarkBillPaidAsync(Guid billId, CancellationToken ct)
+    {
+        var values = await db.BillCheckouts.Where(value => value.BillId == billId
+            && value.JointBillId != null && value.ReleasedAt == null).ToArrayAsync(ct);
+        foreach (var value in values)
+        {
+            value.Status = "Paid";
+        }
     }
 
     public void Add(BillCheckout value)

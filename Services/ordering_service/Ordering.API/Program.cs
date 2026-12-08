@@ -35,6 +35,7 @@ builder.Services.AddGrpcClient<Backend.Contracts.Billing.TableTransferBillingGrp
     options.Address = new Uri(builder.Configuration["GrpcServices:Billing"]!);
 });
 var app = builder.Build();
+app.MapGrpcService<Ordering.API.GrpcServices.JointCheckoutGrpcService>();
 app.MapGrpcService<Ordering.API.GrpcServices.TableTransferGrpcService>();
 app.MapGrpcService<Ordering.API.GrpcServices.StaffTransferGuardGrpcService>();
 

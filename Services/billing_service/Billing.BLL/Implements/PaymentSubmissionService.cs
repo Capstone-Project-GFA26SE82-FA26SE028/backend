@@ -117,7 +117,8 @@ public sealed class PaymentSubmissionService(IPaymentReviewClient reviews, IBill
 
         // Resolve all candidates before filtering/counting; paging a partial result would lose matches.
         var sessions = await displays.GetByIdsAsync(restaurantId,
-            snapshot.Rows.Select(row => row.TableSessionId).Distinct().ToArray(), ct);
+            snapshot.Rows.SelectMany(row => row.TableSessionIds.Count > 0
+                ? row.TableSessionIds : new[] { row.TableSessionId }).Distinct().ToArray(), ct);
         var search = query.Search?.Trim();
         var matched = new List<PaymentSubmissionDTO>();
         foreach (var row in snapshot.Rows)
@@ -127,7 +128,14 @@ public sealed class PaymentSubmissionService(IPaymentReviewClient reviews, IBill
                 throw new BillingException(503, "Không lấy được đầy đủ thông tin bàn của các hóa đơn.");
             }
 
-            var tablesInArea = session.Tables.Where(table => !query.AreaId.HasValue || table.AreaId == query.AreaId).ToArray();
+            var related = row.TableSessionIds.Count > 0 ? row.TableSessionIds : new[] { row.TableSessionId };
+            if (related.Any(id => !sessions.ContainsKey(id) || sessions[id].RestaurantId != restaurantId))
+            {
+                throw new BillingException(503, "Không lấy được đủ phiên của hóa đơn chung.");
+            }
+
+            var tables = related.SelectMany(id => sessions[id].Tables).DistinctBy(table => table.TableId).ToArray();
+            var tablesInArea = tables.Where(table => !query.AreaId.HasValue || table.AreaId == query.AreaId).ToArray();
             if (tablesInArea.Length == 0)
             {
                 continue;
@@ -142,9 +150,9 @@ public sealed class PaymentSubmissionService(IPaymentReviewClient reviews, IBill
 
             matched.Add(row with
             {
-                Tables = session.Tables,
-                PartySize = session.PartySize,
-                OpenedAt = session.OpenedAt
+                Tables = tables,
+                PartySize = related.Sum(id => sessions[id].PartySize),
+                OpenedAt = related.Min(id => sessions[id].OpenedAt)
             });
         }
 

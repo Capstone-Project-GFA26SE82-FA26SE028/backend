@@ -1,0 +1,62 @@
+using System.Text.Json.Serialization;
+
+namespace Billing.Common.DTOs;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class JointBillRequest
+{
+    public Guid PrimarySessionId { get; set; }
+    public List<Guid> TableSessionIds { get; set; } = [];
+    public Guid CashShiftId { get; set; }
+    public string? PhoneNumber { get; set; }
+    public bool ConfirmLoyaltyCustomer { get; set; }
+    public string? VoucherCode { get; set; }
+    public string? PreviewToken { get; set; }
+}
+
+public sealed class JointBillPreview
+{
+    public Guid RestaurantId { get; set; }
+    public string PreviewToken { get; set; } = string.Empty;
+    public Guid? CustomerRef { get; set; }
+    public bool RequiresCustomerConfirmation { get; set; }
+    public List<Guid> SessionCustomerRefs { get; set; } = [];
+    public List<JointBillSessionPreview> Sessions { get; set; } = [];
+    public BillDTO Bill { get; set; } = new();
+}
+
+public sealed record JointBillSessionPreview(Guid TableSessionId,
+    IReadOnlyList<BillingTableDisplayDTO> Tables, Guid? CustomerRef,
+    decimal SubTotal, IReadOnlyList<BillSourceLineDTO> Items)
+{
+    public decimal DiscountAmount { get; init; }
+    public decimal VatAmount { get; init; }
+    public decimal ServiceAmount { get; init; }
+    public decimal TotalAmount { get; init; }
+}
+
+public sealed class JointBillResult
+{
+    public int HttpStatus { get; set; } = 200;
+    public string? Code { get; set; }
+    public Guid? JointBillId { get; set; }
+    public Guid? CheckoutId { get; set; }
+    public Guid? BillId { get; set; }
+    public string Status { get; set; } = "Preview";
+    public JointBillPreview Preview { get; set; } = new();
+    public bool CanPrint { get; set; }
+    public bool CanPay { get; set; }
+    public bool CanRecall { get; set; }
+    public bool CanCancel { get; set; }
+}
+
+public sealed class JointBillPlan
+{
+    public JointBillRequest Request { get; set; } = new();
+    public JointBillPreview Preview { get; set; } = new();
+    public List<BillSourceDTO> Sources { get; set; } = [];
+    public Dictionary<Guid, string> Hashes { get; set; } = [];
+    public Guid? VoucherId { get; set; }
+    public decimal VoucherAmount { get; set; }
+}
+

@@ -38,7 +38,7 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
         {
             var bill = await bills.GetDetailsAsync(billId, ct);
             var sessionId = bill?.BillLines.FirstOrDefault()?.TableSessionRef;
-            if (sessionId.HasValue)
+            if (sessionId.HasValue && bill?.PrimarySessionRef is null)
             {
                 await closure.TryCloseAsync(result.Payment.RestaurantId, sessionId.Value, ct);
             }
@@ -104,7 +104,7 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
         key = requestId.ToString("N");
         var initial = await bills.GetDetailsAsync(billId, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
         RequireBranch(actor, initial.RestaurantId);
-        var sessions = initial.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
+        var sessions = new[] { BillSessions.Primary(initial) };
         if (sessions.Length != 1 || sessions[0] == Guid.Empty)
         {
             throw new BillingException(409, "Hóa đơn phải xác định đúng một phiên bàn trước khi thanh toán.");
@@ -275,7 +275,7 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
                     throw new OpenPayOsException(outstanding[0].PaymentId);
                 }
 
-                if ((!handoverPaymentId.HasValue || payOsAttempts.Length > 0)
+                if (!bill.PrimarySessionRef.HasValue && (!handoverPaymentId.HasValue || payOsAttempts.Length > 0)
                     && !payOsAttempts.Any(value => value.Amount == bill.TotalAmount && PayOsPaymentRules.HasIssuedQr(value)
                         && PayOsPaymentRules.IsVerifiedZero(value)))
                 {
@@ -332,6 +332,7 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
                 bill.Status = PaymentStatuses.Paid;
                 bill.PaidAt = paidAt;
                 checkout.Status = PaymentStatuses.Paid;
+                await checkouts.MarkBillPaidAsync(bill.BillId, ct);
                 if (voucherRedemptions is not null)
                 {
                     var redemptions = await voucherRedemptions.GetByBillIdAsync(bill.BillId, ct);

@@ -160,7 +160,8 @@ public sealed class PaymentRepository(BillingDbContext db)
 
     public Task<Payment?> GetForProviderUpdateAsync(Guid id, CancellationToken ct)
     {
-        return _context.Payments.Include(value => value.Bill).ThenInclude(bill => bill.BillLines)
+        return _context.Payments.Include(value => value.Bill).ThenInclude(bill => bill.VoucherRedemptions)
+            .Include(value => value.Bill).ThenInclude(bill => bill.BillLines)
             .Include(value => value.Bill).ThenInclude(bill => bill.Payments).ThenInclude(value => value.CashMovements)
             .Include(value => value.Bill).ThenInclude(bill => bill.Payments).ThenInclude(value => value.Refunds)
             .Include(value => value.Bill).ThenInclude(bill => bill.Payments).ThenInclude(value => value.CashHandover)

@@ -36,7 +36,7 @@ public abstract class BillingControllerBase(IOptions<BillingClientSettings> sett
         try
         {
             var result = await action(options);
-            return StatusCode(result.Status, new ResponseDTO("Thành công.", result.Status, true, result.Value));
+            return StatusCode(result.Status, new ResponseDTO("Thành công.", result.Status, result.Status < 400, result.Value));
         }
         catch (RpcException error) when (!ct.IsCancellationRequested)
         {

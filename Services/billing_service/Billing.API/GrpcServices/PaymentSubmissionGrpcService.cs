@@ -73,6 +73,12 @@ public sealed class PaymentSubmissionGrpcService(IPaymentSubmissionService servi
             CashRegisterId = value.CashRegisterId.ToString(),
             Status = value.Status
         };
+        if (value.JointBillId.HasValue)
+        {
+            reply.JointBillId = value.JointBillId.Value.ToString();
+        }
+
+        reply.TableSessionIds.AddRange(value.TableSessionIds.Select(id => id.ToString()));
         if (value.CheckoutId.HasValue)
         {
             reply.CheckoutId = value.CheckoutId.Value.ToString();

@@ -604,6 +604,7 @@ public partial class BillingDbContext : Shared.Persistence.RestaurantIsolation.R
         });
 
         ConfigureCollections(modelBuilder);
+        ConfigureJointBills(modelBuilder);
         ConfigureLoyaltySettlements(modelBuilder);
         OnModelCreatingPartial(modelBuilder);
         Shared.Persistence.Notifications.NotificationOutboxModel.Configure(modelBuilder);
