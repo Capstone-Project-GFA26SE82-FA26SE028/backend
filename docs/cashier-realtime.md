@@ -23,6 +23,9 @@ connection.on("CashierUpdated", event => {
     if (selectedSessionIds.has(event.tableSessionId)) scheduleReloadPreview();
     scheduleReloadTableBoard();
   }
+  if (event.scope === "tables") {
+    scheduleReloadTableBoard();
+  }
   if (event.scope === "billing") {
     scheduleReloadTableBoard();
     scheduleReloadOpenedBillIfMatching(event.billId);
@@ -45,6 +48,41 @@ Gộp các lần tải trong khoảng ngắn (ví dụ 200 ms). Bỏ response c�
 đã hoàn thành. Khi nhà hàng hoặc tài khoản thay đổi, dừng kết nối cũ rồi kết nối lại.
 `withAutomaticReconnect()` không tự thử lại lần `start()` đầu tiên bị lỗi; FE cần retry
 và hiển thị trạng thái mất kết nối.
+
+## Tự đóng phiên sau khi thanh toán hóa đơn chung
+
+Sau khi xác minh thu đủ tiền mặt hoặc PayOS, backend giữ bill ở `Paid` và tự đóng
+mọi phiên đã lưu trong các checkout của nhóm. Phiên phụ chưa có món vẫn được đóng;
+một phiên có nhiều bàn do waiter gộp bàn sẽ giải phóng tất cả bàn của phiên đó.
+
+Nếu một phiên đóng lỗi, không hoàn tác payment, không thu lại tiền và không chặn việc
+đóng phiên khác. Worker kiểm tra các phiên còn `Open` trong DB theo từng lượt tối đa
+50 phiên, chu kỳ 5 giây, rồi xác minh chứng từ tại Billing trước khi đóng. Trạng thái
+còn mở là dấu vết retry bền vững sau restart, bao gồm cả bill chung đã Paid từ trước.
+Không đóng phiên khi còn thiếu tiền hoặc giao dịch chưa được xác minh.
+
+Khi mỗi phiên đóng thành công, dùng cùng hub và sự kiện `CashierUpdated`:
+
+```json
+{
+  "eventId": "43b2fe87-24b2-4e53-987e-30c7f5fcead5",
+  "restaurantId": "20000000-0000-0000-0000-000000000001",
+  "scope": "tables",
+  "action": "table_session_closed",
+  "tableSessionId": "20423fa1-1fc1-46d9-bf16-a4e42ebf9e5c",
+  "tableSessionIds": ["20423fa1-1fc1-46d9-bf16-a4e42ebf9e5c"],
+  "tableIds": ["20000000-0000-0000-0000-000000000012"],
+  "status": "Closed"
+}
+```
+
+Sự kiện được ghi cùng giao dịch đóng phiên rồi phát sau commit, có retry qua outbox.
+FE tải lại danh sách bàn, ví dụ `GET /api/tables/service?restaurantId=...&page=1&pageSize=100`.
+`openSessionIds: []` nghĩa là bàn không còn phiên đang phục vụ; `cleaningStatus` vẫn giữ riêng.
+Không lập tức đổi mọi bàn sang Trống chỉ vì nhận `joint_bill_paid`, vì đóng phiên có thể đang retry.
+`Closed` trong sự kiện là trạng thái phiên cũ; nếu đã mở phiên mới trên cùng bàn, hiển thị
+dữ liệu mới nhất từ API. Webhook/thử lại thanh toán cũ không đóng phiên mới hoặc thu tiền lần hai.
+Sau reconnect, vẫn tải lại màn hình như trước. Không cần gọi thêm API để bắt đầu đóng phiên.
 
 ## Payload món thay đổi
 
