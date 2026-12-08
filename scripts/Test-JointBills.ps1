@@ -62,7 +62,7 @@ function Api([string]$Path, [string]$Token, [string]$Method = 'GET', $Body = $nu
 }
 
 function Order([string]$Session, [string]$Table, [string]$Item, [string]$Waiter) {
-    return Api "/api/table-sessions/$Session/orders" $Waiter 'POST' @{ tableId = $Table; items = @(@{ itemId = $Item; quantity = 1; options = @() }) } 201 ([Guid]::NewGuid().ToString())
+    return Api "/api/table-sessions/$Session/orders" $Waiter 'POST' @{ tableId = $Table; items = @(@{ itemId = $Item; quantity = 3; options = @() }) } 201 ([Guid]::NewGuid().ToString())
 }
 
 try {
@@ -167,6 +167,8 @@ try {
     $total = [decimal]$created.preview.bill.totalAmount
     $cashBody = @{ checkoutId = $created.checkoutId; cashShiftId = $shift.cashShiftId; cashReceived = $total + 50000 }
     $cashKey = [Guid]::NewGuid().ToString()
+    # A real SQL failure closing the first session must not roll back payment or block the second session.
+    $null = Sql 'RestaurantDb' "ALTER TABLE dbo.TableSession WITH CHECK ADD CONSTRAINT CK_TestJointCloseFailure CHECK (TableSessionId <> '$($first.tableSessionId)' OR Status <> 'Closed');"
     $paid = Api "/api/bills/$($created.billId)/payments/cash" $cashier 'POST' $cashBody 201 $cashKey
     $paidAgain = Api "/api/bills/$($created.billId)/payments/cash" $cashier 'POST' $cashBody 200 $cashKey
     Check ($paid.paymentId -eq $paidAgain.paymentId -and [decimal]$paid.changeAmount -eq 50000) 'Cash retry or change amount failed.'
@@ -178,7 +180,37 @@ try {
     $null = Api "$path/recall" $cashier 'POST' $null 409
     $null = Api "$path/cancel" $cashier 'POST' $null 409
     $null = Sql 'BillingDb' "IF (SELECT COUNT(*) FROM dbo.Payment WHERE BillId='$($created.billId)' AND Status='Paid') <> 1 THROW 51000, 'Duplicate payment', 1; IF (SELECT COUNT(*) FROM dbo.CashMovement WHERE PaymentId='$($paid.paymentId)') <> 1 THROW 51000, 'Duplicate cash ledger', 1; IF (SELECT COUNT(*) FROM dbo.BillCheckout WHERE BillId='$($created.billId)' AND Status='Paid') <> 2 THROW 51000, 'Not all checkouts paid', 1;"
-    $null = Sql 'RestaurantDb' "IF (SELECT COUNT(*) FROM dbo.TableSession WHERE TableSessionId IN ('$($first.tableSessionId)','$($second.tableSessionId)') AND Status='Open' AND ClosedAt IS NULL) <> 2 THROW 51000, 'Serving sessions unexpectedly merged or closed', 1;"
+    $secondClosed = $false
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        $state = Sql 'RestaurantDb' "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.TableSession WHERE TableSessionId='$($second.tableSessionId)' AND Status='Closed' AND ClosedAt IS NOT NULL;"
+        if ($state -eq '1') { $secondClosed = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    Check $secondClosed 'Failure closing one session blocked closure of the other, empty session.'
+    $restaurantContainer = "$ReuseProject-restaurant-1"
+    $metadata = docker inspect $restaurantContainer | ConvertFrom-Json
+    Check ($metadata.Config.Labels.'com.docker.compose.project' -eq $ReuseProject) 'Unexpected Restaurant test container owner.'
+    docker restart $restaurantContainer | Out-Null
+    Check ($LASTEXITCODE -eq 0) 'Cannot restart the isolated Restaurant service for retry verification.'
+
+    $null = Sql 'RestaurantDb' "IF NOT EXISTS(SELECT 1 FROM dbo.TableSession WHERE TableSessionId='$($first.tableSessionId)' AND Status='Open') THROW 51000, 'Failure fixture did not leave first session retryable', 1; ALTER TABLE dbo.TableSession DROP CONSTRAINT CK_TestJointCloseFailure;"
+    $allClosed = $false
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        $state = Sql 'RestaurantDb' "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.TableSession WHERE TableSessionId IN ('$($first.tableSessionId)','$($second.tableSessionId)') AND Status='Closed' AND ClosedAt IS NOT NULL;"
+        if ($state -eq '2') { $allClosed = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    Check $allClosed 'Background worker did not retry closing the remaining paid session.'
+    $serviceTables = Api "/api/tables/service?restaurantId=$restaurant&page=1&pageSize=100" $cashier
+    $freed = @($serviceTables.items | Where-Object { $_.tableId -in @($t06.tableId, $t03.tableId) })
+    Check ($freed.Count -eq 2 -and @($freed | Where-Object { $_.openSessionIds.Count -ne 0 }).Count -eq 0) 'Cashier table API still shows paid tables occupied.'
+    $reopened = Api "/api/table-sessions/tables/$($t03.tableId)/open" $waiter 'POST'
+    Check ($reopened.tableSessionId -ne $second.tableSessionId) 'Opening a freed table reused the closed serving session.'
+    $null = Api "/api/bills/$($created.billId)/payments/cash" $cashier 'POST' $cashBody 200 $cashKey
+    $null = Sql 'RestaurantDb' "IF NOT EXISTS(SELECT 1 FROM dbo.TableSession WHERE TableSessionId='$($reopened.tableSessionId)' AND Status='Open') THROW 51000, 'Payment replay closed a new serving session', 1;"
+
+    $null = Sql 'RestaurantDb' "IF EXISTS(SELECT 1 FROM dbo.SessionTable WHERE TableSessionId IN ('$($first.tableSessionId)','$($second.tableSessionId)') AND ReleasedAt IS NULL) THROW 51000, 'A table remains occupied after paid closure', 1;"
+
     $earned = $false
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         $count = Sql 'CustomerDb' "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.LoyaltyEntry WHERE BillRef='$($created.billId)' AND Type='Earn';"
@@ -193,7 +225,9 @@ try {
             @{ action = 'joint_bill_printed'; jointBillId = $cancelledGroupId; status = 'Printed' },
             @{ action = 'joint_bill_recalled'; jointBillId = $cancelledGroupId; status = 'Prepared' },
             @{ action = 'joint_bill_cancelled'; jointBillId = $cancelledGroupId; status = 'Cancelled' },
-            @{ action = 'joint_bill_paid'; jointBillId = $created.jointBillId; status = 'Paid' }
+            @{ action = 'joint_bill_paid'; jointBillId = $created.jointBillId; status = 'Paid' },
+            @{ action = 'table_session_closed'; tableSessionId = $first.tableSessionId; status = 'Closed' },
+            @{ action = 'table_session_closed'; tableSessionId = $second.tableSessionId; status = 'Closed' }
         )) {
             $deadline = [DateTime]::UtcNow.AddSeconds(20)
             $found = @()
@@ -204,7 +238,8 @@ try {
                         $_.eventId -and $_.restaurantId -eq $restaurant -and $_.action -eq $expected.action -and
                         $_.status -eq $expected.status -and
                         (($expected.orderId -and $_.orderId -eq $expected.orderId) -or
-                         ($expected.jointBillId -and $_.jointBillId -eq $expected.jointBillId))
+                         ($expected.jointBillId -and $_.jointBillId -eq $expected.jointBillId) -or
+                         ($expected.tableSessionId -and $_.tableSessionId -eq $expected.tableSessionId))
                     })
                 if ($found.Count -eq 0) { Start-Sleep -Milliseconds 200 }
             } while ($found.Count -eq 0 -and [DateTime]::UtcNow -lt $deadline)
@@ -214,6 +249,8 @@ try {
                 Check ($event.billId -and $event.tableSessionIds.Count -eq 2 -and
                     $event.tableSessionIds -contains $first.tableSessionId -and
                     $event.tableSessionIds -contains $second.tableSessionId) 'Realtime lost joint bill membership.'
+            } elseif ($expected.tableSessionId) {
+                Check ($event.tableIds.Count -gt 0 -and $event.status -eq 'Closed') 'Closure event lost physical table IDs.'
             } else {
                 Check ($event.tableSessionId -eq $first.tableSessionId) 'Order realtime has wrong serving session.'
             }

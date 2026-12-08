@@ -24,8 +24,8 @@ public sealed class PaidSessionClosureWorker(IServiceScopeFactory scopes, IConfi
             try
             {
                 using var scope = scopes.CreateScope();
-                var requests = scope.ServiceProvider.GetRequiredService<IServiceRequestRepository>();
-                var batch = await requests.GetClosureCandidatesAsync(offset, BatchSize, stoppingToken);
+                var sessions = scope.ServiceProvider.GetRequiredService<ITableSessionRepository>();
+                var batch = await sessions.GetClosureCandidatesAsync(offset, BatchSize, stoppingToken);
                 foreach (var (restaurantId, sessionId) in batch.Where(value => value.RestaurantId != Guid.Empty))
                 {
                     try

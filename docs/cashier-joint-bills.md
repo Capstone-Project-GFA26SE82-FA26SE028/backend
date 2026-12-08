@@ -4,7 +4,7 @@ Realtime và cách tải lại tạm tính: [Contract Bàn & hóa đơn](cashier
 
 ## Phạm vi
 
-Chọn các **phiên phục vụ**, không chuyển món giữa bàn, không gộp phiên phục vụ. Một hóa đơn Bill chứa các BillLine có TableSessionRef và OriginalTableRef gốc. Một Payment và một khoản thu quỹ tiền mặt khi thu thành công. Điểm được quyết toán theo BillId duy nhất. Các phiên vẫn độc lập; waiter kết thúc từng phiên sau khi được xác minh đã thanh toán.
+Chọn các **phiên phục vụ**, không chuyển món giữa bàn, không gộp phiên phục vụ. Một hóa đơn Bill chứa các BillLine có TableSessionRef và OriginalTableRef gốc. Một Payment và một khoản thu quỹ tiền mặt khi thu thành công. Điểm được quyết toán theo BillId duy nhất. Sau khi xác minh thu đủ tiền, backend tự đóng mọi phiên của hóa đơn chung và giải phóng bàn. Nếu đóng phiên lỗi, bill vẫn Paid và backend tự thử lại phần chưa hoàn tất; không cần waiter kết thúc thủ công.
 
 Các API cũ cho hóa đơn một bàn và chuyển/gộp bàn phục vụ được giữ nguyên. API payment-collections cũ vẫn phục vụ trả hộ/phân bổ giữa nhiều hóa đơn; không dùng để thu thêm một hóa đơn chung mới.
 

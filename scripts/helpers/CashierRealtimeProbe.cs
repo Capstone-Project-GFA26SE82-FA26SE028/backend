@@ -12,6 +12,7 @@ public sealed class CashierRealtimeProbe : IDisposable
     private readonly ClientWebSocket socket = new();
     private readonly CancellationTokenSource cancellation = new();
     private Task reader;
+    private Task heartbeat;
     public ConcurrentQueue<string> Messages { get; } = new();
 
     public async Task Connect(string url, string token)
@@ -22,6 +23,26 @@ public sealed class CashierRealtimeProbe : IDisposable
         await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes("{\"protocol\":\"json\",\"version\":1}\u001e")),
             WebSocketMessageType.Text, true, timeout.Token);
         reader = Read();
+        heartbeat = Heartbeat();
+    }
+
+    private async Task Heartbeat()
+    {
+        try
+        {
+            while (!cancellation.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), cancellation.Token);
+                await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes("{\"type\":6}\u001e")),
+                    WebSocketMessageType.Text, true, cancellation.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (WebSocketException)
+        {
+        }
     }
 
     private async Task Read()
@@ -71,6 +92,7 @@ public sealed class CashierRealtimeProbe : IDisposable
         cancellation.Cancel();
         socket.Abort();
         reader?.GetAwaiter().GetResult();
+        heartbeat?.GetAwaiter().GetResult();
         socket.Dispose();
         cancellation.Dispose();
     }
