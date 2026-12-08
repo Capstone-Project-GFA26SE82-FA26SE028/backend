@@ -240,6 +240,129 @@ public sealed class BillRecallTests
         Assert.Equal("Presented", (await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).Status);
     }
 
+    [Theory]
+    [InlineData("Prepared")]
+    [InlineData("Presented")]
+    public async Task CancelBillRetainsAuditReleasesSessionAndRetryDoesNotReleaseAgain(string status)
+    {
+        await using var fixture = await Fixture.Create(status);
+        var original = await fixture.Db.BillLines.AsNoTracking().Select(value => value.BillLineId).ToArrayAsync();
+        var result = await fixture.CancelBill();
+        Assert.Equal("Released", result.Status);
+        Assert.True(result.OrderingReopened);
+        Assert.Equal(fixture.BillId, result.BillId);
+        Assert.Equal("Cancelled", (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(original, await fixture.Db.BillLines.AsNoTracking().Select(value => value.BillLineId).ToArrayAsync());
+        Assert.NotNull((await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).ReleasedAt);
+        var replay = await fixture.CancelBill();
+        Assert.Equal(result.BillId, replay.BillId);
+        Assert.Equal(1, fixture.ReleaseCalls);
+    }
+
+    [Fact]
+    public async Task CancelBillAutomaticallyClosesQrOnlyAfterVerifiedZero()
+    {
+        await using var fixture = await Fixture.Create();
+        var qr = await fixture.CreateQr();
+        Assert.True((await fixture.CancelBill()).OrderingReopened);
+        Assert.True((await fixture.PayOs.GetById(qr.PaymentId, default)).IsVerifiedZero);
+        Assert.Equal(1, fixture.Provider.CancelCalls);
+        Assert.Equal("Cancelled", (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task CancelBillDetectsPayOsSettlementDuringCancellationAndKeepsPaidBill()
+    {
+        await using var fixture = await Fixture.Create();
+        await fixture.CreateQr();
+        fixture.Provider.SettleAndRejectCancelAmount = 232;
+        var error = await Assert.ThrowsAsync<BillingException>(() => fixture.CancelBill());
+        Assert.Equal("AlreadyPaid", error.Code);
+        Assert.Equal("Paid", (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(0, fixture.ReleaseCalls);
+    }
+
+    [Fact]
+    public async Task CancelBillDoesNotInferZeroWhenProviderIsUnavailable()
+    {
+        await using var fixture = await Fixture.Create();
+        await fixture.CreateQr();
+        fixture.Provider.Offline = true;
+        Assert.Equal("PendingReconciliation", (await Assert.ThrowsAsync<BillingException>(() => fixture.CancelBill())).Code);
+        Assert.Equal("Unpaid", (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+        Assert.Null((await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).ReleasedAt);
+        Assert.Equal(0, fixture.ReleaseCalls);
+    }
+
+    [Fact]
+    public async Task CancelBillRecoversAfterPointReleaseFailsWithoutFreeingBillingReservation()
+    {
+        await using var fixture = await Fixture.Create();
+        fixture.FailPointRelease(true);
+        Assert.Equal("CancellationPending", (await Assert.ThrowsAsync<BillingException>(() => fixture.CancelBill())).Code);
+        Assert.Equal("Cancelled", (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+        var pending = await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync();
+        Assert.Equal("ReleasePending", pending.Status);
+        Assert.Null(pending.ReleasedAt);
+        Assert.Equal(0, fixture.ReleaseCalls);
+        fixture.FailPointRelease(false);
+        Assert.True((await fixture.CancelBill()).OrderingReopened);
+        Assert.Equal(1, fixture.ReleaseCalls);
+    }
+
+    [Fact]
+    public async Task CancelBillRejectsPendingCashAndCollectionReservations()
+    {
+        await using var fixture = await Fixture.Create();
+        await fixture.CreateQr();
+        await fixture.ReportHandover(300m);
+        Assert.Equal("PendingCashHandover", (await Assert.ThrowsAsync<BillingException>(() => fixture.CancelBill())).Code);
+        await using var second = await Fixture.Create();
+        await second.CreateCollectionDraft();
+        Assert.Equal("CollectionReserved", (await Assert.ThrowsAsync<BillingException>(() => second.CancelBill())).Code);
+    }
+
+    [Theory]
+    [InlineData("waiter", false)]
+    [InlineData("manager", false)]
+    [InlineData("admin", true)]
+    public async Task CancelBillRequiresReceivingCashierWithActiveShift(string role, bool isAdmin)
+    {
+        await using var fixture = await Fixture.Create();
+        var error = await Assert.ThrowsAsync<BillingException>(() => fixture.CancelBillAs(role, isAdmin));
+        Assert.Equal(403, error.StatusCode);
+        Assert.Equal("Unpaid", (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(0, fixture.ReleaseCalls);
+    }
+
+    [Fact]
+    public async Task CancelBillRetriesOrderingFailureWithoutDroppingBillingReservation()
+    {
+        await using var fixture = await Fixture.Create();
+        fixture.FailOrderingRelease(true);
+        Assert.Equal("CancellationPending", (await Assert.ThrowsAsync<BillingException>(() => fixture.CancelBill())).Code);
+        Assert.Null((await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).ReleasedAt);
+        Assert.Equal("ReleasePending", (await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync()).Status);
+        fixture.FailOrderingRelease(false);
+        Assert.True((await fixture.CancelBill()).OrderingReopened);
+        Assert.Equal("Cancelled", (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancelBillRechecksFreshProviderEvidenceBeforeReleasingBillingReservation(bool paid)
+    {
+        await using var fixture = await Fixture.Create();
+        await fixture.CreateQr();
+        fixture.ChangeEvidenceDuringRelease(paid);
+        var error = await Assert.ThrowsAsync<BillingException>(() => fixture.CancelBill());
+        Assert.Equal(paid ? "AlreadyPaid" : "PendingReconciliation", error.Code);
+        var checkout = await fixture.Db.BillCheckouts.AsNoTracking().SingleAsync();
+        Assert.Equal("ReleasePending", checkout.Status);
+        Assert.Null(checkout.ReleasedAt);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly CashPaymentServiceTests.Fixture _core;
@@ -306,7 +429,7 @@ public sealed class BillRecallTests
             Checkouts = new BillCheckoutService(checkoutsRepo, billsRepo, uow, core.Remote, core.Core.Source,
                 core.Core.Service, core.Core.Actor, accessRoles, TimeProvider.System, registersRepo, shiftsRepo,
                 new PresentedReview(core.Bill.RestaurantId), new TestPaidSessionClosureClient(),
-                payOs: PayOs, payments: paymentsRepo, collections: collectionsRepo);
+                payOs: PayOs, payments: paymentsRepo, collections: collectionsRepo, customers: core.Core.Customers);
             Collections = new PaymentCollectionService(collectionsRepo, billsRepo, paymentsRepo, shiftsRepo, uow,
                 core.Core.Actor, core.Core.Service, TimeProvider.System, cashSettings);
         }
@@ -341,6 +464,52 @@ public sealed class BillRecallTests
                 CashShiftId = _core.ShiftId
             }, default);
             return payment;
+        }
+
+        public int ReleaseCalls => _core.Remote.ReleaseCalls;
+
+        public Task<BillCheckoutDTO> CancelBill()
+        {
+            _core.Core.Actor.Scope = _cashierScope;
+            return Checkouts.CancelBill(_core.Core.Source.Value.TableSessionId, _core.CheckoutId, default);
+        }
+
+        public Task<BillCheckoutDTO> CancelBillAs(string role, bool isAdmin)
+        {
+            _core.Core.Actor.Scope = new BillingAccessScope
+            {
+                UserId = Guid.NewGuid(),
+                RoleId = role,
+                IsAdministrator = isAdmin,
+                RestaurantIds = [_core.Bill.RestaurantId]
+            };
+            return Checkouts.CancelBill(_core.Core.Source.Value.TableSessionId, _core.CheckoutId, default);
+        }
+
+        public void FailOrderingRelease(bool enabled)
+        {
+            _core.Remote.ReleaseFailure = enabled ? new BillingException(503, "Ordering unavailable.") : null;
+        }
+
+        public void ChangeEvidenceDuringRelease(bool paid)
+        {
+            _core.Core.Customers.OnCancel = () =>
+            {
+                if (paid)
+                {
+                    Db.Database.ExecuteSqlInterpolated($"UPDATE Bill SET Status='Paid', PaidAt={DateTime.UtcNow} WHERE BillId={BillId}");
+                }
+                else
+                {
+                    Db.Database.ExecuteSqlInterpolated($"UPDATE Payment SET Status='ReviewRequired' WHERE BillId={BillId}");
+                }
+            };
+        }
+
+        public void FailPointRelease(bool enabled)
+        {
+            _core.Core.Customers.OnCancel = enabled
+                ? () => throw new BillingException(503, "Customer unavailable.") : null;
         }
 
         public Task<PreparedBillDTO> Recall()

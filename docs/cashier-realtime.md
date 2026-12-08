@@ -23,6 +23,10 @@ connection.on("CashierUpdated", event => {
     if (selectedSessionIds.has(event.tableSessionId)) scheduleReloadPreview();
     scheduleReloadTableBoard();
   }
+  if (event.scope === "billing") {
+    scheduleReloadTableBoard();
+    scheduleReloadOpenedBillIfMatching(event.billId);
+  }
   if (event.scope === "joint-bills") {
     scheduleReloadTableBoard();
     if (event.jointBillId === openedJointBillId) scheduleReloadJointBill();

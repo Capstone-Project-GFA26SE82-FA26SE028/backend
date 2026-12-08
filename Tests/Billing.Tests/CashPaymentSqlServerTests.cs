@@ -172,6 +172,68 @@ public sealed partial class CashPaymentSqlServerTests : IAsyncLifetime
     }
 
     [BillingSqlServerFact]
+    public async Task SingleBillCashAndCancellationCannotBothSucceed()
+    {
+        var source = new BillServiceTests.BillSource();
+        var actor = CashActor(source);
+        var prepared = await PrepareCash(source, actor);
+        await using (var setup = Context())
+        {
+            await setup.CashHandovers.Where(value => value.PaymentId == prepared.PaymentId).ExecuteDeleteAsync();
+            await setup.Payments.Where(value => value.PaymentId == prepared.PaymentId).ExecuteDeleteAsync();
+        }
+
+        await using var paying = Context();
+        await using var cancelling = Context();
+        var remote = new CashPaymentServiceTests.CheckoutSource();
+        var payment = CashPaymentServiceTests.Fixture.MakeService(paying, actor, Service(paying, source, actor), remote);
+        var checkout = new BillCheckoutService(new BillCheckoutRepository(cancelling), new BillRepository(cancelling),
+            new UnitOfWork<BillingDbContext>(cancelling), remote, source, Service(cancelling, source, actor), actor,
+            Options.Create(new CashRegisterAccessSettings
+            {
+                CashierRoleIds = ["cashier"]
+            }), TimeProvider.System, new CashRegisterRepository(cancelling), new CashShiftRepository(cancelling),
+            new TestPaymentReviewClient(), new TestPaidSessionClosureClient(),
+            customers: new BillServiceTests.BillCustomerClient());
+        async Task<int> Result(Func<Task> action, int success)
+        {
+            try
+            {
+                await action();
+                return success;
+            }
+            catch (BillingException error)
+            {
+                return error.StatusCode;
+            }
+        }
+
+        var results = await Task.WhenAll(
+            Result(() => payment.PayCash(prepared.BillId, Guid.NewGuid().ToString(), prepared.Body, default), 201),
+            Result(() => checkout.CancelBill(source.Value.TableSessionId, prepared.Body.CheckoutId, default), 200));
+        Assert.Equal(1, results.Count(value => value is 200 or 201));
+        Assert.Contains(409, results);
+        await using var check = Context();
+        var bill = await check.Bills.SingleAsync();
+        var stored = await check.BillCheckouts.SingleAsync();
+        if (bill.Status == "Paid")
+        {
+            Assert.Equal("Paid", stored.Status);
+            Assert.Null(stored.ReleasedAt);
+            Assert.Single(await check.Payments.ToListAsync());
+            Assert.Single(await check.CashMovements.ToListAsync());
+        }
+        else
+        {
+            Assert.Equal("Cancelled", bill.Status);
+            Assert.Equal("Released", stored.Status);
+            Assert.NotNull(stored.ReleasedAt);
+            Assert.Empty(await check.Payments.ToListAsync());
+            Assert.Empty(await check.CashMovements.ToListAsync());
+        }
+    }
+
+    [BillingSqlServerFact]
     public async Task LedgerWriteFailureRollsBackReceiptAndAllowsSafeRetry()
     {
         var source = new BillServiceTests.BillSource();

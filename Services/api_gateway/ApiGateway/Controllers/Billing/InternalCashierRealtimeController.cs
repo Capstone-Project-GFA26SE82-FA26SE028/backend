@@ -22,9 +22,10 @@ public sealed class InternalCashierRealtimeController(IRestaurantStaffRealtimePu
 
         if (events is null || events.Count is < 1 or > 100 || events.Any(value => value is null
             || value.EventId == Guid.Empty || value.RestaurantId == Guid.Empty
-            || value.Scope is not ("orders" or "joint-bills") || string.IsNullOrWhiteSpace(value.Action)
+            || value.Scope is not ("orders" or "joint-bills" or "billing") || string.IsNullOrWhiteSpace(value.Action)
             || value.TableSessionIds is null || value.TableSessionIds.Count is < 1 or > 20
             || value.TableSessionIds.Any(id => id == Guid.Empty)
+            || (value.Scope == "billing" && (!value.BillId.HasValue || value.BillId == Guid.Empty))
             || (value.Scope == "orders" && (!value.TableSessionId.HasValue || value.OrderId is null))
             || (value.Scope == "joint-bills" && (!value.JointBillId.HasValue || value.JointBillId == Guid.Empty))))
         {

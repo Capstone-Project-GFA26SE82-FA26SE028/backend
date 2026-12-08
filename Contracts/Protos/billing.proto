@@ -241,6 +241,7 @@ service BillCheckoutGrpc {
   rpc PrepareAtCounter(BillCheckoutRequest) returns (PreparedBillInfo);
   rpc PresentAtCounter(BillCheckoutRequest) returns (PreparedBillInfo);
   rpc Recall(BillCheckoutRequest) returns (PreparedBillInfo);
+  rpc CancelBill(BillCheckoutRequest) returns (BillCheckoutInfo);
   rpc GetPrepared(BillCheckoutRequest) returns (PreparedBillInfo);
   rpc Present(BillCheckoutRequest) returns (PreparedBillInfo);
   rpc Cancel(BillCheckoutRequest) returns (BillCheckoutInfo);
@@ -268,6 +269,7 @@ message BillCheckoutInfo {
   string status = 4;
   optional string source_hash = 5;
   bool ordering_reopened = 6;
+  bool can_preview = 7;
 }
 
 service TaxFeePolicyGrpc {

@@ -122,6 +122,64 @@ public sealed class BillCheckoutGatewayTests
         Assert.Equal("PendingReconciliation", conflictJson.RootElement.GetProperty("result").GetProperty("status").GetString());
     }
 
+    [Fact]
+    public async Task CancelBillEndpointReturnsReleasedAuditAndPreservesConflictAndRetryCodes()
+    {
+        var session = Guid.NewGuid();
+        var checkout = Guid.NewGuid();
+        var bill = Guid.NewGuid();
+        var calls = 0;
+        await using var app = await Start(new BillingUnaryInvoker((method, value, _) =>
+        {
+            Assert.EndsWith("/CancelBill", method);
+            var request = Assert.IsType<Wire.BillCheckoutRequest>(value);
+            Assert.Equal(session.ToString(), request.TableSessionId);
+            Assert.Equal(checkout.ToString(), request.CheckoutId);
+            calls++;
+            if (calls > 1)
+            {
+                throw new RpcException(new Status(calls == 2 ? StatusCode.AlreadyExists : StatusCode.Unavailable,
+                    "Cancellation blocked."), new Metadata
+                {
+                    { "billing-error-code", calls == 2 ? "PendingReconciliation" : "CancellationPending" }
+                });
+            }
+
+            return new Wire.BillCheckoutInfo
+            {
+                CheckoutId = checkout.ToString(),
+                TableSessionId = session.ToString(),
+                BillId = bill.ToString(),
+                Status = "Released",
+                OrderingReopened = true,
+                CanPreview = true
+            };
+        }));
+        using var client = app.GetTestClient();
+        var path = $"/api/table-sessions/{session}/checkout/{checkout}/cancel-bill";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync(path, null)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-cashier");
+        using var response = await client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var result = json.RootElement.GetProperty("result");
+        Assert.Equal("Cancelled", result.GetProperty("billStatus").GetString());
+        Assert.Equal("Released", result.GetProperty("checkoutStatus").GetString());
+        Assert.True(result.GetProperty("canPreview").GetBoolean());
+        Assert.Equal(bill.ToString(), result.GetProperty("billId").GetString());
+        foreach (var expected in new[]
+        {
+            (HttpStatusCode.Conflict, "PendingReconciliation"),
+            (HttpStatusCode.ServiceUnavailable, "CancellationPending")
+        })
+        {
+            using var failure = await client.PostAsync(path, null);
+            Assert.Equal(expected.Item1, failure.StatusCode);
+            using var body = JsonDocument.Parse(await failure.Content.ReadAsStringAsync());
+            Assert.Equal(expected.Item2, body.RootElement.GetProperty("result").GetProperty("status").GetString());
+        }
+    }
+
     private static async Task<WebApplication> Start(CallInvoker invoker)
     {
         var builder = WebApplication.CreateBuilder();

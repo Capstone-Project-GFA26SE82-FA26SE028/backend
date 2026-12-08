@@ -54,6 +54,11 @@ public sealed class BillCheckoutGrpcService(IBillCheckoutService service) : Bill
         return MapPrepared(await service.Present(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
     }
 
+    public override async Task<BillCheckoutInfo> CancelBill(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return Map(await service.CancelBill(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
     public override async Task<BillCheckoutInfo> Cancel(BillCheckoutRequest request, ServerCallContext context)
     {
         return Map(await service.Cancel(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
@@ -101,7 +106,8 @@ public sealed class BillCheckoutGrpcService(IBillCheckoutService service) : Bill
             CheckoutId = value.CheckoutId.ToString(),
             TableSessionId = value.TableSessionId.ToString(),
             Status = value.Status,
-            OrderingReopened = value.OrderingReopened
+            OrderingReopened = value.OrderingReopened,
+            CanPreview = value.CanPreview
         };
         if (value.BillId.HasValue)
         {

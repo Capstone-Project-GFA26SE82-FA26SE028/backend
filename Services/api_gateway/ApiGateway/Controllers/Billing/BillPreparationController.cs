@@ -40,6 +40,27 @@ public sealed class BillPreparationController(
         return ExecutePrepared(sessionId, id, "bill_recalled", client.RecallAsync, ct);
     }
 
+    [HttpPost("/api/table-sessions/{sessionId:guid}/checkout/{id:guid}/cancel-bill")]
+    public Task<IActionResult> CancelBill(Guid sessionId, Guid id, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await client.CancelBillAsync(RequestFor(sessionId, id), options);
+            return new
+            {
+                CheckoutId = Guid.Parse(reply.CheckoutId),
+                TableSessionId = Guid.Parse(reply.TableSessionId),
+                BillId = Guid.Parse(reply.BillId),
+                Status = reply.OrderingReopened ? "Cancelled" : "Cancelling",
+                BillStatus = "Cancelled",
+                CheckoutStatus = reply.Status,
+                reply.OrderingReopened,
+                reply.CanPreview,
+                CanCreateJointBill = reply.CanPreview
+            };
+        }, ct);
+    }
+
     [HttpGet("bill")]
     public Task<IActionResult> GetPrepared(Guid sessionId, Guid id, CancellationToken ct)
     {
