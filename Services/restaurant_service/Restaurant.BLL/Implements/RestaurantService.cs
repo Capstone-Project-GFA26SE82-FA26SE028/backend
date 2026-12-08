@@ -60,7 +60,13 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
 
     public async Task<RestaurantDto> GetById(Guid id, CancellationToken ct)
     {
-        await access.RequireAdmin(ct);
+        await RequireRestaurantAccess(id, false, ct);
+        return Map(await repository.GetByIdAsync(id, ct)
+            ?? throw new ManagementException(404, "Không tìm thấy nhà hàng."));
+    }
+
+    public async Task<RestaurantDto> GetLocation(Guid id, CancellationToken ct)
+    {
         return Map(await repository.GetByIdAsync(id, ct)
             ?? throw new ManagementException(404, "Không tìm thấy nhà hàng."));
     }
@@ -77,7 +83,15 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
 
     private async Task<RestaurantDto> Save(Guid? id, RestaurantWriteDto body, CancellationToken ct)
     {
-        await access.RequireAdmin(ct);
+        if (id.HasValue)
+        {
+            await RequireRestaurantAccess(id.Value, false, ct);
+        }
+        else
+        {
+            await access.RequireAdmin(ct);
+        }
+
         var validated = ValidateWrite(body, id.HasValue);
         var entity = await transaction.ExecuteAsync(async () =>
         {
@@ -120,7 +134,7 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
     }
 
     private static (string Name, string Address, string Hotline, string? TaxCode, string? LogoUrl,
-        string TimeZone, List<OpeningHour> Hours) ValidateWrite(RestaurantWriteDto body, bool forUpdate,
+        string TimeZone, decimal? Latitude, decimal? Longitude, List<OpeningHour> Hours) ValidateWrite(RestaurantWriteDto body, bool forUpdate,
         bool allowRegistrationLogoUrl = false)
     {
         var name = ManagementValidation.Required(body.RestaurantName, 255, "Tên nhà hàng");
@@ -168,11 +182,21 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
             throw new ManagementException(400, "Giờ mở cửa phải trước giờ đóng cửa trong cùng một ngày.");
         }
 
-        return (name, address, hotline, taxCode, logo, zone, hours);
+        if (body.Latitude.HasValue != body.Longitude.HasValue)
+        {
+            throw new ManagementException(400, "Vui lòng nhập đầy đủ vĩ độ và kinh độ của nhà hàng.");
+        }
+
+        if (body.Latitude.HasValue && (body.Latitude.Value is < -90m or > 90m || body.Longitude!.Value is < -180m or > 180m))
+        {
+            throw new ManagementException(400, "Tọa độ nhà hàng không hợp lệ.");
+        }
+
+        return (name, address, hotline, taxCode, logo, zone, body.Latitude, body.Longitude, hours);
     }
 
     private void Apply(Entity item, (string Name, string Address, string Hotline, string? TaxCode, string? LogoUrl,
-        string TimeZone, List<OpeningHour> Hours) fields, bool setLogo)
+        string TimeZone, decimal? Latitude, decimal? Longitude, List<OpeningHour> Hours) fields, bool setLogo)
     {
         item.RestaurantName = fields.Name;
         item.Address = fields.Address;
@@ -184,6 +208,8 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
         }
 
         item.TimeZone = fields.TimeZone;
+        item.Latitude = fields.Latitude;
+        item.Longitude = fields.Longitude;
         foreach (var hour in fields.Hours)
         {
             hour.RestaurantId = item.RestaurantId;
@@ -203,6 +229,8 @@ public sealed partial class RestaurantService(IRestaurantRepository repository, 
             TaxCode = item.TaxCode,
             LogoUrl = item.LogoUrl,
             TimeZone = item.TimeZone,
+            Latitude = item.Latitude,
+            Longitude = item.Longitude,
             OpeningHours = item.OpeningHours.OrderBy(x => x.DayOfWeek).Select(x => new OpeningHourDto
             {
                 DayOfWeek = x.DayOfWeek,

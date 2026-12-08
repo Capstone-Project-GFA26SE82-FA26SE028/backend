@@ -66,6 +66,29 @@ public sealed class RestaurantGrpcService(IRestaurantService service) : Restaura
         return ManagementMapping.ToWire(await service.GetById(ManagementMapping.Id(request.Id), context.CancellationToken));
     }
 
+    public override async Task<RestaurantLocationReply> GetLocation(IdRequest request, ServerCallContext context)
+    {
+        var restaurant = await service.GetLocation(ManagementMapping.Id(request.Id), context.CancellationToken);
+        var reply = new RestaurantLocationReply
+        {
+            RestaurantId = restaurant.RestaurantId.ToString(),
+            RestaurantName = restaurant.RestaurantName ?? "",
+            Address = restaurant.Address ?? "",
+            Hotline = restaurant.Hotline ?? ""
+        };
+        if (restaurant.Latitude.HasValue)
+        {
+            reply.Latitude = restaurant.Latitude.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (restaurant.Longitude.HasValue)
+        {
+            reply.Longitude = restaurant.Longitude.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return reply;
+    }
+
     public override async Task<RestaurantInfo> Create(RestaurantInfo request, ServerCallContext context)
     {
         return ManagementMapping.ToWire(await service.Create(ManagementMapping.ToDto(request), context.CancellationToken));

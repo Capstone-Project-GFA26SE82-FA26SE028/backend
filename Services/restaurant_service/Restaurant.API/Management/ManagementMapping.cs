@@ -83,6 +83,8 @@ internal static class ManagementMapping
             TaxCode = value.HasTaxCode ? value.TaxCode : null,
             LogoUrl = value.HasLogoUrl ? value.LogoUrl : null,
             TimeZone = value.TimeZone,
+            Latitude = Decimal(value.Latitude, value.HasLatitude),
+            Longitude = Decimal(value.Longitude, value.HasLongitude),
             OpeningHours = value.OpeningHours.Select(x => new OpeningHourDto
             {
                 DayOfWeek = x.DayOfWeek,
@@ -110,6 +112,16 @@ internal static class ManagementMapping
         if (value.LogoUrl is not null)
         {
             result.LogoUrl = value.LogoUrl;
+        }
+
+        if (value.Latitude is not null)
+        {
+            result.Latitude = value.Latitude.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (value.Longitude is not null)
+        {
+            result.Longitude = value.Longitude.Value.ToString(CultureInfo.InvariantCulture);
         }
 
         result.OpeningHours.AddRange(value.OpeningHours.Select(x => new OpeningHourInfo
