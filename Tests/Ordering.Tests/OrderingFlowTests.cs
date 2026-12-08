@@ -1,3 +1,7 @@
+using System.Text.Json;
+using Shared.Common.Realtime;
+using Shared.Persistence.RestaurantIsolation;
+using Shared.Persistence.Notifications;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -16,6 +20,39 @@ namespace Ordering.Tests;
 
 public sealed class OrderingFlowTests
 {
+    [Fact]
+    public async Task GuestSubmissionAndConfirmationPublishCommittedCashierInvalidations()
+    {
+        using var app = new Fixture(withRestaurantScope: true);
+        var cart = await app.FilledCart();
+        var request = new CreateOrderDTO
+        {
+            CartId = cart.CartId,
+            CartVersion = cart.Version
+        };
+        var created = await app.Orders.Create(app.Session, "cashier-realtime", request, "guest", default);
+        var rows = await app.Db.Set<NotificationOutbox>().AsNoTracking()
+            .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync();
+        var pending = JsonSerializer.Deserialize<CashierStateEvent>(Assert.Single(rows).Payload)!;
+        Assert.Equal("order_created", pending.Action);
+        Assert.Equal("PendingConfirmation", pending.Status);
+        Assert.Equal(app.Session, pending.TableSessionId);
+        Assert.Equal(created.Order.OrderId, pending.OrderId);
+        Assert.NotEqual(Guid.Empty, pending.RestaurantId);
+        app.Staff = true;
+        await app.Orders.Confirm(app.Session, created.Order.OrderId, created.Order.Version, default);
+        rows = await app.Db.Set<NotificationOutbox>().AsNoTracking()
+            .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync();
+        var confirmed = Assert.Single(rows.Select(value => JsonSerializer.Deserialize<CashierStateEvent>(value.Payload)!)
+            .Where(value => value.Action == "order_confirmed"));
+        Assert.Equal("Confirmed", confirmed.Status);
+        Assert.Equal(pending.RestaurantId, confirmed.RestaurantId);
+        app.Staff = false;
+        await app.Orders.Create(app.Session, "cashier-realtime", request, "guest", default);
+        Assert.Equal(rows.Length, await app.Db.Set<NotificationOutbox>()
+            .CountAsync(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)));
+    }
+
     [Fact]
     public async Task GuestSubmissionIsAtomicAndReplayDoesNotRevalidateOrDuplicate()
     {
@@ -379,10 +416,17 @@ public sealed class OrderingFlowTests
         public string? QuotedChannel { get; private set; }
         public decimal Price { get; set; } = 50000;
 
-        public Fixture()
+        public Fixture(bool withRestaurantScope = false)
         {
             connection.Open();
-            Db = new TestDb(new DbContextOptionsBuilder<OrderingDbContext>().UseSqlite(connection).Options);
+            RestaurantDataScope? scope = null;
+            if (withRestaurantScope)
+            {
+                scope = new RestaurantDataScope();
+                scope.Select(Restaurant);
+            }
+
+            Db = new TestDb(new DbContextOptionsBuilder<OrderingDbContext>().UseSqlite(connection).Options, scope);
             Db.Database.EnsureCreated();
             Db.KitchenStations.Add(new KitchenStation
             {
@@ -554,7 +598,7 @@ public sealed class OrderingFlowTests
         }
     }
 
-    internal sealed class TestDb(DbContextOptions<OrderingDbContext> options) : OrderingDbContext(options)
+    internal sealed class TestDb(DbContextOptions<OrderingDbContext> options, RestaurantDataScope? scope = null) : OrderingDbContext(options, scope!)
     {
         private long version;
 

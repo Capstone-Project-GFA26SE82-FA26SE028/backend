@@ -14,6 +14,7 @@ public partial class OrderingDbContext
 
     protected override async Task CaptureNotificationEventsAsync(CancellationToken ct)
     {
+        await CaptureCashierRealtime(ct);
         foreach (var entry in ChangeTracker.Entries<Order>().Where(value => value.State is EntityState.Added or EntityState.Modified).ToArray())
         {
             var order = entry.Entity;

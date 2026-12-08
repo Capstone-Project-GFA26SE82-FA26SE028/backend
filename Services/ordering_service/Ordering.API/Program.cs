@@ -34,6 +34,13 @@ builder.Services.AddGrpcClient<Backend.Contracts.Billing.TableTransferBillingGrp
 {
     options.Address = new Uri(builder.Configuration["GrpcServices:Billing"]!);
 });
+builder.Services.AddHostedService<RestaurantIsolation.CashierRealtimeOutboxWorker<Ordering.DAL.Models.OrderingDbContext>>();
+
+builder.Services.AddHttpClient("CashierRealtime", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).RedactLoggedHeaders(_ => true);
+
 var app = builder.Build();
 app.MapGrpcService<Ordering.API.GrpcServices.JointCheckoutGrpcService>();
 app.MapGrpcService<Ordering.API.GrpcServices.TableTransferGrpcService>();

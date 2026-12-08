@@ -137,38 +137,43 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
         {
             reply.CustomerRef = source.CustomerRef.Value.ToString();
         }
-        reply.Items.AddRange(source.Items.Select(line =>
-        {
-            var value = new BillingOrderLine
-            {
-                OrderId = line.OrderId.ToString(),
-                OrderItemId = line.OrderItemId.ToString(),
-                ItemId = line.ItemId.ToString(),
-                OriginalTableId = line.OriginalTableId.ToString(),
-                Name = line.Name,
-                Quantity = line.Quantity,
-                UnitPrice = line.UnitPrice.ToString(CultureInfo.InvariantCulture),
-                Status = line.Status
-            };
-            if (line.ComboGroupId.HasValue)
-            {
-                value.ComboGroupId = line.ComboGroupId.Value.ToString();
-            }
-
-            if (line.CogsSnapshot.HasValue)
-            {
-                value.CogsSnapshot = line.CogsSnapshot.Value.ToString(CultureInfo.InvariantCulture);
-            }
-
-            value.Options.AddRange(line.Options.Select(option => new QuotedOptionInfo
-            {
-                OptionId = option.OptionId.ToString(),
-                Name = option.Name,
-                Quantity = option.Quantity,
-                ExtraPrice = option.ExtraPrice.ToString(CultureInfo.InvariantCulture)
-            }));
-            return value;
-        }));
+        reply.Items.AddRange(source.Items.Select(MapLine));
+        reply.PendingItems.AddRange(source.PendingItems.Select(MapLine));
         return reply;
     }
+
+    private static BillingOrderLine MapLine(BillingOrderLineDTO line)
+    {
+        var value = new BillingOrderLine
+        {
+            OrderStatus = line.OrderStatus,
+            OrderId = line.OrderId.ToString(),
+            OrderItemId = line.OrderItemId.ToString(),
+            ItemId = line.ItemId.ToString(),
+            OriginalTableId = line.OriginalTableId.ToString(),
+            Name = line.Name,
+            Quantity = line.Quantity,
+            UnitPrice = line.UnitPrice.ToString(CultureInfo.InvariantCulture),
+            Status = line.Status
+        };
+        if (line.ComboGroupId.HasValue)
+        {
+            value.ComboGroupId = line.ComboGroupId.Value.ToString();
+        }
+
+        if (line.CogsSnapshot.HasValue)
+        {
+            value.CogsSnapshot = line.CogsSnapshot.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        value.Options.AddRange(line.Options.Select(option => new QuotedOptionInfo
+        {
+            OptionId = option.OptionId.ToString(),
+            Name = option.Name,
+            Quantity = option.Quantity,
+            ExtraPrice = option.ExtraPrice.ToString(CultureInfo.InvariantCulture)
+        }));
+        return value;
+    }
+
 }

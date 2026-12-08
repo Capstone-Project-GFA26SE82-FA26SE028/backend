@@ -24,6 +24,11 @@ $client = [Net.Http.HttpClient]::new()
 $client.Timeout = [TimeSpan]::FromSeconds(60)
 $failure = $null
 $utf8 = [Text.UTF8Encoding]::new($false)
+$realtimeClients = @()
+$realtimeChecks = @()
+if (-not ('BackendVerification.CashierRealtimeProbe' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'helpers/CashierRealtimeProbe.cs')
+}
 $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
 
 function Check([bool]$Value, [string]$Message) {
@@ -62,6 +67,20 @@ function Order([string]$Session, [string]$Table, [string]$Item, [string]$Waiter)
 
 try {
     $cashier = (Api '/api/auth/login' '' 'POST' @{ email = 'cashier1@sen-viet.test'; password = $manifest.password }).accessToken
+    $socketUrl = $baseUrl.Replace('http://', 'ws://') + '/api/hubs/restaurant-staff'
+    foreach ($machine in 1..2) {
+        $probe = [BackendVerification.CashierRealtimeProbe]::new()
+        $realtimeClients += $probe
+        $null = $probe.Connect($socketUrl, $cashier).GetAwaiter().GetResult()
+    }
+    # Wait for both SignalR handshakes before changing any business data.
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while (@($realtimeClients | Where-Object { $_.Messages.Count -eq 0 }).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+    }
+    foreach ($probe in $realtimeClients) {
+        Check (@($probe.Messages.ToArray() | Where-Object { $_ -eq '{}' }).Count -eq 1) 'Cashier hub handshake failed.'
+    }
     $waiter = (Api '/api/auth/login' '' 'POST' @{ email = 'waiter1@sen-viet.test'; password = $manifest.password }).accessToken
     $manager = (Api '/api/auth/login' '' 'POST' @{ email = 'manager@sen-viet.test'; password = $manifest.password }).accessToken
     $register = (Api "/api/cash-registers?restaurantId=$restaurant&page=1&pageSize=20" $cashier).items | Select-Object -First 1
@@ -131,6 +150,8 @@ try {
         }
         Check $customerReady 'Customer API did not recover.'
     }
+    $cancelledGroupId = $created.jointBillId
+    $cancelledBillId = $created.billId
     $cancelled = Api "$path/cancel" $cashier 'POST'
     Check ($cancelled.status -eq 'Cancelled') 'Cancel did not complete for the group.'
     $null = Sql 'BillingDb' "IF (SELECT Status FROM dbo.Bill WHERE BillId='$($created.billId)') <> 'Cancelled' THROW 51000, 'Cancelled bill audit missing', 1; IF EXISTS(SELECT 1 FROM dbo.BillCheckout WHERE JointBillId='$($created.jointBillId)' AND ReleasedAt IS NULL) THROW 51000, 'Session not released', 1;"
@@ -165,13 +186,49 @@ try {
         Start-Sleep -Seconds 2
     }
     Check $earned 'Loyalty did not post exactly once for the shared bill.'
+    foreach ($machine in 0..1) {
+        foreach ($expected in @(
+            @{ action = 'order_created'; orderId = $order.orderId; status = 'Confirmed' },
+            @{ action = 'joint_bill_created'; jointBillId = $cancelledGroupId; status = 'Prepared' },
+            @{ action = 'joint_bill_printed'; jointBillId = $cancelledGroupId; status = 'Printed' },
+            @{ action = 'joint_bill_recalled'; jointBillId = $cancelledGroupId; status = 'Prepared' },
+            @{ action = 'joint_bill_cancelled'; jointBillId = $cancelledGroupId; status = 'Cancelled' },
+            @{ action = 'joint_bill_paid'; jointBillId = $created.jointBillId; status = 'Paid' }
+        )) {
+            $deadline = [DateTime]::UtcNow.AddSeconds(20)
+            $found = @()
+            do {
+                $frames = @($realtimeClients[$machine].Messages.ToArray() | ForEach-Object { $_ | ConvertFrom-Json })
+                $found = @($frames | Where-Object { $_.type -eq 1 -and $_.target -eq 'CashierUpdated' } |
+                    ForEach-Object { $_.arguments[0] } | Where-Object {
+                        $_.eventId -and $_.restaurantId -eq $restaurant -and $_.action -eq $expected.action -and
+                        $_.status -eq $expected.status -and
+                        (($expected.orderId -and $_.orderId -eq $expected.orderId) -or
+                         ($expected.jointBillId -and $_.jointBillId -eq $expected.jointBillId))
+                    })
+                if ($found.Count -eq 0) { Start-Sleep -Milliseconds 200 }
+            } while ($found.Count -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+            Check ($found.Count -gt 0) "Cashier machine $machine missed committed $($expected.action)."
+            $event = $found[0]
+            if ($expected.jointBillId) {
+                Check ($event.billId -and $event.tableSessionIds.Count -eq 2 -and
+                    $event.tableSessionIds -contains $first.tableSessionId -and
+                    $event.tableSessionIds -contains $second.tableSessionId) 'Realtime lost joint bill membership.'
+            } else {
+                Check ($event.tableSessionId -eq $first.tableSessionId) 'Order realtime has wrong serving session.'
+            }
+            $realtimeChecks += @{ machine = $machine; action = $event.action; status = $event.status; eventId = $event.eventId }
+        }
+    }
+    Write-Host "Realtime passed: $($realtimeChecks.Count) committed events verified across two live cashier WebSockets."
     Write-Host "Joint bills passed: $($checks.Count) HTTP checks and real SQL invariants."
 } catch {
     $failure = $_.Exception.Message
     Write-Host "Joint bill checks failed: $failure"
     throw
 } finally {
-    @{ project = $ReuseProject; baseUrl = $baseUrl; failure = $failure; httpChecks = $checks } | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $OutputDirectory 'results.json') -Encoding utf8
+    @{ project = $ReuseProject; baseUrl = $baseUrl; failure = $failure; httpChecks = $checks; realtimeChecks = $realtimeChecks } | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $OutputDirectory 'results.json') -Encoding utf8
+    foreach ($probe in $realtimeClients) { $probe.Dispose() }
     $client.Dispose()
     if ($owned -and -not $KeepEnvironment) {
         $owner = docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' $server

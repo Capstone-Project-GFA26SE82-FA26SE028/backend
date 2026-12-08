@@ -21,6 +21,8 @@ public sealed class JointBillPreview
     public Guid? CustomerRef { get; set; }
     public bool RequiresCustomerConfirmation { get; set; }
     public List<Guid> SessionCustomerRefs { get; set; } = [];
+    public int PendingOrderCount { get; set; }
+    public List<JointBillPreviewLine> Items { get; set; } = [];
     public List<JointBillSessionPreview> Sessions { get; set; } = [];
     public BillDTO Bill { get; set; } = new();
 }
@@ -29,6 +31,8 @@ public sealed record JointBillSessionPreview(Guid TableSessionId,
     IReadOnlyList<BillingTableDisplayDTO> Tables, Guid? CustomerRef,
     decimal SubTotal, IReadOnlyList<BillSourceLineDTO> Items)
 {
+    public int PendingOrderCount { get; init; }
+    public IReadOnlyList<BillSourceLineDTO> PendingItems { get; init; } = [];
     public decimal DiscountAmount { get; init; }
     public decimal VatAmount { get; init; }
     public decimal ServiceAmount { get; init; }
@@ -44,6 +48,7 @@ public sealed class JointBillResult
     public Guid? BillId { get; set; }
     public string Status { get; set; } = "Preview";
     public JointBillPreview Preview { get; set; } = new();
+    public bool CanCreate { get; set; }
     public bool CanPrint { get; set; }
     public bool CanPay { get; set; }
     public bool CanRecall { get; set; }
@@ -60,3 +65,17 @@ public sealed class JointBillPlan
     public decimal VoucherAmount { get; set; }
 }
 
+
+public sealed class JointBillPreviewLine
+{
+    public Guid TableSessionId { get; set; }
+    public Guid OriginalTableId { get; set; }
+    public string? SourceTableCode { get; set; }
+    public Guid OrderItemId { get; set; }
+    public string OrderStatus { get; set; } = string.Empty;
+    public BillItemSnapshot Item { get; set; } = new();
+    public int Quantity { get; set; }
+    public decimal UnitPrice { get; set; }
+    public decimal? BillableLineTotal { get; set; }
+    public bool IsBillable { get; set; }
+}

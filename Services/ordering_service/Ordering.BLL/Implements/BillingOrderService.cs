@@ -58,7 +58,7 @@ public sealed class BillingOrderService(IOrderRepository orders, IBillingSession
             RestaurantId = restaurantId,
             PendingOrderCount = source.Count(order => order.Status == "PendingConfirmation")
         };
-        foreach (var order in source.Where(order => order.Status is "Confirmed" or "Ready" or "Served"))
+        foreach (var order in source.Where(order => order.Status is "PendingConfirmation" or "Confirmed" or "Ready" or "Served"))
         {
             foreach (var item in order.OrderItems)
             {
@@ -77,8 +77,10 @@ public sealed class BillingOrderService(IOrderRepository orders, IBillingSession
                     throw new OrderingException(409, "Món ăn bị thiếu thông tin bàn phục vụ gốc.");
                 }
 
-                result.Items.Add(new BillingOrderLineDTO
+                var target = order.Status == "PendingConfirmation" ? result.PendingItems : result.Items;
+                target.Add(new BillingOrderLineDTO
                 {
+                    OrderStatus = order.Status,
                     OrderId = order.OrderId,
                     OrderItemId = item.OrderItemId,
                     ItemId = item.ItemRef,

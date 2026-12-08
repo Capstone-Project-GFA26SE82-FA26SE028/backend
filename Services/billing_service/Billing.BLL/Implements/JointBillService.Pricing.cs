@@ -38,8 +38,8 @@ public sealed partial class JointBillService
             }
 
             var snapshot = await source.GetBySessionAsync(sessionId, ct);
-            BillService.ValidateSource(snapshot, sessionId);
-            if (snapshot.RestaurantId != restaurantId || snapshot.PendingOrderCount != 0)
+            BillService.ValidateSource(snapshot, sessionId, requireItems: false);
+            if (snapshot.RestaurantId != restaurantId)
             {
                 throw new BillingException(409, "Các phiên phải cùng nhà hàng và không còn đơn chờ xác nhận.", "PendingOrders");
             }
@@ -47,7 +47,12 @@ public sealed partial class JointBillService
             plan.Sources.Add(snapshot);
             plan.Hashes.Add(sessionId, BillService.Fingerprint(snapshot));
             plan.Preview.Sessions.Add(new JointBillSessionPreview(sessionId, info.Tables, snapshot.CustomerRef,
-                snapshot.Items.Sum(line => BillService.UnitPrice(line.Item) * line.Quantity), snapshot.Items));
+                snapshot.Items.Sum(line => BillService.UnitPrice(line.Item) * line.Quantity), snapshot.Items)
+            {
+                PendingOrderCount = snapshot.PendingOrderCount,
+                PendingItems = snapshot.PendingItems
+            });
+            plan.Preview.PendingOrderCount += snapshot.PendingOrderCount;
         }
 
         if (plan.Sources.SelectMany(value => value.Items).Select(value => value.OrderItemId).Distinct().Count()
@@ -178,6 +183,11 @@ public sealed partial class JointBillService
             {
                 value.TableSessionId,
                 value.CustomerRef,
+                value.PendingOrderCount,
+                PendingHash = BillService.Fingerprint(new BillSourceDTO
+                {
+                    Items = value.PendingItems
+                }),
                 SourceHash = plan.Hashes[value.TableSessionId],
                 Tables = plan.Preview.Sessions.Single(row => row.TableSessionId == value.TableSessionId)
                     .Tables.OrderBy(table => table.TableId).Select(table => new

@@ -8,6 +8,7 @@ public partial class BillingDbContext
 {
     protected override async Task CaptureNotificationEventsAsync(CancellationToken ct)
     {
+        await CaptureCashierRealtime(ct);
         await CaptureLoyaltySettlements(ct);
         foreach (var entry in ChangeTracker.Entries<BillCheckout>().Where(value => value.State == EntityState.Added).ToArray())
         {

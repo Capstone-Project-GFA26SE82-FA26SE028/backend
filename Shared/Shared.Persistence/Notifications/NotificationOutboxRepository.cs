@@ -7,7 +7,16 @@ public sealed class NotificationOutboxRepository<TContext>(TContext db) where TC
     public Task<List<NotificationOutbox>> GetPendingAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        return db.Set<NotificationOutbox>().AsNoTracking().Where(value => value.ProcessedAt == null && value.NextAttemptAt <= now)
+        return db.Set<NotificationOutbox>().AsNoTracking().Where(value => value.ProcessedAt == null && value.NextAttemptAt <= now
+                && !value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix))
+            .OrderBy(value => value.NextAttemptAt).ThenBy(value => value.CreatedAt).Take(50).ToListAsync(ct);
+    }
+
+    public Task<List<NotificationOutbox>> GetRealtimePendingAsync(CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        return db.Set<NotificationOutbox>().AsNoTracking().Where(value => value.ProcessedAt == null
+                && value.NextAttemptAt <= now && value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix))
             .OrderBy(value => value.NextAttemptAt).ThenBy(value => value.CreatedAt).Take(50).ToListAsync(ct);
     }
 
