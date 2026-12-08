@@ -89,7 +89,10 @@ public sealed class GuestReceiptService(
 
         var (bill, _) = await LoadVerifiedPaidBill(access, ct);
         var items = ExtractItems(bill);
-        var allowedOrderRefs = items.Select(item => item.OrderRef).ToHashSet();
+        var allowedLineIds = bill.BillLines.Where(line => line.TableSessionRef == access.TableSessionId)
+            .Select(line => line.BillLineId).ToHashSet();
+        var allowedOrderRefs = items.Where(item => allowedLineIds.Contains(item.BillLineId))
+            .Select(item => item.OrderRef).ToHashSet();
         if (!allowedOrderRefs.Contains(orderRef))
         {
             throw new BillingException(403, "Lượt gọi món không thuộc hóa đơn của phiên bàn này.");
@@ -109,7 +112,8 @@ public sealed class GuestReceiptService(
             ?? throw new BillingException(404, "Không tìm thấy hóa đơn cho phiên bàn này.");
         if (bill.RestaurantId != access.RestaurantId
             || bill.BillLines.Count == 0
-            || bill.BillLines.Any(line => line.TableSessionRef != access.TableSessionId))
+            || (!bill.PrimarySessionRef.HasValue && bill.BillLines.Any(line => line.TableSessionRef != access.TableSessionId))
+            || !bill.BillLines.Any(line => line.TableSessionRef == access.TableSessionId))
         {
             throw new BillingException(403, "Hóa đơn không thuộc phiên bàn đang xem.");
         }

@@ -10,6 +10,8 @@ public sealed class PaymentSubmissionDTO
     public Guid CashRegisterId { get; set; }
     public DateTimeOffset? SubmittedAt { get; set; }
     public string Status { get; set; } = string.Empty;
+    public Guid? JointBillId { get; set; }
+    public IReadOnlyList<Guid> TableSessionIds { get; set; } = [];
     public string? BillCode { get; set; }
     public decimal? TotalAmount { get; set; }
     public Guid? TableId { get; set; }

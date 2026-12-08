@@ -20,6 +20,7 @@ public class VoucherService : IVoucherService
     private readonly IBillRepository _bills;
     private readonly IUnitOfWork _unitOfWork;
     private readonly TimeProvider _clock;
+    private readonly IJointBillEditAccess? _jointAccess;
 
     public VoucherService(
         IVoucherRepository vouchers,
@@ -27,7 +28,7 @@ public class VoucherService : IVoucherService
         IBillAdjustmentRepository adjustments,
         IBillRepository bills,
         IUnitOfWork unitOfWork,
-        TimeProvider clock)
+        TimeProvider clock, IJointBillEditAccess? jointAccess = null)
     {
         _vouchers = vouchers;
         _redemptions = redemptions;
@@ -35,6 +36,7 @@ public class VoucherService : IVoucherService
         _bills = bills;
         _unitOfWork = unitOfWork;
         _clock = clock;
+        _jointAccess = jointAccess;
     }
 
     public async Task<VoucherDTO> Create(CreateVoucherDTO dto, CancellationToken ct)
@@ -302,6 +304,17 @@ public class VoucherService : IVoucherService
     {
         var bill = await _bills.GetForRefreshAsync(billId, ct)
             ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
+        if (bill.PrimarySessionRef.HasValue)
+        {
+            if (_jointAccess is null)
+            {
+                throw new BillingException(503, "Chưa cấu hình quyền cập nhật hóa đơn chung.");
+            }
+
+            await _jointAccess.RequireAsync(bill, ct);
+        }
+
+        BillSessions.RequireUnprinted(bill);
         if (bill.Status != "Unpaid" || bill.PaidAt.HasValue || bill.Payments.Any(PayOsPaymentRules.IsBlocking))
         {
             throw new BillingException(409, "Chỉ có thể đổi mã giảm giá trên hóa đơn chưa thanh toán và không có giao dịch thanh toán đang xử lý.");

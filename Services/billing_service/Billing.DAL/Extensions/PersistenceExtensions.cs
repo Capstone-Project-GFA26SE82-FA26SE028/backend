@@ -33,6 +33,8 @@ public static class PersistenceExtensions
         services.AddScoped<IShiftReportRepository, ShiftReportRepository>();
         services.AddScoped<ICashRegisterRepository, CashRegisterRepository>();
         services.AddScoped<IBillRepository, BillRepository>();
+        services.AddScoped<IJointBillRepository, JointBillRepository>();
+        services.AddScoped<IGenericRepository<JointBill>, GenericRepository<JointBill, BillingDbContext>>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IRestaurantReportRepository, RestaurantReportRepository>();
         services.AddScoped<ICashHandoverRepository, CashHandoverRepository>();

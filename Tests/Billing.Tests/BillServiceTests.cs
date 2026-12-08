@@ -560,6 +560,7 @@ public sealed class BillServiceTests
         public Func<Guid, Guid, int, BillingPointReservationDTO>? OnReserve { get; set; }
         public List<(Guid RestaurantId, Guid? CustomerId, string? PhoneNumber)> Requests { get; } = [];
         public List<(Guid RestaurantId, Guid BillId)> Cancellations { get; } = [];
+        public Action? OnCancel { get; set; }
 
         public Task<Guid> ResolveForBillAsync(Guid restaurantId, Guid? customerId, string? phoneNumber, CancellationToken ct)
         {
@@ -596,6 +597,7 @@ public sealed class BillServiceTests
         public Task CancelPointsAsync(Guid restaurantId, Guid billId, CancellationToken ct)
         {
             Cancellations.Add((restaurantId, billId));
+            OnCancel?.Invoke();
             return Task.CompletedTask;
         }
 

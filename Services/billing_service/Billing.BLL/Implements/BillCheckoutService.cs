@@ -212,7 +212,7 @@ public sealed partial class BillCheckoutService(IBillCheckoutRepository checkout
     public async Task AuthorizeRelease(Guid sessionId, Guid id, CancellationToken ct)
     {
         ValidateIds(sessionId, id);
-        await RequireCashier(sessionId, ct);
+        await RequireCashier(sessionId, ct, allowJointRelease: true);
         await InSession(sessionId, async () =>
         {
             var value = await Find(sessionId, id, ct);
@@ -226,8 +226,14 @@ public sealed partial class BillCheckoutService(IBillCheckoutRepository checkout
         }, ct);
     }
 
-    private async Task RequireCashier(Guid sessionId, CancellationToken ct)
+    private async Task RequireCashier(Guid sessionId, CancellationToken ct, bool allowJointRelease = false)
     {
+        var active = await checkouts.GetActiveAsync(sessionId, ct);
+        if (active?.JointBillId is not null && !allowJointRelease)
+        {
+            throw new BillingException(409, "Phiên thuộc hóa đơn chung. Thao tác qua API hóa đơn chung.", "JointBillReserved");
+        }
+
         var snapshot = await source.GetBySessionAsync(sessionId, ct);
         var actor = await access.GetCurrentScopeAsync(snapshot.RestaurantId, ct);
         if (actor.UserId == Guid.Empty || actor.IsAdministrator

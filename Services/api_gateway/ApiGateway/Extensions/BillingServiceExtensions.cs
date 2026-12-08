@@ -30,6 +30,10 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<JointBillGrpc.JointBillGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         services.AddGrpcClient<BillGrpc.BillGrpcClient>(options =>
         {
             options.Address = uri;

@@ -363,3 +363,10 @@ message ReportOrderItemInfo {
 }
 
 message OrderReportLineLookupRequest { string restaurant_id = 1; repeated string order_item_ids = 2; }
+
+service JointCheckoutGrpc {
+  rpc Freeze(JointCheckoutPayload) returns (google.protobuf.Empty);
+  rpc Release(JointCheckoutPayload) returns (google.protobuf.Empty);
+  rpc Bind(JointCheckoutPayload) returns (google.protobuf.Empty);
+}
+message JointCheckoutPayload { string payload = 1; }

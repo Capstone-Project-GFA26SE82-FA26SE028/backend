@@ -136,6 +136,10 @@ public static class BillingServiceExtensions
 
             options.Address = orderingUri;
         });
+        services.AddGrpcClient<Backend.Contracts.Ordering.JointCheckoutGrpc.JointCheckoutGrpcClient>(options =>
+        {
+            options.Address = new Uri(configuration["GrpcServices:Ordering"]!);
+        });
         services.AddGrpcClient<Backend.Contracts.Ordering.CheckoutLockGrpc.CheckoutLockGrpcClient>(options =>
         {
             options.Address = new Uri(configuration["GrpcServices:Ordering"]!);
@@ -161,6 +165,9 @@ public static class BillingServiceExtensions
         services.AddScoped<IShiftReportService, ShiftReportService>();
 
         services.AddScoped<IPaymentCollectionService, PaymentCollectionService>();
+        services.AddScoped<IJointBillService, JointBillService>();
+        services.AddScoped<IJointBillEditAccess, JointBillEditAccess>();
+        services.AddScoped<IJointCheckoutSourceClient, JointCheckoutSourceClient>();
         services.AddScoped<IPaymentCollectionPaymentService, PaymentCollectionPaymentService>();
 
         services.AddScoped<IPaymentService, PaymentService>();

@@ -211,6 +211,8 @@ message PaymentSubmissionInfo {
   int32 party_size = 14;
   optional string opened_at = 15;
   optional string paid_at = 16;
+  optional string joint_bill_id = 17;
+  repeated string table_session_ids = 18;
 }
 
 message CashierTableInfo {
@@ -1120,3 +1122,14 @@ message GuestReceiptInfo {
   repeated GuestReceiptItemInfo items = 18;
   repeated GuestReceiptOrderInfo orders = 19;
 }
+
+service JointBillGrpc {
+  rpc Preview(JointBillCommand) returns (JointBillPayload);
+  rpc Create(JointBillCommand) returns (JointBillPayload);
+  rpc GetById(JointBillCommand) returns (JointBillPayload);
+  rpc Print(JointBillCommand) returns (JointBillPayload);
+  rpc Recall(JointBillCommand) returns (JointBillPayload);
+  rpc Cancel(JointBillCommand) returns (JointBillPayload);
+}
+message JointBillCommand { string restaurant_id = 1; string joint_bill_id = 2; string payload = 3; }
+message JointBillPayload { string payload = 1; }

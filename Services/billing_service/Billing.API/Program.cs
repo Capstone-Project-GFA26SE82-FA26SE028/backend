@@ -29,6 +29,7 @@ app.MapGrpcService<Billing.API.GrpcServices.TableTransferBillingGrpcService>();
 app.MapGrpcService<CashRegisterGrpcService>();
 app.MapGrpcService<CashShiftGrpcService>();
 app.MapGrpcService<BillGrpcService>();
+app.MapGrpcService<JointBillGrpcService>();
 app.MapGrpcService<ShiftReportGrpcService>();
 app.MapGrpcService<PaymentGrpcService>();
 app.MapGrpcService<PaymentCollectionGrpcService>();

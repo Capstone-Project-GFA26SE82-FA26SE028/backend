@@ -97,6 +97,7 @@ public static class OrderingServiceExtensions
         services.AddScoped<ICheckoutAccess, CheckoutAccess>();
         services.AddScoped<ICheckoutReleaseAuthorization, CheckoutReleaseAuthorization>();
         services.AddScoped<ICheckoutLockService, CheckoutLockService>();
+        services.AddScoped<IJointCheckoutService, JointCheckoutService>();
         return services;
     }
 

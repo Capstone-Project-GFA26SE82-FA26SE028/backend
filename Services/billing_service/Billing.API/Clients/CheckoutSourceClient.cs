@@ -9,7 +9,9 @@ using Microsoft.Extensions.Options;
 namespace Billing.API.Clients;
 
 public sealed class CheckoutSourceClient(CheckoutLockGrpc.CheckoutLockGrpcClient client,
-    IHttpContextAccessor http, IOptions<RestaurantAccessSettings> settings) : ICheckoutSourceClient
+    IHttpContextAccessor http, IOptions<RestaurantAccessSettings> settings,
+    Billing.DAL.Interfaces.IJointBillRepository? jointBills = null,
+    IJointCheckoutSourceClient? jointOrdering = null) : ICheckoutSourceClient
 {
     public async Task VerifyAsync(Guid sessionId, string guestToken, CancellationToken ct)
     {
@@ -51,6 +53,29 @@ public sealed class CheckoutSourceClient(CheckoutLockGrpc.CheckoutLockGrpcClient
 
     public async Task BindAsync(Guid sessionId, Guid id, Guid billId, string hash, CancellationToken ct)
     {
+        var group = jointBills is null ? null : await jointBills.GetByBillAsync(billId, ct);
+        if (group is not null)
+        {
+            if (group.Status != "Active" || group.PrimarySessionRef != sessionId || group.JointBillId != id
+                || jointOrdering is null)
+            {
+                throw new BillingException(409, "Hóa đơn chung chưa sẵn sàng thanh toán.", "JointBillNotReady");
+            }
+
+            var plan = System.Text.Json.JsonSerializer.Deserialize<JointBillPlan>(group.PlanJson)
+                ?? throw new BillingException(409, "Thiếu bản chụp nhóm phiên.");
+            var members = await jointBills!.GetCheckoutsAsync(group.JointBillId, ct);
+            await jointOrdering.BindAsync(new Shared.Common.Billing.JointCheckoutCommand
+            {
+                JointBillId = group.JointBillId,
+                RestaurantId = group.RestaurantId,
+                BillId = billId,
+                Members = members.Select(value => new Shared.Common.Billing.JointCheckoutMember(
+                    value.TableSessionRef, value.CheckoutId, plan.Hashes[value.TableSessionRef])).ToList()
+            }, ct);
+            return;
+        }
+
         var request = Write(sessionId, id, string.Empty);
         request.BillId = billId.ToString();
         request.SourceHash = hash;

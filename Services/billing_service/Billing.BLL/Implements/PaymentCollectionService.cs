@@ -121,6 +121,11 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
                 throw new BillingException(403, "Hóa đơn không thuộc nhà hàng đang thao tác.");
             }
 
+            if (initial.PrimarySessionRef.HasValue)
+            {
+                throw new BillingException(409, "Hóa đơn chung sử dụng luồng thu tiền của chính hóa đơn.", "JointBillReserved");
+            }
+
             var sessions = initial.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
             if (sessions.Length != 1 || sessions[0] == Guid.Empty)
             {

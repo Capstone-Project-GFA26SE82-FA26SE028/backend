@@ -117,7 +117,7 @@ public sealed class CheckoutLockService(ICheckoutLockRepository locks, IOrderRep
         }, ct);
     }
 
-    private static string Hash(IEnumerable<Order> orders)
+    internal static string Hash(IEnumerable<Order> orders)
     {
         var items = orders.Where(order => order.Status is "Confirmed" or "Ready" or "Served")
             .SelectMany(order => order.OrderItems).ToArray();

@@ -117,5 +117,28 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sen-viet-demo-seed-results
-          path: TestResults/DemoSeed/results.json
+          path: TestResults/DemoSeed/**/results.json
           if-no-files-found: ignore
+
+  joint-bill-concurrency:
+    name: Joint bill SQL concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.x'
+      - name: Verify shared invoice creation and cash cancellation races
+        shell: pwsh
+        run: ./scripts/Test-JointBillConcurrency.ps1
+      - name: Upload concurrency test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: joint-bill-concurrency-results
+          path: TestResults/JointBillConcurrency/**/*.trx
+          if-no-files-found: error
+          retention-days: 14

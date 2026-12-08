@@ -3,6 +3,8 @@ namespace Billing.Common.DTOs;
 public sealed record PaymentSubmissionDTO(Guid? CheckoutId, Guid TableSessionId, Guid CashRegisterId,
     DateTimeOffset? SubmittedAt, string Status, Guid? BillId = null)
 {
+    public Guid? JointBillId { get; init; }
+    public IReadOnlyList<Guid> TableSessionIds { get; init; } = [];
     public string? BillCode { get; init; }
     public decimal? TotalAmount { get; init; }
     public DateTimeOffset? PaidAt { get; init; }

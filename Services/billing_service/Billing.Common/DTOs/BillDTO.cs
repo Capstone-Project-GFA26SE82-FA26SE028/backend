@@ -38,6 +38,10 @@ public sealed class BillLineDTO
     public decimal UnitPriceSnapshot { get; set; }
     public decimal? CogsSnapshot { get; set; }
     public decimal LineTotal { get; set; }
+    public string? SourceTableCode { get; set; }
+    public decimal DiscountAllocated { get; set; }
+    public decimal VatAllocated { get; set; }
+    public decimal ServiceAllocated { get; set; }
 }
 
 public sealed class BillItemSnapshot

@@ -15,7 +15,7 @@ namespace Billing.BLL.Implements;
 public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository policies,
     IUnitOfWork unitOfWork, IBillingAccess access, IBillSourceClient source,
     IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock,
-    ICustomerLoyaltyClient? customers = null, IBillAdjustmentRepository? adjustments = null) : IBillService
+    ICustomerLoyaltyClient? customers = null, IBillAdjustmentRepository? adjustments = null, IJointBillEditAccess? jointAccess = null) : IBillService
 {
     public const string TierAdjustmentType = "LoyaltyTier";
     public const string PointsAdjustmentType = "LoyaltyPoints";
@@ -369,7 +369,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         return draft;
     }
 
-    private static decimal UnitPrice(BillItemSnapshot item)
+    internal static decimal UnitPrice(BillItemSnapshot item)
     {
         return Money(item.BaseUnitPrice + item.Options.Sum(option => option.ExtraPrice * option.Quantity));
     }
@@ -420,10 +420,37 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         RequireBranch(actor, bill.RestaurantId);
         var result = Map(bill);
         var sessions = bill.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
-        if (sessions.Length != 1 || result.Items.Any(line => string.IsNullOrEmpty(line.Item.SourceFingerprint)))
+        if ((!bill.PrimarySessionRef.HasValue && sessions.Length != 1) || sessions.Length == 0 || result.Items.Any(line => string.IsNullOrEmpty(line.Item.SourceFingerprint)))
         {
             result.SourceStatus = "Unverifiable";
             result.Warnings.Add("Hóa đơn đã lưu không chứa bản chụp nguồn phiên bàn hợp lệ.");
+            return result;
+        }
+
+        if (bill.PrimarySessionRef.HasValue)
+        {
+            try
+            {
+                foreach (var session in sessions)
+                {
+                    var snapshot = await source.GetBySessionAsync(session, ct);
+                    ValidateSource(snapshot, session, requireItems: false);
+                    if (snapshot.RestaurantId != bill.RestaurantId || snapshot.PendingOrderCount != 0
+                        || result.Items.Where(line => line.TableSessionRef == session)
+                            .Any(line => line.Item.SourceFingerprint != Fingerprint(snapshot)))
+                    {
+                        result.SourceStatus = "Stale";
+                        return result;
+                    }
+                }
+
+                result.SourceStatus = "Current";
+            }
+            catch (BillingException error) when (error.StatusCode is 503 or 504 or 404 or 409)
+            {
+                result.SourceStatus = "Unavailable";
+            }
+
             return result;
         }
 
@@ -469,7 +496,16 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             var bill = await bills.GetForRefreshAsync(billId, ct)
                 ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
             RequireBranch(actor, bill.RestaurantId);
-            if (bill.Status != "Unpaid" || bill.PaidAt.HasValue || bill.Payments.Any(PayOsPaymentRules.IsBlocking))
+            if (bill.PrimarySessionRef.HasValue)
+            {
+                if (jointAccess is null)
+                {
+                    throw new BillingException(503, "Chưa cấu hình quyền cập nhật hóa đơn chung.");
+                }
+
+                await jointAccess.RequireAsync(bill, ct);
+            }
+            if (bill.Status != "Unpaid" || bill.PaidAt.HasValue || (bill.Payments.Any(PayOsPaymentRules.IsBlocking) && !(bill.PrimarySessionRef.HasValue && bill.PrebillPrintedAt.HasValue)))
             {
                 throw new BillingException(409, "Chỉ có thể gán khách hàng thành viên cho hóa đơn chưa thanh toán.");
             }
@@ -481,6 +517,18 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
             var previousCustomerId = bill.CustomerRef;
             var resolvedCustomerId = await customers.ResolveForBillAsync(bill.RestaurantId, customerId, phoneNumber, ct);
+            if (bill.PrimarySessionRef.HasValue && bill.PrebillPrintedAt.HasValue)
+            {
+                if (bill.BillAdjustments.Any(value => value.Type is TierAdjustmentType or PointsAdjustmentType)
+                    && bill.CustomerRef != resolvedCustomerId)
+                {
+                    throw new BillingException(409, "Thu hồi phiếu trước khi đổi khách có ưu đãi hạng hoặc điểm.", "RecallRequired");
+                }
+
+                bill.CustomerRef = resolvedCustomerId;
+                return Map(bill);
+            }
+
             if (previousCustomerId.HasValue && previousCustomerId.Value != resolvedCustomerId)
             {
                 await RemoveAdjustmentsByTypeAsync(bill, PointsAdjustmentType, ct);
@@ -533,6 +581,15 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             var bill = await bills.GetForRefreshAsync(billId, ct)
                 ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
             RequireBranch(actor, bill.RestaurantId);
+            if (bill.PrimarySessionRef.HasValue)
+            {
+                if (jointAccess is null)
+                {
+                    throw new BillingException(503, "Chưa cấu hình quyền cập nhật hóa đơn chung.");
+                }
+
+                await jointAccess.RequireAsync(bill, ct);
+            }
             EnsureEditableLoyaltyBill(bill);
 
             if (!bill.CustomerRef.HasValue || bill.CustomerRef.Value == Guid.Empty)
@@ -605,6 +662,15 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             var bill = await bills.GetForRefreshAsync(billId, ct)
                 ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
             RequireBranch(actor, bill.RestaurantId);
+            if (bill.PrimarySessionRef.HasValue)
+            {
+                if (jointAccess is null)
+                {
+                    throw new BillingException(503, "Chưa cấu hình quyền cập nhật hóa đơn chung.");
+                }
+
+                await jointAccess.RequireAsync(bill, ct);
+            }
             EnsureEditableLoyaltyBill(bill);
 
             if (customers is not null && bill.CustomerRef.HasValue && bill.CustomerRef.Value != Guid.Empty)
@@ -632,6 +698,15 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             var bill = await bills.GetForRefreshAsync(billId, ct)
                 ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
             RequireBranch(actor, bill.RestaurantId);
+            if (bill.PrimarySessionRef.HasValue)
+            {
+                if (jointAccess is null)
+                {
+                    throw new BillingException(503, "Chưa cấu hình quyền cập nhật hóa đơn chung.");
+                }
+
+                await jointAccess.RequireAsync(bill, ct);
+            }
             EnsureEditableLoyaltyBill(bill);
 
             if (!bill.CustomerRef.HasValue || bill.CustomerRef.Value == Guid.Empty)
@@ -663,6 +738,15 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             var bill = await bills.GetForRefreshAsync(billId, ct)
                 ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
             RequireBranch(actor, bill.RestaurantId);
+            if (bill.PrimarySessionRef.HasValue)
+            {
+                if (jointAccess is null)
+                {
+                    throw new BillingException(503, "Chưa cấu hình quyền cập nhật hóa đơn chung.");
+                }
+
+                await jointAccess.RequireAsync(bill, ct);
+            }
             EnsureEditableLoyaltyBill(bill);
 
             await RemoveAdjustmentsByTypeAsync(bill, TierAdjustmentType, ct);
@@ -673,6 +757,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
     private static void EnsureEditableLoyaltyBill(Bill bill)
     {
+        BillSessions.RequireUnprinted(bill);
         if (bill.Status != "Unpaid" || bill.PaidAt.HasValue || bill.Payments.Any(PayOsPaymentRules.IsBlocking))
         {
             throw new BillingException(409, "Chỉ có thể chỉnh sửa ưu đãi trên hóa đơn chưa thanh toán và không có giao dịch thanh toán đang xử lý.");
@@ -798,7 +883,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         }
     }
 
-    private static void ValidateSource(BillSourceDTO snapshot, Guid sessionId, bool requireItems = true)
+    internal static void ValidateSource(BillSourceDTO snapshot, Guid sessionId, bool requireItems = true)
     {
         if (snapshot.TableSessionId != sessionId || snapshot.RestaurantId == Guid.Empty
             || snapshot.Items.Select(line => line.OrderItemId).Distinct().Count() != snapshot.Items.Count
@@ -844,7 +929,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         }
     }
 
-    private static string Fingerprint(BillSourceDTO snapshot)
+    internal static string Fingerprint(BillSourceDTO snapshot)
     {
         return CheckoutHash.Compute(snapshot.Items.Select(line => new CheckoutHashLine(line.OrderItemId,
             line.Item.ItemId, line.Quantity, line.Item.BaseUnitPrice, line.Item.Options.Select(option =>
@@ -901,6 +986,9 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             }).ToList() ?? [],
             Items = bill.BillLines.OrderBy(line => line.OrderItemRef).Select(line => new BillLineDTO
             {
+                DiscountAllocated = line.DiscountAllocated,
+                VatAllocated = line.VatAllocated,
+                ServiceAllocated = line.ServiceAllocated,
                 BillLineId = line.BillLineId,
                 OrderItemRef = line.OrderItemRef,
                 TableSessionRef = line.TableSessionRef,
