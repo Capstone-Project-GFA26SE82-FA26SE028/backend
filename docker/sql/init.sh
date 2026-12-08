@@ -41,7 +41,7 @@ for upgrade in BillingCashRegisterRestaurant.sql BillingBillRestaurant.sql Billi
     "${sqlcmd[@]}" -d BillingDb -i "/init/upgrades/$upgrade"
 done
 for upgrade in OrderingCheckoutLock.sql OrderingRefundAccount.sql OrderingCancellationRequest.sql \
-    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingCookingCost.sql NotificationOutbox.sql; do
+    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingCookingCost.sql OrderingLalamoveDelivery.sql NotificationOutbox.sql; do
     echo "Applying OrderingDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d OrderingDb -i "/init/upgrades/$upgrade"
 done
@@ -73,7 +73,7 @@ echo "Applying RestaurantDb upgrade: RestaurantReservationOptionalArea.sql"
 echo "Applying RestaurantDb upgrade: RestaurantReservationCustomer.sql"
 "${sqlcmd[@]}" -d RestaurantDb -i /init/upgrades/RestaurantReservationCustomer.sql
 
-for upgrade in RestaurantStaffTransferReceipt.sql RestaurantTableTransfer.sql RestaurantCreatedAt.sql NotificationOutbox.sql; do
+for upgrade in RestaurantStaffTransferReceipt.sql RestaurantTableTransfer.sql RestaurantCreatedAt.sql RestaurantCoordinates.sql NotificationOutbox.sql; do
     echo "Applying RestaurantDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d RestaurantDb -i "/init/upgrades/$upgrade"
 done
