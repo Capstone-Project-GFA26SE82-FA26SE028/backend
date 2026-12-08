@@ -30,6 +30,58 @@ public sealed class MenuRealtimePublisher(
         await Task.WhenAll(tasks);
     }
 
+    public async Task PublishRestaurantsChangedAsync(Guid? restaurantId, string action, CancellationToken ct)
+    {
+        var payload = new
+        {
+            restaurantId,
+            action
+        };
+
+        var tasks = new List<Task>(3)
+        {
+            SendRestaurantsChangedAsync(notificationHubContext.Clients.All, "notification", action, restaurantId, payload, ct)
+        };
+        if (publicMenuHubContext is not null)
+        {
+            tasks.Add(SendRestaurantsChangedAsync(publicMenuHubContext.Clients.All, "public-menu", action, restaurantId, payload, ct));
+        }
+
+        if (restaurantId.HasValue && restaurantId.Value != Guid.Empty)
+        {
+            tasks.Add(PublishMenuUpdatedAsync(new MenuRealtimeEvent
+            {
+                RestaurantId = restaurantId.Value,
+                Action = action
+            }, ct));
+        }
+
+        await Task.WhenAll(tasks);
+    }
+
+    private async Task SendRestaurantsChangedAsync(
+        IClientProxy clients,
+        string channel,
+        string action,
+        Guid? restaurantId,
+        object payload,
+        CancellationToken ct)
+    {
+        try
+        {
+            await clients.SendAsync("RestaurantsUpdated", payload, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                ex,
+                "Failed to publish RestaurantsUpdated ({Action}) on {Channel} hub for restaurant {RestaurantId}.",
+                action,
+                channel,
+                restaurantId);
+        }
+    }
+
     private async Task SendAsync(IClientProxy clients, string channel, MenuRealtimeEvent payload, CancellationToken ct)
     {
         try

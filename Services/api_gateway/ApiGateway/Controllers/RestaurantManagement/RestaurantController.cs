@@ -12,7 +12,9 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [RequireBearerToken]
 public sealed class RestaurantController(
     RestaurantGrpc.RestaurantGrpcClient client,
-    IPlatformRealtimePublisher? platformRealtimePublisher = null) : ManagementControllerBase
+    IPlatformRealtimePublisher? platformRealtimePublisher = null,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IMenuRealtimePublisher? menuRealtimePublisher = null) : ManagementControllerBase
 {
     [HttpGet]
     public Task<IActionResult> GetAll([FromQuery] ListQuery query, CancellationToken ct)
@@ -49,14 +51,20 @@ public sealed class RestaurantController(
         {
             var result = await client.CreateAsync(ToRequest(Guid.Empty, body), Options(ct));
             Response.Headers.Location = $"/api/restaurants/{result.RestaurantId}";
+            Guid? createdId = Guid.TryParse(result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null;
             if (platformRealtimePublisher is not null)
             {
                 await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
                 {
                     Scope = "restaurants",
                     Action = "restaurant_created",
-                    RestaurantId = Guid.TryParse(result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null
+                    RestaurantId = createdId
                 }, ct);
+            }
+
+            if (menuRealtimePublisher is not null)
+            {
+                await menuRealtimePublisher.PublishRestaurantsChangedAsync(createdId, "restaurant_created", ct);
             }
 
             return ManagementMapping.ToDto(result);
@@ -79,6 +87,12 @@ public sealed class RestaurantController(
                 }, ct);
             }
 
+            await staffRealtimePublisher.PublishCashierAsync(id.ToString(), "restaurant", "restaurant_updated", ct);
+            if (menuRealtimePublisher is not null)
+            {
+                await menuRealtimePublisher.PublishRestaurantsChangedAsync(id, "restaurant_updated", ct);
+            }
+
             return dto;
         }, ct);
     }
@@ -99,6 +113,8 @@ public sealed class RestaurantController(
             TaxCode = body.TaxCode,
             LogoUrl = body.LogoUrl,
             TimeZone = body.TimeZone,
+            Latitude = body.Latitude,
+            Longitude = body.Longitude,
             OpeningHours = body.OpeningHours
         });
     }
