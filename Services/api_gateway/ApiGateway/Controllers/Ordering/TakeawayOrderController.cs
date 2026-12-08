@@ -1,3 +1,4 @@
+using System.Globalization;
 using ApiGateway.DTOs.Ordering;
 using ApiGateway.Realtime;
 using ApiGateway.Settings;
@@ -18,7 +19,8 @@ public sealed class TakeawayOrderController(
     OrderGrpc.OrderGrpcClient client,
     ITakeawayRealtimePublisher realtimePublisher,
     IOptions<OrderingClientSettings> settings,
-    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null)
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IKitchenRealtimePublisher? kitchenRealtimePublisher = null)
     : OrderingControllerBase(settings)
 {
     [HttpGet("{id:guid}/refund/account")]
@@ -65,6 +67,36 @@ public sealed class TakeawayOrderController(
         };
     }
 
+    [HttpPost("delivery-quote")]
+    public Task<IActionResult> QuoteDelivery(Guid restaurantId, TakeawayDeliveryQuoteRequestDTO body, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var request = new TakeawayDeliveryQuoteRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                DeliveryAddress = body.DeliveryAddress ?? "",
+                DeliveryLatitude = body.DeliveryLatitude.ToString(CultureInfo.InvariantCulture),
+                DeliveryLongitude = body.DeliveryLongitude.ToString(CultureInfo.InvariantCulture)
+            };
+            if (!string.IsNullOrWhiteSpace(body.ServiceType))
+            {
+                request.ServiceType = body.ServiceType;
+            }
+
+            var reply = await client.QuoteTakeawayDeliveryAsync(request, Options(ct));
+            return Result(new TakeawayDeliveryQuoteDTO
+            {
+                QuotationId = reply.QuotationId,
+                ServiceType = reply.ServiceType,
+                FeeAmount = decimal.Parse(reply.FeeAmount, CultureInfo.InvariantCulture),
+                Currency = reply.Currency,
+                ExpiresAt = DateTimeOffset.Parse(reply.ExpiresAt, CultureInfo.InvariantCulture),
+                DistanceMeters = reply.HasDistanceMeters ? reply.DistanceMeters : null
+            });
+        }, ct);
+    }
+
     [HttpPost]
     public Task<IActionResult> Create(Guid restaurantId, CreateTakeawayDTO body,
         [FromHeader(Name = "Idempotency-Key")] string key, CancellationToken ct)
@@ -79,7 +111,33 @@ public sealed class TakeawayOrderController(
                 CartVersion = body.CartVersion ?? "",
                 PickupName = body.PickupName ?? "",
                 PickupPhone = body.PickupPhone ?? "",
+                FulfillmentType = string.IsNullOrWhiteSpace(body.FulfillmentType) ? "Pickup" : body.FulfillmentType
             };
+            if (body.DeliveryAddress is not null)
+            {
+                request.DeliveryAddress = body.DeliveryAddress;
+            }
+
+            if (body.DeliveryLatitude.HasValue)
+            {
+                request.DeliveryLatitude = body.DeliveryLatitude.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (body.DeliveryLongitude.HasValue)
+            {
+                request.DeliveryLongitude = body.DeliveryLongitude.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (body.DeliveryNote is not null)
+            {
+                request.DeliveryNote = body.DeliveryNote;
+            }
+
+            if (body.DeliveryQuotationId is not null)
+            {
+                request.DeliveryQuotationId = body.DeliveryQuotationId;
+            }
+
             var reply = await client.CreateTakeawayAsync(request, Options(ct));
             if (reply.Created)
             {
@@ -141,6 +199,11 @@ public sealed class TakeawayOrderController(
         {
             var reply = await client.CancelTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
             await PublishOrderUpdateAsync(reply, "cancelled", ct);
+            if (string.Equals(reply.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                await PublishKitchenUpdateAsync(restaurantId, id, "order_updated", ct);
+            }
+
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -152,6 +215,7 @@ public sealed class TakeawayOrderController(
         {
             var reply = await client.AcceptTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
             await PublishOrderUpdateAsync(reply, "accepted", ct);
+            await PublishKitchenUpdateAsync(restaurantId, id, "order_confirmed", ct);
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -163,6 +227,58 @@ public sealed class TakeawayOrderController(
         {
             var reply = await client.RejectTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
             await PublishOrderUpdateAsync(reply, "rejected", ct);
+            if (string.Equals(reply.Status, "Rejected", StringComparison.OrdinalIgnoreCase))
+            {
+                await PublishKitchenUpdateAsync(restaurantId, id, "order_updated", ct);
+            }
+
+            return Result(OrderingMapping.Map(reply));
+        }, ct);
+    }
+
+    [HttpPost("{id:guid}/delivery/dispatch")]
+    public Task<IActionResult> DispatchDelivery(Guid restaurantId, Guid id, TakeawayDeliveryActionDTO body, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.DispatchTakeawayDeliveryAsync(new TakeawayIdRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                OrderId = id.ToString(),
+                Version = body.Version ?? ""
+            }, Options(ct));
+            await PublishOrderUpdateAsync(reply, "delivery_dispatched", ct);
+            return Result(OrderingMapping.Map(reply));
+        }, ct);
+    }
+
+    [HttpPost("{id:guid}/delivery/sync")]
+    public Task<IActionResult> SyncDelivery(Guid restaurantId, Guid id, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.SyncTakeawayDeliveryAsync(new TakeawayIdRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                OrderId = id.ToString()
+            }, Options(ct));
+            await PublishOrderUpdateAsync(reply, "delivery_synced", ct);
+            return Result(OrderingMapping.Map(reply));
+        }, ct);
+    }
+
+    [HttpPost("{id:guid}/delivery/cancel")]
+    public Task<IActionResult> CancelDelivery(Guid restaurantId, Guid id, TakeawayDeliveryActionDTO body, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.CancelTakeawayDeliveryAsync(new TakeawayIdRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                OrderId = id.ToString(),
+                Version = body.Version ?? ""
+            }, Options(ct));
+            await PublishOrderUpdateAsync(reply, "delivery_cancelled", ct);
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -253,6 +369,21 @@ public sealed class TakeawayOrderController(
             action,
             ct,
             orderId: orderId);
+    }
+
+    private Task PublishKitchenUpdateAsync(Guid restaurantId, Guid orderId, string action, CancellationToken ct)
+    {
+        if (kitchenRealtimePublisher is null || restaurantId == Guid.Empty || orderId == Guid.Empty)
+        {
+            return Task.CompletedTask;
+        }
+
+        return kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
+        {
+            RestaurantId = restaurantId,
+            OrderId = orderId,
+            Action = action
+        }, ct);
     }
 
 }
