@@ -214,6 +214,26 @@ public sealed class BillingOrderReadTests
             Writes++;
         }
 
+        public void AddDelivery(OrderDelivery delivery)
+        {
+            Writes++;
+        }
+
+        public Task<Order?> GetByExternalDeliveryIdAsync(string provider, string externalOrderId, CancellationToken ct)
+        {
+            return Task.FromResult<Order?>(null);
+        }
+
+        public Task<bool> HasDeliveryWebhookAsync(string provider, string eventId, CancellationToken ct)
+        {
+            return Task.FromResult(false);
+        }
+
+        public void AddDeliveryWebhook(DeliveryWebhook webhook)
+        {
+            Writes++;
+        }
+
         public void SetOriginalVersion(Order order, byte[] version)
         {
             Writes++;

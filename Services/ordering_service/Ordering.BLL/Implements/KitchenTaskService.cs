@@ -158,21 +158,6 @@ public sealed class KitchenTaskService(
                 if (task.OrderItem is not null)
                 {
                     task.OrderItem.Status = "Ready";
-
-                    if (task.OrderItem.Order is not null)
-                    {
-                        var allReady = task.OrderItem.Order.OrderItems.All(
-                            i => i.Status == "Ready" || i.Status == "Served" || i.Status == "Cancelled");
-
-                        if (allReady)
-                        {
-                            task.OrderItem.Order.Status = IsOnline(task) ? "ReadyForPickup" : "Ready";
-                            if (IsOnline(task))
-                            {
-                                task.OrderItem.Order.ReadyForPickupAt = now;
-                            }
-                        }
-                    }
                 }
             }
             else if (string.Equals(status, "Cancelled", StringComparison.OrdinalIgnoreCase))
@@ -203,6 +188,11 @@ public sealed class KitchenTaskService(
                 ActorUserRef = actorId,
                 OccurredAt = now
             });
+
+            if (string.Equals(status, "Ready", StringComparison.OrdinalIgnoreCase))
+            {
+                FinalizeReadyTaskOrder(task, actorId, now);
+            }
 
             return Map(task);
         }, ct);
@@ -415,19 +405,6 @@ public sealed class KitchenTaskService(
                     if (task.OrderItem is not null)
                     {
                         task.OrderItem.Status = "Ready";
-                        if (task.OrderItem.Order is not null)
-                        {
-                            var allReady = task.OrderItem.Order.OrderItems.All(
-                                i => i.Status == "Ready" || i.Status == "Served" || i.Status == "Cancelled");
-                            if (allReady)
-                            {
-                                task.OrderItem.Order.Status = IsOnline(task) ? "ReadyForPickup" : "Ready";
-                                if (IsOnline(task))
-                                {
-                                    task.OrderItem.Order.ReadyForPickupAt = now;
-                                }
-                            }
-                        }
                     }
 
                     task.Events.Add(new Event
@@ -439,6 +416,7 @@ public sealed class KitchenTaskService(
                         ActorUserRef = actorId,
                         OccurredAt = now
                     });
+                    FinalizeReadyTaskOrder(task, actorId, now);
                     count++;
                 }
             }
@@ -657,6 +635,58 @@ public sealed class KitchenTaskService(
         {
             throw new OrderingException(409, "Món vừa được chuyển bàn. Vui lòng tải lại trước khi xử lý.");
         }
+    }
+
+    private static void FinalizeReadyTaskOrder(KitchenTask task, Guid actorId, DateTime now)
+    {
+        var order = task.OrderItem?.Order;
+        if (order is null)
+        {
+            return;
+        }
+
+        var allReady = order.OrderItems.All(
+            item => item.Status is "Ready" or "Served" or "Cancelled");
+        if (!allReady)
+        {
+            return;
+        }
+
+        if (!IsOnline(task))
+        {
+            order.Status = "Ready";
+            return;
+        }
+
+        order.Status = "ReadyForPickup";
+        order.ReadyForPickupAt = now;
+
+        if (!string.Equals(order.FulfillmentType, "Delivery", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(order.OrderDelivery?.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        foreach (var item in order.OrderItems)
+        {
+            item.Status = "Served";
+            foreach (var itemTask in item.KitchenTasks.Where(value => value.Status == "Ready"))
+            {
+                itemTask.Status = "Served";
+                itemTask.Events.Add(new Event
+                {
+                    EventId = Guid.NewGuid(),
+                    KitchenTaskId = itemTask.KitchenTaskId,
+                    FromStatus = "Ready",
+                    ToStatus = "Served",
+                    ActorUserRef = actorId,
+                    OccurredAt = now
+                });
+            }
+        }
+
+        order.Status = "Completed";
+        order.CompletedAt = now;
     }
 }
 

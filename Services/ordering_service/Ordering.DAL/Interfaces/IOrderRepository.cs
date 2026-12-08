@@ -30,7 +30,24 @@ public interface IOrderRepository
 
     Task<List<Order>> GetOnlinePendingAsync(CancellationToken ct);
 
+    Task<List<Order>> GetOnlineActiveDeliveriesAsync(DateTime? staleBefore, CancellationToken ct)
+    {
+        return Task.FromResult(new List<Order>());
+    }
+
     void Create(Order order);
+
+    void AddDelivery(OrderDelivery delivery);
+
+    Task<Order?> GetByExternalDeliveryIdAsync(string provider, string externalOrderId, CancellationToken ct);
+
+    void SelectRestaurantScope(Guid restaurantId)
+    {
+    }
+
+    Task<bool> HasDeliveryWebhookAsync(string provider, string eventId, CancellationToken ct);
+
+    void AddDeliveryWebhook(DeliveryWebhook webhook);
 
     void SetOriginalVersion(Order order, byte[] version);
 }

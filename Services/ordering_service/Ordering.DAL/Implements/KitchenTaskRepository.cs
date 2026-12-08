@@ -134,7 +134,12 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
                 .ThenInclude(i => i.OrderItemOptions)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.Order)
+                    .ThenInclude(o => o.OrderDelivery)
+            .Include(t => t.OrderItem)
+                .ThenInclude(i => i.Order)
                     .ThenInclude(o => o.OrderItems)
+                        .ThenInclude(i => i.KitchenTasks)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.KitchenTaskId == id, ct);
     }
 
@@ -193,7 +198,12 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
             .Include(t => t.Events)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.Order)
+                    .ThenInclude(o => o.OrderDelivery)
+            .Include(t => t.OrderItem)
+                .ThenInclude(i => i.Order)
                     .ThenInclude(o => o.OrderItems)
+                        .ThenInclude(i => i.KitchenTasks)
+            .AsSplitQuery()
             .Where(t => idList.Contains(t.KitchenTaskId))
             .ToListAsync(ct);
     }

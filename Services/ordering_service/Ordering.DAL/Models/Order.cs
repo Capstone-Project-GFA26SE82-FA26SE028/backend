@@ -66,5 +66,19 @@ public partial class Order
 
     public Guid? ConfirmedByRef { get; set; }
 
+    public string FulfillmentType { get; set; } = "Pickup";
+
+    public string DeliveryAddress { get; set; }
+
+    public decimal? DeliveryLatitude { get; set; }
+
+    public decimal? DeliveryLongitude { get; set; }
+
+    public string DeliveryNote { get; set; }
+
+    public decimal DeliveryFee { get; set; }
+
+    public virtual OrderDelivery OrderDelivery { get; set; }
+
     public virtual ICollection<OrderItem> OrderItems { get; set; } = new List<OrderItem>();
 }

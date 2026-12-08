@@ -139,6 +139,13 @@ services:
       Notifications__ServiceKey: ${NOTIFICATION_SERVICE_KEY:-${JWT_SECRET_KEY}}
       GrpcServices__Identity: http://identity:5001
       Takeaway__ServiceKey: ${TAKEAWAY_SERVICE_KEY:-}
+      Lalamove__BaseUrl: ${LALAMOVE_BASE_URL:-https://rest.sandbox.lalamove.com}
+      Lalamove__Market: ${LALAMOVE_MARKET:-VN}
+      Lalamove__ApiKey: ${LALAMOVE_API_KEY:-}
+      Lalamove__ApiSecret: ${LALAMOVE_API_SECRET:-}
+      Lalamove__ServiceType: ${LALAMOVE_SERVICE_TYPE:-MOTORCYCLE}
+      Lalamove__Language: ${LALAMOVE_LANGUAGE:-vi_VN}
+      Lalamove__WebhookPath: ${LALAMOVE_WEBHOOK_PATH:-/api/delivery/lalamove/webhook}
       ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=OrderingDb;User Id=sa;Password=${SQL_SA_PASSWORD:?Set SQL_SA_PASSWORD in .env};Encrypt=True;TrustServerCertificate=True"
     depends_on:
       db-init:

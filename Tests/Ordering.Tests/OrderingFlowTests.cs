@@ -395,6 +395,7 @@ public sealed class OrderingFlowTests
     internal sealed class Fixture : IOrderingAccess, ICatalogOrderClient, ITakeawayAccess, ITakeawayPaymentClient, IImageStorage, IDisposable
     {
         private readonly SqliteConnection connection = new("Data Source=:memory:");
+        public SqliteConnection Connection => connection;
         public TestDb Db { get; }
         public CartService Carts { get; }
         public OrderService Orders { get; }
