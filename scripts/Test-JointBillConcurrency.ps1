@@ -20,7 +20,7 @@ try {
     $port = ((docker port $server 1433/tcp) -split ':')[-1].Trim()
     if ($LASTEXITCODE -ne 0 -or $port -notmatch '^\d+$') { throw 'Missing isolated SQL port.' }
     $env:BILLING_SQL_TEST_CONNECTION = "Server=127.0.0.1,$port;User ID=sa;Password=$($env:MSSQL_SA_PASSWORD);Encrypt=True;TrustServerCertificate=True"
-    dotnet test (Join-Path $root 'Tests/Billing.Tests/Billing.Tests.csproj') -c Release --filter 'FullyQualifiedName~JointBillConcurrentSameKey|FullyQualifiedName~JointBillOverlappingRequests|FullyQualifiedName~JointBillCashAndCancellation' --logger trx --results-directory $OutputDirectory
+    dotnet test (Join-Path $root 'Tests/Billing.Tests/Billing.Tests.csproj') -c Release --filter 'FullyQualifiedName~JointBillConcurrentSameKey|FullyQualifiedName~JointBillOverlappingRequests|FullyQualifiedName~JointBillCashAndCancellation|FullyQualifiedName~SingleBillCashAndCancellation' --logger trx --results-directory $OutputDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Joint bill SQL concurrency tests failed.' }
 } finally {
     $env:MSSQL_SA_PASSWORD = $previousPassword

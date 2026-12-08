@@ -212,3 +212,5 @@ Chạy upgrade `BillingJointBill.sql` qua db-init của bộ Compose đang dùng
 - `Test-UnicodeDockerBootstrap.ps1 -VerifyEf` và `Test-RestaurantReports.ps1` giữ các kiểm tra CI hiện hành.
 
 Các ca PayOS dùng provider mô phỏng có kiểm soát cho trạng thái pending/không xác minh được/đã nhận tiền. Kiểm tra này không thay thế nghiệm thu chuyển khoản thật với tài khoản PayOS của nhà hàng. API print trả dữ liệu và ghi nhận phát hành; máy in vật lý cần FE tích hợp và nghiệm thu riêng.
+
+Bill m?t b?n ?? l?p c?n [H?y l?p h?a ??n](single-bill-cancellation.md) tr??c khi th?m v?o nh?m b?n m?i.

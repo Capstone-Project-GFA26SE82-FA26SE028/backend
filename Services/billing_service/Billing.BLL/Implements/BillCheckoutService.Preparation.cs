@@ -416,7 +416,7 @@ public sealed partial class BillCheckoutService
     }
 
     private async Task<T> AsReceivingCashier<T>(Guid sessionId, Guid id,
-        Func<BillCheckout, Guid, CancellationToken, Task<T>> action, CancellationToken ct, bool allowPaid = false)
+        Func<BillCheckout, Guid, CancellationToken, Task<T>> action, CancellationToken ct, bool allowPaid = false, bool allowCancellation = false)
     {
         var actor = await access.GetCurrentScopeAsync(null, ct);
         if (actor.UserId == Guid.Empty || actor.IsAdministrator
@@ -433,7 +433,8 @@ public sealed partial class BillCheckoutService
                 throw new BillingException(409, "Thao tác qua API hóa đơn chung.", "JointBillReserved");
             }
 
-            if (!(allowPaid && current.Status == PaymentStatuses.Paid && PayOsPaymentRules.HasPreparedBill(current)))
+            if (!(allowCancellation && current.BillId.HasValue && current.Status is "ReleasePending" or "Released")
+                && !(allowPaid && current.Status == PaymentStatuses.Paid && PayOsPaymentRules.HasPreparedBill(current)))
             {
                 RequireRouted(current);
             }

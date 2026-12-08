@@ -8,6 +8,31 @@ public partial class BillingDbContext
 {
     private async Task CaptureCashierRealtime(CancellationToken ct)
     {
+        foreach (var entry in ChangeTracker.Entries<BillCheckout>().Where(value => value.State == EntityState.Modified
+            && value.Entity.JointBillId == null && value.Entity.BillId.HasValue
+            && value.Property(nameof(BillCheckout.Status)).IsModified
+            && value.Entity.Status is "ReleasePending" or "Released").ToArray())
+        {
+            var checkout = entry.Entity;
+            var bill = Bills.Local.FirstOrDefault(value => value.BillId == checkout.BillId)
+                ?? await Bills.AsNoTracking().SingleOrDefaultAsync(value => value.BillId == checkout.BillId, ct);
+            if (bill?.Status != "Cancelled")
+            {
+                continue;
+            }
+
+            CashierRealtimeOutbox.Enqueue(this, new CashierStateEvent
+            {
+                RestaurantId = bill.RestaurantId,
+                Scope = "billing",
+                Action = checkout.Status == "Released" ? "bill_cancelled" : "bill_cancelling",
+                BillId = bill.BillId,
+                TableSessionId = checkout.TableSessionRef,
+                TableSessionIds = [checkout.TableSessionRef],
+                Status = checkout.Status == "Released" ? "Cancelled" : "Cancelling"
+            });
+        }
+
         var changes = new Dictionary<Guid, (JointBill Group, string Action)>();
         foreach (var entry in ChangeTracker.Entries<JointBill>()
             .Where(value => value.State is EntityState.Added or EntityState.Modified).ToArray())

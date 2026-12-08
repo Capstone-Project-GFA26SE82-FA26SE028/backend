@@ -463,6 +463,7 @@ public sealed class CashPaymentServiceTests
     {
         public BillingException? Failure { get; set; }
         public int ReleaseCalls { get; private set; }
+        public BillingException? ReleaseFailure { get; set; }
 
         public Task VerifyAsync(Guid sessionId, string guestToken, CancellationToken ct)
         {
@@ -477,6 +478,11 @@ public sealed class CashPaymentServiceTests
         public Task ReleaseAsync(Guid sessionId, Guid id, CancellationToken ct)
         {
             ReleaseCalls++;
+            if (ReleaseFailure is not null)
+            {
+                throw ReleaseFailure;
+            }
+
             return Task.CompletedTask;
         }
 
