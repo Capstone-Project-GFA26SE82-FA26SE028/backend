@@ -41,8 +41,33 @@
       "role": "kitchen"
     },
     {
+      "email": "kitchen3@sen-viet.test",
+      "userName": "kitchen_hot2",
+      "role": "kitchen"
+    },
+    {
+      "email": "kitchen4@sen-viet.test",
+      "userName": "kitchen_hot3",
+      "role": "kitchen"
+    },
+    {
       "email": "kitchen2@sen-viet.test",
       "userName": "kitchen_bar",
+      "role": "kitchen"
+    },
+    {
+      "email": "kitchen5@sen-viet.test",
+      "userName": "kitchen_bar2",
+      "role": "kitchen"
+    },
+    {
+      "email": "kitchen6@sen-viet.test",
+      "userName": "kitchen_cold1",
+      "role": "kitchen"
+    },
+    {
+      "email": "kitchen7@sen-viet.test",
+      "userName": "kitchen_cold2",
       "role": "kitchen"
     },
     {
@@ -139,7 +164,7 @@
   "counts": {
     "IdentityDb": {
       "Role": 8,
-      "User": 15,
+      "User": 20,
       "UserSession": 0,
       "AuditLog": 62,
       "Notification": 31,
@@ -153,7 +178,7 @@
       "Area": 3,
       "OpeningHour": 7,
       "Table": 10,
-      "RestaurantStaff": 9,
+      "RestaurantStaff": 14,
       "Qr": 10,
       "Reservation": 12,
       "ReservationTable": 0,
@@ -190,7 +215,7 @@
     },
     "OrderingDb": {
       "KitchenStation": 3,
-      "KitchenAssignment": 3,
+      "KitchenAssignment": 7,
       "Cart": 64,
       "CartItem": 0,
       "CartItemOption": 0,
@@ -203,7 +228,9 @@
       "ServiceRecord": 189,
       "CancellationRequest": 1,
       "TableTransfer": 1,
-      "NotificationOutbox": 1
+      "NotificationOutbox": 1,
+      "OrderDelivery": 0,
+      "DeliveryWebhook": 0
     },
     "CustomerDb": {
       "LoyaltyTier": 4,
@@ -245,7 +272,8 @@
       "PaymentCollection": 0,
       "PaymentCollectionBill": 0,
       "SponsoredItem": 0,
-      "PaymentCollectionAttempt": 0
+      "PaymentCollectionAttempt": 0,
+      "JointBill": 0
     }
   }
 }

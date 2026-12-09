@@ -132,6 +132,11 @@ const U_C1    = '10000000-0000-0000-0000-000000000004';
 const U_C2    = '10000000-0000-0000-0000-000000000014';
 const U_K1    = '10000000-0000-0000-0000-000000000005';
 const U_K2    = '10000000-0000-0000-0000-000000000015';
+const U_K3    = '10000000-0000-0000-0000-000000000016';
+const U_K4    = '10000000-0000-0000-0000-000000000017';
+const U_K5    = '10000000-0000-0000-0000-000000000018';
+const U_K6    = '10000000-0000-0000-0000-000000000019';
+const U_K7    = '10000000-0000-0000-0000-000000000020';
 const U_INV   = '10000000-0000-0000-0000-000000000006';
 const U_PLT   = '10000000-0000-0000-0000-000000000007';
 
@@ -354,8 +359,13 @@ const db_billing = {
   { UserId: U_W2,    RoleId: 'waiter', UserName: 'waiter2', Email: 'waiter2@sen-viet.test', PhoneNumber: '0900000013', FullName: 'Vũ Quốc Bảo (Phục vụ 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_C1,    RoleId: 'cashier', UserName: 'cashier1', Email: 'cashier1@sen-viet.test', PhoneNumber: '0900000004', FullName: 'Nguyễn Mai Anh (Thu ngân 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_C2,    RoleId: 'cashier', UserName: 'cashier2', Email: 'cashier2@sen-viet.test', PhoneNumber: '0900000014', FullName: 'Đặng Thùy Linh (Thu ngân 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_K1,    RoleId: 'kitchen', UserName: 'kitchen_hot', Email: 'kitchen1@sen-viet.test', PhoneNumber: '0900000005', FullName: 'Phạm Đức Thành (Bếp trưởng)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_K2,    RoleId: 'kitchen', UserName: 'kitchen_bar', Email: 'kitchen2@sen-viet.test', PhoneNumber: '0900000015', FullName: 'Hoàng Kim Ngân (Pha chế)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K1,    RoleId: 'kitchen', UserName: 'kitchen_hot', Email: 'kitchen1@sen-viet.test', PhoneNumber: '0900000005', FullName: 'Phạm Đức Thành (Bếp nóng 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K3,    RoleId: 'kitchen', UserName: 'kitchen_hot2', Email: 'kitchen3@sen-viet.test', PhoneNumber: '0900000016', FullName: 'Nguyễn Minh Tuấn (Bếp nóng 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K4,    RoleId: 'kitchen', UserName: 'kitchen_hot3', Email: 'kitchen4@sen-viet.test', PhoneNumber: '0900000017', FullName: 'Trần Quốc Việt (Bếp nóng 3)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K2,    RoleId: 'kitchen', UserName: 'kitchen_bar', Email: 'kitchen2@sen-viet.test', PhoneNumber: '0900000015', FullName: 'Hoàng Kim Ngân (Pha chế 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K5,    RoleId: 'kitchen', UserName: 'kitchen_bar2', Email: 'kitchen5@sen-viet.test', PhoneNumber: '0900000018', FullName: 'Lê Bảo Ngọc (Pha chế 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K6,    RoleId: 'kitchen', UserName: 'kitchen_cold1', Email: 'kitchen6@sen-viet.test', PhoneNumber: '0900000019', FullName: 'Vũ Hải Yến (Bếp nguội 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K7,    RoleId: 'kitchen', UserName: 'kitchen_cold2', Email: 'kitchen7@sen-viet.test', PhoneNumber: '0900000020', FullName: 'Đỗ Anh Khoa (Bếp nguội 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_INV,   RoleId: 'inventory', UserName: 'inventory', Email: 'inventory@sen-viet.test', PhoneNumber: '0900000006', FullName: 'Bùi Tuấn Kiệt (Thủ kho)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_PLT,   RoleId: 'platform_admin', UserName: 'platform-admin', Email: 'platform-admin@sen-viet.test', PhoneNumber: '0900000007', FullName: 'Quản trị Nền tảng Sen Việt', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: null, ProvisioningPending: false }
 ].forEach(u => db_identity.User.push(u));
@@ -384,7 +394,7 @@ U_CUST.forEach((c, idx) => {
 
 // Restaurants
 db_restaurant.Restaurant.push(
-  { RestaurantId: R1_ID, RestaurantName: 'Sen Việt', TaxCode: '0109876543', Address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', Hotline: '02439876543', LogoUrl: null, TimeZone: 'Asia/Ho_Chi_Minh' },
+  { RestaurantId: R1_ID, RestaurantName: 'Sen Việt', TaxCode: '0109876543', Address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', Hotline: '02439876543', LogoUrl: null, TimeZone: 'Asia/Ho_Chi_Minh', Latitude: 21.0245, Longitude: 105.8542 },
 );
 
 db_restaurant.Area.push(
@@ -415,7 +425,7 @@ TABLES.forEach((t, index) => {
   });
 });
 
-[U_ADMIN, U_MGR, U_W1, U_W2, U_C1, U_C2, U_K1, U_K2, U_INV].forEach(uid => {
+[U_ADMIN, U_MGR, U_W1, U_W2, U_C1, U_C2, U_K1, U_K2, U_K3, U_K4, U_K5, U_K6, U_K7, U_INV].forEach(uid => {
   db_restaurant.RestaurantStaff.push({ RestaurantId: R1_ID, UserIdRef: uid, IsActive: true });
 });
 
@@ -578,8 +588,12 @@ db_ordering.KitchenStation.push(
 );
 db_ordering.KitchenAssignment.push(
   { KitchenStationId: KS_HOT,  UserRef: U_K1, RestaurantId: R1_ID },
+  { KitchenStationId: KS_HOT,  UserRef: U_K3, RestaurantId: R1_ID },
+  { KitchenStationId: KS_HOT,  UserRef: U_K4, RestaurantId: R1_ID },
   { KitchenStationId: KS_BAR,  UserRef: U_K2, RestaurantId: R1_ID },
-  { KitchenStationId: KS_COLD, UserRef: U_K1, RestaurantId: R1_ID }
+  { KitchenStationId: KS_BAR,  UserRef: U_K5, RestaurantId: R1_ID },
+  { KitchenStationId: KS_COLD, UserRef: U_K6, RestaurantId: R1_ID },
+  { KitchenStationId: KS_COLD, UserRef: U_K7, RestaurantId: R1_ID }
 );
 
 // Customer Master (Customers pushed AFTER calculating spend & assigning matching Tiers!)
