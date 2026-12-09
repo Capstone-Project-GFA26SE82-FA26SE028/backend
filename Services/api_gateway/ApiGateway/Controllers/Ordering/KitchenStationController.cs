@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -11,7 +12,10 @@ namespace ApiGateway.Controllers.Ordering;
 [Route("api/kitchen-stations")]
 [RequireBearerToken]
 public sealed class KitchenStationController(
-    KitchenStationGrpc.KitchenStationGrpcClient client, IOptions<OrderingClientSettings> settings)
+    KitchenStationGrpc.KitchenStationGrpcClient client,
+    IOptions<OrderingClientSettings> settings,
+    IKitchenRealtimePublisher? kitchenRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null)
     : OrderingControllerBase(settings)
 {
     [HttpPost]
@@ -20,6 +24,11 @@ public sealed class KitchenStationController(
         return Execute(async () =>
         {
             var reply = await client.CreateAsync(Write(body), Options(ct));
+            Guid[]? stationIds = Guid.TryParse(reply.Id, out var stationId) && stationId != Guid.Empty
+                ? [stationId]
+                : null;
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(
+                scopeResolver, HttpContext, "station_updated", ct, kitchenStationIds: stationIds);
             return Result(Map(reply), 201);
         }, ct);
     }
@@ -74,7 +83,10 @@ public sealed class KitchenStationController(
         {
             var request = Write(body);
             request.Id = id.ToString();
-            return Result(Map(await client.UpdateAsync(request, Options(ct))));
+            var result = Map(await client.UpdateAsync(request, Options(ct)));
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(
+                scopeResolver, HttpContext, "station_updated", ct, kitchenStationIds: [id]);
+            return Result(result);
         }, ct);
     }
 
@@ -83,11 +95,14 @@ public sealed class KitchenStationController(
     {
         return Execute(async () =>
         {
-            return Result(Map(await client.SetStatusAsync(new KitchenStationStatusRequest
+            var result = Map(await client.SetStatusAsync(new KitchenStationStatusRequest
             {
                 Id = id.ToString(),
                 IsActive = body.IsActive!.Value
-            }, Options(ct))));
+            }, Options(ct)));
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(
+                scopeResolver, HttpContext, "station_updated", ct, kitchenStationIds: [id]);
+            return Result(result);
         }, ct);
     }
 

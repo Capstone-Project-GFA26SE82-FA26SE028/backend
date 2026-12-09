@@ -104,6 +104,7 @@ message OrderInfo { string order_id = 1; string order_number = 2; string table_s
   string fulfillment_type = 28; optional string delivery_address = 29; optional string delivery_latitude = 30;
   optional string delivery_longitude = 31; optional string delivery_note = 32; string delivery_fee = 33;
   optional OrderDeliveryInfo delivery = 34;
+  repeated string kitchen_station_ids = 35;
 }
 message CreateOrderReply { OrderInfo result = 1; bool created = 2; }
 message OrderListReply { repeated OrderInfo items = 1; }

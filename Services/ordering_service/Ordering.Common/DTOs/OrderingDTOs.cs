@@ -117,6 +117,7 @@ public sealed class OrderDTO
     public Guid? ConfirmedBy { get; set; }
     public DateTimeOffset? ConfirmedAt { get; set; }
     public decimal TotalAmount { get; set; }
+    public List<Guid> KitchenStationIds { get; set; } = [];
     public string FulfillmentType { get; set; } = "Pickup";
     public string? DeliveryAddress { get; set; }
     public decimal? DeliveryLatitude { get; set; }

@@ -215,7 +215,7 @@ public sealed class TakeawayOrderController(
         {
             var reply = await client.AcceptTakeawayAsync(ActionRequest(restaurantId, id, body), Options(ct));
             await PublishOrderUpdateAsync(reply, "accepted", ct);
-            await PublishKitchenUpdateAsync(restaurantId, id, "order_confirmed", ct);
+            await PublishKitchenUpdateAsync(restaurantId, id, "order_confirmed", ct, reply.KitchenStationIds);
             return Result(OrderingMapping.Map(reply));
         }, ct);
     }
@@ -371,17 +371,29 @@ public sealed class TakeawayOrderController(
             orderId: orderId);
     }
 
-    private Task PublishKitchenUpdateAsync(Guid restaurantId, Guid orderId, string action, CancellationToken ct)
+    private Task PublishKitchenUpdateAsync(
+        Guid restaurantId,
+        Guid orderId,
+        string action,
+        CancellationToken ct,
+        IEnumerable<string>? stationIds = null)
     {
         if (kitchenRealtimePublisher is null || restaurantId == Guid.Empty || orderId == Guid.Empty)
         {
             return Task.CompletedTask;
         }
 
+        var parsedStations = stationIds?
+            .Select(value => Guid.TryParse(value, out var parsed) ? parsed : Guid.Empty)
+            .Where(value => value != Guid.Empty)
+            .Distinct()
+            .ToArray();
+
         return kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
         {
             RestaurantId = restaurantId,
             OrderId = orderId,
+            KitchenStationIds = parsedStations is { Length: > 0 } ? parsedStations : null,
             Action = action
         }, ct);
     }

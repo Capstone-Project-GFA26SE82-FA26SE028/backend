@@ -219,6 +219,7 @@ internal static class OrderingMapping
         }
 
         result.Items.AddRange(value.Items.Select(Map));
+        result.KitchenStationIds.AddRange(value.KitchenStationIds.Select(id => id.ToString()));
         return result;
     }
 

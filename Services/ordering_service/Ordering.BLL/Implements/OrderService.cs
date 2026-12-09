@@ -554,7 +554,12 @@ public sealed partial class OrderService(
             DeliveryNote = order.DeliveryNote,
             DeliveryFee = order.DeliveryFee,
             Delivery = order.OrderDelivery is null ? null : MapDelivery(order.OrderDelivery),
-            TotalAmount = items.Sum(item => item.LineTotal) + order.DeliveryFee
+            TotalAmount = items.Sum(item => item.LineTotal) + order.DeliveryFee,
+            KitchenStationIds = order.OrderItems
+                .SelectMany(item => item.KitchenTasks)
+                .Select(task => task.KitchenStationId)
+                .Distinct()
+                .ToList()
         };
     }
 
