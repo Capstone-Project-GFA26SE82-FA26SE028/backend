@@ -258,7 +258,12 @@ public sealed class KitchenTaskService(
         var tasks = await repository.GetPendingForBatchesAsync(stationId, ct, allowedStations);
 
         var groups = tasks
-            .GroupBy(t => new { t.OrderItem.ItemRef, t.KitchenStationId })
+            .GroupBy(t => new
+            {
+                t.OrderItem.ItemRef,
+                t.KitchenStationId,
+                VariantKey = BuildBatchVariantKey(t.OrderItem)
+            })
             .Select(g =>
             {
                 var first = g.First();
@@ -276,7 +281,7 @@ public sealed class KitchenTaskService(
                         OrderNumber = t.OrderItem.Order?.OrderNumber ?? string.Empty,
                         TableCode = t.OrderItem.Order?.TableSessionRef.ToString() ?? string.Empty,
                         Quantity = t.Quantity,
-                        Note = t.OrderItem.Note,
+                        Note = BuildBatchNote(t.OrderItem),
                         Priority = t.Priority,
                         EstimatedMinutes = t.EstimatedMinutes,
                         QueuedAt = t.QueuedAt
@@ -287,6 +292,44 @@ public sealed class KitchenTaskService(
             .ToList();
 
         return groups;
+    }
+
+    private static string BuildBatchVariantKey(OrderItem? item)
+    {
+        if (item is null)
+        {
+            return string.Empty;
+        }
+
+        var normalizedNote = (item.Note ?? string.Empty).Trim().ToLowerInvariant();
+        var options = (item.OrderItemOptions ?? [])
+            .OrderBy(o => o.OptionRef)
+            .ThenBy(o => o.NameSnapshot, StringComparer.OrdinalIgnoreCase)
+            .Select(o => $"{o.OptionRef}:{o.Quantity}");
+
+        return $"{normalizedNote}||{string.Join("|", options)}";
+    }
+
+    private static string? BuildBatchNote(OrderItem? item)
+    {
+        if (item is null)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(item.Note))
+        {
+            parts.Add(item.Note.Trim());
+        }
+
+        foreach (var option in (item.OrderItemOptions ?? [])
+            .OrderBy(o => o.NameSnapshot, StringComparer.OrdinalIgnoreCase))
+        {
+            parts.Add($"{option.Quantity} \u00d7 {option.NameSnapshot}");
+        }
+
+        return parts.Count > 0 ? string.Join("\n", parts) : null;
     }
 
     public async Task<(int AffectedCount, string Status)> StartBatch(List<Guid> taskIds, CancellationToken ct)

@@ -219,6 +219,8 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
             .Include(t => t.KitchenStation)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.Order)
+            .Include(t => t.OrderItem)
+                .ThenInclude(i => i.OrderItemOptions)
             .OrderByDescending(t => t.Priority)
             .ThenBy(t => t.QueuedAt)
             .ToListAsync(ct);

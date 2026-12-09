@@ -190,6 +190,48 @@ public sealed class KitchenTaskTests
     }
 
     [Fact]
+    public async Task BatchesSeparateTasksWithDifferentNotesOrOptions()
+    {
+        using var fixture = new Fixture();
+        var itemId = Guid.NewGuid();
+
+        var (stdTask1, station) = await fixture.SeedTaskCustomAsync("Pending", 0, null, itemId, "Bò lúc lắc", null, 1);
+        var (stdTask2, _) = await fixture.SeedTaskCustomAsync("Pending", 0, station, itemId, "Bò lúc lắc", null, 1);
+        var (noPepperTask, _) = await fixture.SeedTaskCustomAsync("Pending", 0, station, itemId, "Bò lúc lắc", null, 1);
+
+        var noPepperItem = await fixture.Db.OrderItems.FirstAsync(i => i.OrderItemId == noPepperTask.OrderItemId);
+        noPepperItem.Note = "Không tiêu";
+
+        var (extraBeefTask, _) = await fixture.SeedTaskCustomAsync("Pending", 0, station, itemId, "Bò lúc lắc", null, 1);
+        fixture.Db.OrderItemOptions.Add(new OrderItemOption
+        {
+            Id = Guid.NewGuid(),
+            OrderItemId = extraBeefTask.OrderItemId,
+            OptionRef = Guid.NewGuid(),
+            NameSnapshot = "Thêm thịt bò tươi",
+            ExtraPriceSnapshot = 25000,
+            Quantity = 1
+        });
+        await fixture.Db.SaveChangesAsync();
+
+        var batches = await fixture.Service.GetBatches(station, default);
+        Assert.Equal(3, batches.Count);
+
+        var standardBatch = Assert.Single(batches, b => b.TotalQuantity == 2);
+        Assert.Equal(
+            new[] { stdTask1.KitchenTaskId, stdTask2.KitchenTaskId }.OrderBy(x => x),
+            standardBatch.Tasks.Select(t => t.KitchenTaskId).OrderBy(x => x));
+
+        var noPepperBatch = Assert.Single(batches, b => b.Tasks.Any(t => t.KitchenTaskId == noPepperTask.KitchenTaskId));
+        Assert.Equal(1, noPepperBatch.TotalQuantity);
+        Assert.Equal("Không tiêu", Assert.Single(noPepperBatch.Tasks).Note);
+
+        var extraBeefBatch = Assert.Single(batches, b => b.Tasks.Any(t => t.KitchenTaskId == extraBeefTask.KitchenTaskId));
+        Assert.Equal(1, extraBeefBatch.TotalQuantity);
+        Assert.Equal("1 \u00d7 Thêm thịt bò tươi", Assert.Single(extraBeefBatch.Tasks).Note);
+    }
+
+    [Fact]
     public async Task RemakeTaskCreatesPriority999Ticket()
     {
         using var fixture = new Fixture();
