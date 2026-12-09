@@ -76,11 +76,12 @@ public sealed class NotificationService(
 
     public async Task Publish(NotificationEvent request, CancellationToken ct)
     {
+        var kitchenTargets = ResolveKitchenTargets(request);
         if (!NotificationCatalog.Types.TryGetValue(request.Type, out var definition) || request.Type == "Announcement"
             || request.RestaurantId == Guid.Empty || request.EntityId == Guid.Empty
             || string.IsNullOrWhiteSpace(request.EventKey) || request.EventKey.Length > 200
             || request.OccurredAt == default || (definition.Customer && (!request.CustomerId.HasValue || request.CustomerId == Guid.Empty))
-            || (request.Type == "KitchenOrderAccepted" && (!request.KitchenUserId.HasValue || request.KitchenUserId == Guid.Empty)))
+            || (request.Type == "KitchenOrderAccepted" && kitchenTargets.Length == 0))
         {
             throw new NotificationException(400, "Sự kiện thông báo không hợp lệ.");
         }
@@ -94,7 +95,7 @@ public sealed class NotificationService(
             }
 
             var recipients = await repository.GetRecipientsAsync(request.RestaurantId, definition.Roles,
-                definition.Customer ? request.CustomerId : null, request.KitchenUserId, ct);
+                definition.Customer ? request.CustomerId : null, kitchenTargets, ct);
             if (definition.Roles.Length > 0)
             {
                 var activeStaff = await audience.GetStaffAsync(request.RestaurantId, ct);
@@ -141,6 +142,41 @@ public sealed class NotificationService(
         {
             await realtime.DispatchAsync(dispatch, ct);
         }
+    }
+
+    private static Guid[] ResolveKitchenTargets(NotificationEvent request)
+    {
+        var list = new List<Guid>();
+        if (request.KitchenUserIds is { Length: > 0 })
+        {
+            foreach (var id in request.KitchenUserIds)
+            {
+                if (id == Guid.Empty)
+                {
+                    return [];
+                }
+
+                if (!list.Contains(id))
+                {
+                    list.Add(id);
+                }
+            }
+        }
+
+        if (request.KitchenUserId.HasValue)
+        {
+            if (request.KitchenUserId.Value == Guid.Empty)
+            {
+                return [];
+            }
+
+            if (!list.Contains(request.KitchenUserId.Value))
+            {
+                list.Add(request.KitchenUserId.Value);
+            }
+        }
+
+        return list.ToArray();
     }
 
     private static NotificationItem Map(Notification value, Guid? userId)

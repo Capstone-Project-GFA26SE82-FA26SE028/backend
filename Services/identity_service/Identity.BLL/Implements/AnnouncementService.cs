@@ -100,7 +100,7 @@ public sealed class AnnouncementService(
             }
 
             var roles = value.AllStaff ? NotificationCatalog.StaffRoles : value.RecipientRoles.Split(',', StringSplitOptions.RemoveEmptyEntries);
-            var recipients = await notifications.GetRecipientsAsync(restaurantId, roles, null, null, ct);
+            var recipients = await notifications.GetRecipientsAsync(restaurantId, roles, null, [], ct);
             var activeStaff = await audience.GetStaffAsync(restaurantId, ct);
             recipients = recipients.Where(user => activeStaff.Contains(user.UserId)).ToList();
 
