@@ -366,6 +366,55 @@ public sealed class KitchenTaskTests
         Assert.Equal("Pending", dbTask2.Status);
     }
 
+    [Fact]
+    public async Task KitchenRoleCannotViewOrMutateOtherStationTasksWhileMultipleChefsShareOneStation()
+    {
+        using var fixture = new Fixture();
+        var (hotTask1, hotStation) = await fixture.SeedTaskAsync("Pending", 0);
+        var (hotTask2, _) = await fixture.SeedTaskAsync("Pending", 0, hotStation);
+        var (barTask, barStation) = await fixture.SeedTaskAsync("Pending", 0);
+
+        var hotChef1 = Guid.NewGuid();
+        var hotChef2 = Guid.NewGuid();
+        var barChef = Guid.NewGuid();
+        fixture.Db.KitchenAssignments.AddRange(
+            new KitchenAssignment { KitchenStationId = hotStation, UserRef = hotChef1 },
+            new KitchenAssignment { KitchenStationId = hotStation, UserRef = hotChef2 },
+            new KitchenAssignment { KitchenStationId = barStation, UserRef = barChef });
+        await fixture.Db.SaveChangesAsync();
+
+        fixture.Access.RoleId = "kitchen";
+        fixture.Access.UserId = hotChef1;
+
+        var hotTasks = await fixture.Service.GetAll(1, 20, null, "all", null, null, default);
+        Assert.Equal(2, hotTasks.TotalCount);
+        Assert.All(hotTasks.Items, item => Assert.Equal(hotStation, item.KitchenStationId));
+
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.GetAll(1, 20, barStation, "all", null, null, default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.GetById(barTask.KitchenTaskId, default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.SetStatus(barTask.KitchenTaskId, "Cooking", null, default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.SetPriority(barTask.KitchenTaskId, 5, null, default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.GetSummary(barStation, default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.GetBatches(barStation, default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.StartBatch([barTask.KitchenTaskId], default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.CompleteBatch([barTask.KitchenTaskId], default))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderingException>(() =>
+            fixture.Service.RemakeTask(barTask.KitchenTaskId, "Wrong station", default))).StatusCode);
+
+        // Two chefs in the same HOT station can work concurrently on separate tasks.
+        await fixture.Service.SetStatus(hotTask1.KitchenTaskId, "Cooking", null, default);
+        fixture.Access.UserId = hotChef2;
+        await fixture.Service.SetStatus(hotTask2.KitchenTaskId, "Cooking", null, default);
+    }
+
     public sealed class FakeCookingInventoryClient : ICookingInventoryClient
     {
         public List<(Guid EventId, IReadOnlyList<KitchenTask> Tasks)> Calls { get; } = [];
@@ -391,6 +440,7 @@ public sealed class KitchenTaskTests
     {
         public bool Denied { get; set; }
         public Guid UserId { get; set; } = Guid.Parse("10000000-0000-0000-0000-000000000005");
+        public string RoleId { get; set; } = "manager";
 
         public Task RequireAsync(bool write, CancellationToken ct)
         {
@@ -408,6 +458,15 @@ public sealed class KitchenTaskTests
                 throw new OrderingException(403, "Forbidden");
             }
             return Task.FromResult(UserId);
+        }
+
+        public Task<KitchenAccessActor> RequireKitchenTaskActorAsync(CancellationToken ct)
+        {
+            if (Denied)
+            {
+                throw new OrderingException(403, "Forbidden");
+            }
+            return Task.FromResult(new KitchenAccessActor(UserId, RoleId));
         }
     }
 

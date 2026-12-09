@@ -133,14 +133,15 @@ public partial class OrderingDbContext : Shared.Persistence.RestaurantIsolation.
 
         modelBuilder.Entity<KitchenAssignment>(entity =>
         {
-            entity.HasKey(e => e.KitchenStationId);
+            entity.HasKey(e => new { e.KitchenStationId, e.UserRef });
 
             entity.ToTable("KitchenAssignment");
 
             entity.Property(e => e.KitchenStationId).ValueGeneratedNever();
+            entity.Property(e => e.UserRef).ValueGeneratedNever();
 
-            entity.HasOne(d => d.KitchenStation).WithOne(p => p.KitchenAssignment)
-                .HasForeignKey<KitchenAssignment>(d => d.KitchenStationId)
+            entity.HasOne(d => d.KitchenStation).WithMany(p => p.KitchenAssignments)
+                .HasForeignKey(d => d.KitchenStationId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_KitchenAssignment_KitchenStation");
         });

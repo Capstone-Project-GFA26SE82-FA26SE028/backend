@@ -236,7 +236,7 @@ GO
 
 CREATE NONCLUSTERED INDEX [IX_KitchenAssignment_RestaurantIsolation] ON dbo.[KitchenAssignment] ([RestaurantId] ASC);
 GO
-ALTER TABLE dbo.[KitchenAssignment] ADD CONSTRAINT [PK_KitchenAssignment] PRIMARY KEY CLUSTERED ([KitchenStationId] ASC);
+ALTER TABLE dbo.[KitchenAssignment] ADD CONSTRAINT [PK_KitchenAssignment] PRIMARY KEY CLUSTERED ([KitchenStationId] ASC, [UserRef] ASC);
 GO
 
 CREATE NONCLUSTERED INDEX [IX_KitchenStation_RestaurantIsolation] ON dbo.[KitchenStation] ([RestaurantId] ASC);

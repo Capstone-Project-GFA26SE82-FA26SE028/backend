@@ -6,6 +6,13 @@ trap 'rm -f "$script"' EXIT
 
 for database in IdentityDb RestaurantDb InventoryDb CatalogDb OrderingDb CustomerDb BillingDb; do
     "${sqlcmd[@]}" -d master -Q "IF DB_ID(N'$database') IS NULL CREATE DATABASE [$database] COLLATE SQL_Latin1_General_CP1_CI_AS;"
+    for attempt in $(seq 1 30); do
+        state=$("${sqlcmd[@]}" -d master -h -1 -W -Q "SET NOCOUNT ON; SELECT COALESCE(CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'$database', N'Status')), N'MISSING');" | tr -d '[:space:]')
+        if [[ "$state" == "ONLINE" ]]; then
+            break
+        fi
+        sleep 1
+    done
     version=$("${sqlcmd[@]}" -d "$database" -h -1 -W -Q "SET NOCOUNT ON; SELECT COALESCE((SELECT CONVERT(nvarchar(20), value) FROM sys.extended_properties WHERE class = 0 AND name = N'DockerBootstrapVersion'), N'0');" | tr -d '[:space:]')
     if [[ "$version" == "2" ]]; then
         echo "$database already initialized; keeping existing data."
@@ -41,7 +48,7 @@ for upgrade in BillingCashRegisterRestaurant.sql BillingBillRestaurant.sql Billi
     "${sqlcmd[@]}" -d BillingDb -i "/init/upgrades/$upgrade"
 done
 for upgrade in OrderingCheckoutLock.sql OrderingRefundAccount.sql OrderingCancellationRequest.sql \
-    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingCookingCost.sql OrderingLalamoveDelivery.sql NotificationOutbox.sql; do
+    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingKitchenAssignmentMany.sql OrderingCookingCost.sql OrderingLalamoveDelivery.sql NotificationOutbox.sql; do
     echo "Applying OrderingDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d OrderingDb -i "/init/upgrades/$upgrade"
 done

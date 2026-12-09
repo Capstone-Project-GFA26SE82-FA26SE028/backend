@@ -23,8 +23,8 @@ public sealed class KitchenTaskService(
         Guid? sessionId,
         CancellationToken ct)
     {
-        await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (_, allowedStations) = await RequireActorAndStationScopeAsync(ct);
+        EnsureStationScope(stationId, allowedStations, "Bạn không có quyền xem nhiệm vụ của trạm bếp này.");
 
         if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue)
         {
@@ -38,7 +38,8 @@ public sealed class KitchenTaskService(
             status,
             orderId,
             sessionId,
-            ct);
+            ct,
+            allowedStations);
 
         return new KitchenTaskPageDTO
         {
@@ -51,8 +52,7 @@ public sealed class KitchenTaskService(
 
     public async Task<KitchenTaskDTO> GetById(Guid id, CancellationToken ct)
     {
-        await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (_, allowedStations) = await RequireActorAndStationScopeAsync(ct);
 
         if (id == Guid.Empty)
         {
@@ -62,13 +62,14 @@ public sealed class KitchenTaskService(
         var task = await repository.GetByIdAsync(id, ct)
             ?? throw new OrderingException(404, "Không tìm thấy nhiệm vụ bếp.");
 
+        EnsureTaskStationAccess(task, allowedStations, "Bạn không có quyền xem nhiệm vụ của trạm bếp này.");
+
         return Map(task);
     }
 
     public async Task<KitchenTaskDTO> SetStatus(Guid id, string status, string? version, CancellationToken ct)
     {
-        var actorId = await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (actorId, allowedStations) = await RequireActorAndStationScopeAsync(ct);
 
         if (id == Guid.Empty)
         {
@@ -92,6 +93,7 @@ public sealed class KitchenTaskService(
             var task = await repository.GetByIdForUpdateAsync(id, ct)
                 ?? throw new OrderingException(404, "Không tìm thấy nhiệm vụ bếp.");
 
+            EnsureTaskStationAccess(task, allowedStations, "Bạn chỉ có thể xử lý món thuộc trạm bếp được phân công.");
             RequireLockedSession(task, sessions);
             if (!string.IsNullOrEmpty(version))
             {
@@ -200,8 +202,7 @@ public sealed class KitchenTaskService(
 
     public async Task<KitchenTaskDTO> SetPriority(Guid id, int priority, string? version, CancellationToken ct)
     {
-        await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (_, allowedStations) = await RequireActorAndStationScopeAsync(ct);
 
         if (id == Guid.Empty)
         {
@@ -217,6 +218,8 @@ public sealed class KitchenTaskService(
         {
             var task = await repository.GetByIdForUpdateAsync(id, ct)
                 ?? throw new OrderingException(404, "Không tìm thấy nhiệm vụ bếp.");
+
+            EnsureTaskStationAccess(task, allowedStations, "Bạn chỉ có thể điều chỉnh ưu tiên cho món thuộc trạm bếp được phân công.");
 
             if (!string.IsNullOrEmpty(version))
             {
@@ -234,10 +237,10 @@ public sealed class KitchenTaskService(
 
     public async Task<KitchenSummaryDTO> GetSummary(Guid? stationId, CancellationToken ct)
     {
-        await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (_, allowedStations) = await RequireActorAndStationScopeAsync(ct);
+        EnsureStationScope(stationId, allowedStations, "Bạn không có quyền xem thống kê của trạm bếp này.");
 
-        var (pending, cooking, ready, avgMinutes) = await repository.GetSummaryAsync(stationId, ct);
+        var (pending, cooking, ready, avgMinutes) = await repository.GetSummaryAsync(stationId, ct, allowedStations);
 
         return new KitchenSummaryDTO
         {
@@ -250,9 +253,9 @@ public sealed class KitchenTaskService(
 
     public async Task<List<KitchenBatchGroupDTO>> GetBatches(Guid? stationId, CancellationToken ct)
     {
-        await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
-        var tasks = await repository.GetPendingForBatchesAsync(stationId, ct);
+        var (_, allowedStations) = await RequireActorAndStationScopeAsync(ct);
+        EnsureStationScope(stationId, allowedStations, "Bạn không có quyền xem mẻ nấu của trạm bếp này.");
+        var tasks = await repository.GetPendingForBatchesAsync(stationId, ct, allowedStations);
 
         var groups = tasks
             .GroupBy(t => new { t.OrderItem.ItemRef, t.KitchenStationId })
@@ -288,8 +291,7 @@ public sealed class KitchenTaskService(
 
     public async Task<(int AffectedCount, string Status)> StartBatch(List<Guid> taskIds, CancellationToken ct)
     {
-        var actorId = await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (actorId, allowedStations) = await RequireActorAndStationScopeAsync(ct);
         if (taskIds is null || taskIds.Count == 0)
         {
             throw new OrderingException(400, "Cung cấp ít nhất một mã nhiệm vụ bếp để bắt đầu chế biến.");
@@ -308,6 +310,7 @@ public sealed class KitchenTaskService(
             foreach (var current in tasks)
             {
                 RequireLockedSession(current, sessions);
+                EnsureTaskStationAccess(current, allowedStations, "Bạn chỉ có thể xử lý mẻ nấu thuộc trạm bếp được phân công.");
             }
             var pendingTasks = tasks
                 .Where(t => string.Equals(t.Status, "Pending", StringComparison.OrdinalIgnoreCase))
@@ -363,8 +366,7 @@ public sealed class KitchenTaskService(
 
     public async Task<(int AffectedCount, string Status)> CompleteBatch(List<Guid> taskIds, CancellationToken ct)
     {
-        var actorId = await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (actorId, allowedStations) = await RequireActorAndStationScopeAsync(ct);
         if (taskIds is null || taskIds.Count == 0)
         {
             throw new OrderingException(400, "Cung cấp ít nhất một mã nhiệm vụ bếp để hoàn thành.");
@@ -383,6 +385,7 @@ public sealed class KitchenTaskService(
             foreach (var current in tasks)
             {
                 RequireLockedSession(current, sessions);
+                EnsureTaskStationAccess(current, allowedStations, "Bạn chỉ có thể xử lý mẻ nấu thuộc trạm bếp được phân công.");
             }
             var now = clock.GetUtcNow().UtcDateTime;
             int count = 0;
@@ -427,8 +430,7 @@ public sealed class KitchenTaskService(
 
     public async Task<KitchenTaskDTO> RemakeTask(Guid id, string reason, CancellationToken ct)
     {
-        var actorId = await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (actorId, allowedStations) = await RequireActorAndStationScopeAsync(ct);
         if (id == Guid.Empty)
         {
             throw new OrderingException(400, "Mã nhiệm vụ bếp không hợp lệ.");
@@ -444,6 +446,7 @@ public sealed class KitchenTaskService(
             var task = await repository.GetByIdForUpdateAsync(id, ct)
                 ?? throw new OrderingException(404, "Không tìm thấy nhiệm vụ bếp.");
 
+            EnsureTaskStationAccess(task, allowedStations, "Bạn chỉ có thể làm lại món thuộc trạm bếp được phân công.");
             RequireLockedSession(task, sessions);
             if (IsOnline(task))
             {
@@ -512,8 +515,7 @@ public sealed class KitchenTaskService(
 
     public async Task<FireCourseResultDTO> FireCourse(Guid sessionId, Guid? orderId, string course, CancellationToken ct)
     {
-        var actorId = await access.RequireKitchenTaskAccessAsync(ct);
-        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        var (actorId, allowedStations) = await RequireActorAndStationScopeAsync(ct);
         if (sessionId == Guid.Empty)
         {
             throw new OrderingException(400, "Mã phiên bàn không hợp lệ.");
@@ -523,6 +525,15 @@ public sealed class KitchenTaskService(
         {
             await checkouts.LockSessionAsync(sessionId, ct);
             var holdTasks = await repository.GetHoldTasksAsync(sessionId, orderId, ct);
+            if (allowedStations is not null)
+            {
+                var totalHold = holdTasks.Count;
+                holdTasks = holdTasks.Where(t => allowedStations.Contains(t.KitchenStationId)).ToList();
+                if (totalHold > 0 && holdTasks.Count == 0)
+                {
+                    throw new OrderingException(403, "Bạn chỉ có thể kích hoạt món thuộc trạm bếp được phân công.");
+                }
+            }
             var now = clock.GetUtcNow().UtcDateTime;
             int count = 0;
 
@@ -556,6 +567,35 @@ public sealed class KitchenTaskService(
                     : "Không có món nào đang ở trạng thái giữ (Hold) cần kích hoạt."
             };
         }, ct);
+    }
+
+    private async Task<(Guid ActorId, IReadOnlyList<Guid>? AllowedStations)> RequireActorAndStationScopeAsync(CancellationToken ct)
+    {
+        var actor = await access.RequireKitchenTaskActorAsync(ct);
+        repository.SetOnlineRestaurantScope(await access.GetOnlineRestaurantIdsAsync(ct));
+        IReadOnlyList<Guid>? allowedStations = string.Equals(actor.RoleId, "kitchen", StringComparison.Ordinal)
+            ? await repository.GetAssignedStationIdsAsync(actor.UserId, ct)
+            : null;
+        return (actor.UserId, allowedStations);
+    }
+
+    private static void EnsureStationScope(Guid? requestedStationId, IReadOnlyList<Guid>? allowedStations, string message)
+    {
+        if (allowedStations is not null
+            && requestedStationId.HasValue
+            && requestedStationId.Value != Guid.Empty
+            && !allowedStations.Contains(requestedStationId.Value))
+        {
+            throw new OrderingException(403, message);
+        }
+    }
+
+    private static void EnsureTaskStationAccess(KitchenTask task, IReadOnlyList<Guid>? allowedStations, string message)
+    {
+        if (allowedStations is not null && !allowedStations.Contains(task.KitchenStationId))
+        {
+            throw new OrderingException(403, message);
+        }
     }
 
     private static bool IsOnline(KitchenTask task)
