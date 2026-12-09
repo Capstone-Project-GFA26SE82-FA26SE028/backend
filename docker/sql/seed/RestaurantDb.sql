@@ -3,7 +3,7 @@
 
 -- Table: dbo.[Restaurant] (1 rows)
 INSERT dbo.[Restaurant] ([RestaurantId], [RestaurantName], [TaxCode], [Address], [Hotline], [LogoUrl], [TimeZone], [Latitude], [Longitude], [CreatedAt]) VALUES
-(N'20000000-0000-0000-0000-000000000001', N'Sen Việt', N'0109876543', N'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', N'02439876543', NULL, N'Asia/Ho_Chi_Minh', 21.0245, 105.8542, N'2026-01-01 00:00:00');
+(N'20000000-0000-0000-0000-000000000001', N'Sen Việt', N'0109876543', N'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', N'02439876543', N'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4', N'Asia/Ho_Chi_Minh', 21.0245, 105.8542, N'2026-01-01 00:00:00');
 
 -- Table: dbo.[Area] (3 rows)
 INSERT dbo.[Area] ([AreaId], [RestaurantId], [AreaCode], [AreaName], [ServiceType], [SpaceType], [IsActive], [CreatedAt]) VALUES

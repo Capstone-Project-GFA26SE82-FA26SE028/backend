@@ -454,8 +454,13 @@ for (const [db, tables] of Object.entries(parsedDbs)) {
       for (const field of ['RestaurantId', 'RestaurantRef']) {
         if (row[field] != null && row[field] !== restaurantId) fail(`${db}.${table}: wrong restaurant scope`);
       }
+      if (db === 'RestaurantDb' && table === 'Qr' && row.ImageUrl != null) {
+        fail(`${db}.${table}: QR image must be generated locally by service, not external URL`);
+      }
       for (const field of ['ImageUrl', 'LogoUrl', 'AvatarUrl']) {
-        if (row[field] != null) fail(`${db}.${table}: image must be left empty`);
+        if (row[field] != null && !/^https:\/\/images\.unsplash\.com\//.test(row[field])) {
+          fail(`${db}.${table}: ${field} must be empty or a curated Unsplash demo URL`);
+        }
       }
     }
   }
