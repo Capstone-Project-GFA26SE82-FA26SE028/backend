@@ -40,3 +40,8 @@ public sealed record CollectionAttemptResult(Guid AttemptId, string MethodCode, 
 
 public sealed record PaymentCollectionPreview(Guid RestaurantId, Guid CashShiftId, Guid? PayerBillId,
     CollectionAmount Amount, IReadOnlyList<CollectionBillPreview> Bills);
+
+public sealed record SponsoredLineAllocationDTO(Guid BillLineId, decimal AllocatedQuantity);
+
+public sealed record BillPaymentCollectionsDTO(IReadOnlyList<PaymentCollectionResult> Collections,
+    IReadOnlyList<SponsoredLineAllocationDTO> Allocations);

@@ -76,6 +76,41 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
         }, ct);
     }
 
+    public Task<BillPaymentCollectionsDTO> GetByBill(Guid restaurantId, Guid billId, CancellationToken ct)
+    {
+        if (restaurantId == Guid.Empty || billId == Guid.Empty)
+        {
+            throw new BillingException(400, "Mã nhà hàng hoặc hóa đơn không hợp lệ.");
+        }
+
+        return work.ExecuteInTransactionAsync(async () =>
+        {
+            var actor = await access.GetCurrentScopeAsync(restaurantId, ct);
+            if (actor.IsAdministrator || actor.RoleId != "cashier" || !actor.RestaurantIds.Contains(restaurantId))
+            {
+                throw new BillingException(403, "Chỉ thu ngân được phân công tại nhà hàng được xem phiếu thanh toán.");
+            }
+
+            var bill = await bills.GetDetailsAsync(billId, ct)
+                ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
+            if (bill.RestaurantId != restaurantId)
+            {
+                throw new BillingException(403, "Hóa đơn không thuộc nhà hàng đang thao tác.");
+            }
+
+            var list = await repository.GetByBillIdAsync(restaurantId, billId, ct);
+            var lineIds = bill.BillLines.Select(line => line.BillLineId).ToArray();
+            var sponsored = lineIds.Length == 0
+                ? []
+                : await repository.GetSponsoredItemsAsync(lineIds, ct);
+            var allocations = sponsored
+                .GroupBy(item => item.BillLineId)
+                .Select(group => new SponsoredLineAllocationDTO(group.Key, group.Sum(item => item.Quantity)))
+                .ToArray();
+            return new BillPaymentCollectionsDTO(list.Select(Map).ToArray(), allocations);
+        }, ct);
+    }
+
     public Task<PaymentCollectionResult> Cancel(Guid restaurantId, Guid id, CancellationToken ct)
     {
         return work.ExecuteInTransactionAsync(async () =>
