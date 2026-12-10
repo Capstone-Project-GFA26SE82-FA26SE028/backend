@@ -30,6 +30,17 @@ public sealed class CancellationRequestGrpcService(ICancellationRequestService s
         };
     }
 
+    public override async Task<CancellationCreateReply> ReturnByStaff(CancellationWriteRequest request, ServerCallContext context)
+    {
+        var result = await service.ReturnByStaff(Id(request.Access?.TableSessionId), Id(request.IdempotencyKey),
+            Id(request.OrderItemId), request.Quantity, request.Reason, context.CancellationToken);
+        return new CancellationCreateReply
+        {
+            Result = Map(result.Result),
+            Created = result.Created
+        };
+    }
+
     public override async Task<CancellationInfo> GetById(CancellationDecisionRequest request, ServerCallContext context)
     {
         return Map(await service.GetById(Id(request.Access?.TableSessionId), Id(request.Id),
@@ -86,6 +97,7 @@ public sealed class CancellationRequestGrpcService(ICancellationRequestService s
         var result = new CancellationInfo
         {
             CancellationRequestId = value.CancellationRequestId.ToString(),
+            RestaurantId = value.RestaurantId.ToString(),
             TableSessionId = value.TableSessionId.ToString(),
             OrderId = value.OrderId.ToString(),
             OrderNumber = value.OrderNumber,

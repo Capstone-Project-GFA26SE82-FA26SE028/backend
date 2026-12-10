@@ -36,6 +36,17 @@ public sealed class CancellationRequestController(
             if (reply.Created)
             {
                 await PublishOrderUpdateAsync(sessionId, reply.Result.OrderId, "cancellation_requested", ct);
+                if (Guid.TryParse(reply.Result.RestaurantId, out var restaurantId) && restaurantId != Guid.Empty)
+                {
+                    await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+                    {
+                        RestaurantId = restaurantId,
+                        Scope = "orders",
+                        Action = "cancellation_requested",
+                        TableSessionId = sessionId,
+                        OrderId = Guid.TryParse(reply.Result.OrderId, out var oid) ? oid : null
+                    }, ct);
+                }
             }
 
             return Result(Map(reply.Result), reply.Created ? 201 : 200);
@@ -61,6 +72,31 @@ public sealed class CancellationRequestController(
             {
                 await PublishOrderUpdateAsync(sessionId, reply.Result.OrderId, "cancelled_by_staff", ct);
                 await PublishStaffOrderCancellationAsync(sessionId, reply.Result.OrderId, "cancelled_by_staff", includeKitchen: true, ct);
+            }
+
+            return Result(Map(reply.Result), reply.Created ? 201 : 200);
+        }, ct);
+    }
+
+    [HttpPost("staff-return")]
+    [RequireBearerToken]
+    public Task<IActionResult> ReturnByStaff(Guid sessionId, CreateCancellationRequestDTO body,
+        [FromHeader(Name = "Idempotency-Key")] Guid key, CancellationToken ct)
+    {
+        return Execute(async () =>
+        {
+            var reply = await client.ReturnByStaffAsync(new CancellationWriteRequest
+            {
+                Access = Access(sessionId),
+                IdempotencyKey = key.ToString(),
+                OrderItemId = body.OrderItemId.ToString(),
+                Quantity = body.Quantity,
+                Reason = body.Reason ?? ""
+            }, Options(ct));
+            if (reply.Created)
+            {
+                await PublishOrderUpdateAsync(sessionId, reply.Result.OrderId, "returned_by_staff", ct);
+                await PublishStaffOrderCancellationAsync(sessionId, reply.Result.OrderId, "returned_by_staff", includeKitchen: true, ct);
             }
 
             return Result(Map(reply.Result), reply.Created ? 201 : 200);
@@ -170,6 +206,12 @@ public sealed class CancellationRequestController(
             TableSessionId = sessionId,
             OrderId = parsedOrderId
         }, ct);
+        await staffRealtimePublisher.PublishCashierAsync(
+            restaurantId.Value.ToString(),
+            "billing",
+            action,
+            ct,
+            tableSessionId: sessionId);
     }
 
     private Task<IActionResult> List(OrderingAccess access, string? status, int page, int pageSize, CancellationToken ct)

@@ -128,6 +128,63 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
         }, ct);
     }
 
+    public async Task<(CancellationRequestDTO Result, bool Created)> ReturnByStaff(Guid sessionId, Guid id,
+        Guid itemId, int quantity, string reason, CancellationToken ct)
+    {
+        var actorId = await staffAccess.RequireReturnStaffAsync(sessionId, ct);
+        reason = ValidateReason(reason);
+        if (id == Guid.Empty || itemId == Guid.Empty || quantity < 1)
+        {
+            throw new OrderingException(400, "Cần Idempotency-Key dạng UUID, mã món và số lượng trả lại lớn hơn 0.");
+        }
+
+        return await transaction.ExecuteAsync(async () =>
+        {
+            await checkouts.LockSessionAsync(sessionId, ct);
+            var existing = await repository.GetByIdAsync(id, ct);
+            if (existing is not null)
+            {
+                if (existing.Source != "Return" || existing.OrderItem.Order.TableSessionRef != sessionId
+                    || existing.OrderItemId != itemId || existing.RequestedByRef != actorId
+                    || existing.Quantity != quantity || existing.Reason != reason)
+                {
+                    throw new OrderingException(409, "Idempotency-Key đã dùng cho thao tác khác.");
+                }
+
+                return (Map(existing), false);
+            }
+
+            await RequireUnfrozen(sessionId, ct);
+            var item = await FindItem(sessionId, itemId, ct);
+            if (await repository.HasPendingAsync(itemId, ct))
+            {
+                throw new OrderingException(409, "Món đang có yêu cầu hủy của khách. Vui lòng xử lý yêu cầu đó trước.");
+            }
+
+            RequireReturnable(item, quantity);
+            await staffAccess.RequireReturnStaffAsync(sessionId, ct);
+            ApplyReturn(item, quantity, actorId);
+            var now = clock.GetUtcNow().UtcDateTime;
+            var request = new CancellationRequest
+            {
+                CancellationRequestId = id,
+                OrderItemId = itemId,
+                OrderItem = item,
+                Quantity = quantity,
+                Reason = reason,
+                Source = "Return",
+                RequestedByRef = actorId,
+                DecidedByRef = actorId,
+                Status = "Approved",
+                RequestedAt = now,
+                DecidedAt = now,
+                DecisionReason = reason
+            };
+            repository.Create(request);
+            return (Map(request), true);
+        }, ct);
+    }
+
     public async Task<CancellationRequestDTO> GetById(Guid sessionId, Guid id, string guestToken, CancellationToken ct)
     {
         await RequireRead(sessionId, guestToken, ct);
@@ -273,6 +330,94 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
         }
     }
 
+    private void ApplyReturn(OrderItem item, int quantity, Guid actorId)
+    {
+        var remaining = quantity;
+        var now = clock.GetUtcNow().UtcDateTime;
+        var orderedTasks = item.KitchenTasks
+            .Where(task => task.Status != "Cancelled" && task.Quantity > 0)
+            .OrderBy(task => task.Status switch
+            {
+                "Pending" => 0,
+                "Hold" => 1,
+                "Cooking" => 2,
+                "Ready" => 3,
+                "Served" => 4,
+                _ => 5
+            })
+            .ThenByDescending(task => task.BatchNumber)
+            .ThenBy(task => task.KitchenTaskId);
+
+        foreach (var task in orderedTasks)
+        {
+            if (remaining == 0)
+            {
+                break;
+            }
+
+            var reduction = Math.Min(remaining, task.Quantity);
+            var from = task.Status;
+            if (reduction == task.Quantity)
+            {
+                task.Status = "Cancelled";
+                if (task.CookingCostSnapshot.HasValue)
+                {
+                    task.CookingCostSnapshot = 0m;
+                }
+            }
+            else
+            {
+                if (task.CookingCostSnapshot.HasValue && task.Quantity > 0)
+                {
+                    task.CookingCostSnapshot = decimal.Round(
+                        task.CookingCostSnapshot.Value * (task.Quantity - reduction) / task.Quantity,
+                        2,
+                        MidpointRounding.AwayFromZero);
+                }
+
+                task.Quantity -= reduction;
+            }
+
+            task.Events.Add(new Event
+            {
+                EventId = Guid.NewGuid(),
+                KitchenTaskId = task.KitchenTaskId,
+                FromStatus = from,
+                ToStatus = task.Status,
+                ActorUserRef = actorId,
+                OccurredAt = now
+            });
+            remaining -= reduction;
+        }
+
+        item.CancelledQuantity += quantity;
+        if (item.CancelledQuantity == item.Quantity)
+        {
+            item.Status = "Cancelled";
+        }
+
+        if (item.Order.OrderItems.All(line => line.Status == "Cancelled"))
+        {
+            item.Order.Status = "Cancelled";
+        }
+        else if (item.Order.Status != "PendingConfirmation")
+        {
+            var active = item.Order.OrderItems.Where(line => line.Status != "Cancelled").ToArray();
+            if (active.All(line => line.Status == "Served"))
+            {
+                item.Order.Status = "Served";
+            }
+            else if (active.All(line => line.Status is "Ready" or "Served"))
+            {
+                item.Order.Status = "Ready";
+            }
+            else
+            {
+                item.Order.Status = "Confirmed";
+            }
+        }
+    }
+
     private async Task RequireRead(Guid sessionId, string guestToken, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(guestToken))
@@ -328,6 +473,16 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
         }
     }
 
+    private static void RequireReturnable(OrderItem item, int quantity)
+    {
+        if (item.Order.Status is not ("PendingConfirmation" or "Confirmed" or "Ready" or "Served")
+            || item.Status == "Cancelled"
+            || quantity > item.Quantity - item.CancelledQuantity)
+        {
+            throw new OrderingException(409, "Số lượng trả lại vượt quá phần còn lại hoặc món đã hủy trước đó.");
+        }
+    }
+
     private static string ValidateReason(string? reason)
     {
         var text = reason?.Trim();
@@ -344,6 +499,7 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
         return new CancellationRequestDTO
         {
             CancellationRequestId = request.CancellationRequestId,
+            RestaurantId = request.OrderItem.Order.RestaurantRef ?? Guid.Empty,
             TableSessionId = request.OrderItem.Order.TableSessionRef!.Value,
             OrderId = request.OrderItem.OrderId,
             OrderNumber = request.OrderItem.Order.OrderNumber,
