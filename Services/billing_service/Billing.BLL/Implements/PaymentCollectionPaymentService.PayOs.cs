@@ -169,9 +169,11 @@ public sealed partial class PaymentCollectionPaymentService
 
         collections.ResetTracking();
         List<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)> settledLoyalty = [];
+        List<Bill> paidBills = [];
         var result = await work.ExecuteInTransactionAsync(async () =>
         {
             settledLoyalty = [];
+            paidBills = [];
             var value = await Lock(restaurantId, id, ct);
             var attempt = value.Attempts.Single(item => item.PaymentCollectionAttemptId == attemptId);
             if (attempt.Status == "Paid" || attempt.Status == "ReviewRequired")
@@ -287,10 +289,12 @@ public sealed partial class PaymentCollectionPaymentService
             }
 
             settledLoyalty = await Settle(value, attempt, locked, ct);
+            paidBills = locked.Values.Where(b => b.Status == "Paid" && b.PaidAt.HasValue).ToList();
             return PaymentCollectionService.Map(value);
         }, ct);
 
         await AwardLoyaltyAsync(settledLoyalty, ct);
+        await ClosePaidSessionsAsync(paidBills, ct);
         return result;
     }
 }
