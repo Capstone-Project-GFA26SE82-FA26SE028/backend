@@ -44,6 +44,7 @@ service GuestAccessGrpc {
 
 service BillingSessionGrpc {
   rpc GetById(BillingSessionRequest) returns (BillingSessionReply);
+  rpc GetForBilling(BillingSessionRequest) returns (BillingSessionReply);
   rpc GetDisplays(BillingSessionDisplayRequest) returns (BillingSessionDisplayReply);
 }
 message BillingSessionRequest { string table_session_id = 1; }

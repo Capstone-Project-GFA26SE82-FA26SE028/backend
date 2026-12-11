@@ -54,7 +54,7 @@ public sealed class BillingOrderService(
             throw new OrderingException(400, "Mã phiên bàn không hợp lệ hoặc bị trống.");
         }
 
-        var (restaurantId, customerRef) = await sessions.GetSessionInfoAsync(sessionId, ct);
+        var (restaurantId, customerRef) = await sessions.GetSessionInfoForBillingAsync(sessionId, ct);
         var snapshot = await GetForRestaurant(sessionId, restaurantId, jointBillId, ct);
         snapshot.CustomerRef = customerRef;
         return snapshot;
