@@ -81,7 +81,7 @@ public sealed class OrderController(
 
                 if (string.Equals(reply.Result.Status, "Confirmed", StringComparison.OrdinalIgnoreCase))
                 {
-                    await PublishKitchenUpdateAsync(reply.Result.RestaurantId, reply.Result.OrderId, "order_created", ct);
+                    await PublishKitchenUpdateAsync(reply.Result.RestaurantId, reply.Result.OrderId, "order_created", ct, reply.Result.KitchenStationIds);
                 }
 
                 await PublishWaiterOrderUpdateAsync(reply.Result.RestaurantId, sessionId, reply.Result.OrderId, "order_created", ct);
@@ -134,7 +134,7 @@ public sealed class OrderController(
                 OrderId = id,
                 Action = "confirmed"
             }, ct);
-            await PublishKitchenUpdateAsync(reply.RestaurantId, id.ToString(), "order_confirmed", ct);
+            await PublishKitchenUpdateAsync(reply.RestaurantId, id.ToString(), "order_confirmed", ct, reply.KitchenStationIds);
             await PublishWaiterOrderUpdateAsync(reply.RestaurantId, sessionId, id.ToString(), "order_confirmed", ct);
             return Result(OrderingMapping.Map(reply));
         }, ct);
@@ -171,17 +171,29 @@ public sealed class OrderController(
         }, ct);
     }
 
-    private Task PublishKitchenUpdateAsync(string? restaurantId, string? orderId, string action, CancellationToken ct)
+    private Task PublishKitchenUpdateAsync(
+        string? restaurantId,
+        string? orderId,
+        string action,
+        CancellationToken ct,
+        IEnumerable<string>? stationIds = null)
     {
         if (!Guid.TryParse(restaurantId, out var parsedRestaurantId) || parsedRestaurantId == Guid.Empty)
         {
             return Task.CompletedTask;
         }
 
+        var parsedStations = stationIds?
+            .Select(value => Guid.TryParse(value, out var parsed) ? parsed : Guid.Empty)
+            .Where(value => value != Guid.Empty)
+            .Distinct()
+            .ToArray();
+
         return kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
         {
             RestaurantId = parsedRestaurantId,
             OrderId = Guid.TryParse(orderId, out var parsedOrderId) ? parsedOrderId : null,
+            KitchenStationIds = parsedStations is { Length: > 0 } ? parsedStations : null,
             Action = action
         }, ct);
     }

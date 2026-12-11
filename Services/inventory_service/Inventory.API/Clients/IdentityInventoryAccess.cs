@@ -38,14 +38,18 @@ public sealed class IdentityInventoryAccess(UserGrpc.UserGrpcClient client, IHtt
             "Issue" => "IssuerRoleIds",
             "Read" => "ReaderRoleIds",
             "Cooking" => "CookingRoleIds",
+            "UnusedReturn" => "UnusedReturnRoleIds",
             _ => throw new InventoryException(403, "Quyền kho không xác định.")
         };
         var configured = configuration.GetSection($"InventoryAccess:{section}").Get<string[]>();
         var allowed = configured is not null && configured.Length > 0
             ? configured
-            : operation is "Cooking" or "Read"
-                ? ["kitchen", "manager", "admin", "inventory"]
-                : [];
+            : operation switch
+            {
+                "Cooking" or "Read" => ["kitchen", "manager", "admin", "inventory"],
+                "UnusedReturn" => ["cashier", "manager", "kitchen", "admin"],
+                _ => []
+            };
         if (!allowed.Contains(reply.Result.RoleId, StringComparer.Ordinal))
         {
             throw new InventoryException(403, "Bạn không có quyền thực hiện thao tác kho này.");

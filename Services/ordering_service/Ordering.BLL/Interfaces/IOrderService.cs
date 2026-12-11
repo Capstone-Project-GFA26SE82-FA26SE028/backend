@@ -30,9 +30,23 @@ public interface IOrderService
 
     Task ReconcileTakeaway(CancellationToken ct);
 
+    Task<IReadOnlyList<TakeawayRealtimeUpdateDTO>> ReconcileTakeawayWithUpdates(CancellationToken ct);
+
+    Task<IReadOnlyList<TakeawayRealtimeUpdateDTO>> ReconcileTakeawayDeliveries(CancellationToken ct, DateTime? staleBefore = null);
+
     Task<RefundAccountDTO> GetRefundAccount(Guid restaurantId, Guid id, CancellationToken ct);
     Task<RefundAccountDTO> SaveRefundAccount(Guid restaurantId, Guid id, RefundAccountDTO request, CancellationToken ct);
     Task<OrderDTO> VerifyTakeawayRefund(Guid restaurantId, Guid id, byte[] receiptImage, string? reference, CancellationToken ct);
+
+    Task<TakeawayDeliveryQuoteDTO> QuoteTakeawayDelivery(Guid restaurantId, TakeawayDeliveryQuoteRequestDTO request, CancellationToken ct);
+
+    Task<OrderDTO> DispatchTakeawayDelivery(Guid restaurantId, Guid id, string version, CancellationToken ct);
+
+    Task<OrderDTO> SyncTakeawayDelivery(Guid restaurantId, Guid id, CancellationToken ct);
+
+    Task<OrderDTO> CancelTakeawayDelivery(Guid restaurantId, Guid id, string version, CancellationToken ct);
+
+    Task<LalamoveWebhookResultDTO> ProcessLalamoveWebhook(string rawBody, string requestPath, CancellationToken ct);
 
     Task<OrderDTO> ServeItem(Guid sessionId, Guid id, Guid orderItemId, string? version, CancellationToken ct);
 

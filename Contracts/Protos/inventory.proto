@@ -141,6 +141,8 @@ service StockIssueGrpc {
   rpc Create (StockIssueWriteRequest) returns (StockIssueInfo);
   rpc GetById (InventoryIdRequest) returns (StockIssueInfo);
   rpc DeductForCooking (CookingDeductionRequest) returns (CookingDeductionReply);
+  rpc RestockForReturn (ReturnRestockRequest) returns (ReturnRestockReply);
+  rpc ReverseReturn (ReturnReversalRequest) returns (ReturnReversalReply);
 }
 message StockCostBasisRequest { repeated string ingredient_ids = 1; }
 message StockCostBasisReply { repeated StockCostBasisInfo items = 1; }
@@ -225,4 +227,39 @@ message CookingDeductionReply {
 message CookingTaskCost {
   string task_id = 1;
   string cost = 2;
+}
+
+message ReturnRestockItem {
+  string task_id = 1;
+  string order_item_id = 2;
+  string dish_name = 3;
+  int32 original_task_quantity = 4;
+  int32 return_quantity = 5;
+}
+
+message ReturnRestockRequest {
+  string return_event_id = 1;
+  repeated ReturnRestockItem items = 2;
+}
+
+message ReturnRestockReply {
+  bool is_success = 1;
+  int32 status_code = 2;
+  string message = 3;
+  bool restocked = 4;
+  string stock_issue_id = 5;
+  repeated MovementInfo movements = 6;
+}
+
+message ReturnReversalRequest {
+  string return_event_id = 1;
+}
+
+message ReturnReversalReply {
+  bool is_success = 1;
+  int32 status_code = 2;
+  string message = 3;
+  bool reversed = 4;
+  string stock_issue_id = 5;
+  repeated MovementInfo movements = 6;
 }

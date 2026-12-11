@@ -21,6 +21,16 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
                 && onlineRestaurants.Contains(task.OrderItem.Order.RestaurantRef.Value)));
     }
 
+    public Task<List<Guid>> GetAssignedStationIdsAsync(Guid userId, CancellationToken ct)
+    {
+        return db.KitchenAssignments
+            .AsNoTracking()
+            .Where(assignment => assignment.UserRef == userId)
+            .Select(assignment => assignment.KitchenStationId)
+            .Distinct()
+            .ToListAsync(ct);
+    }
+
     public Task<List<Guid>> GetSessionIdsAsync(IEnumerable<Guid> ids, CancellationToken ct)
     {
         return ScopedTasks().AsNoTracking().Where(task => ids.Contains(task.KitchenTaskId)
@@ -58,9 +68,16 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
         string? status,
         Guid? orderId,
         Guid? sessionId,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyCollection<Guid>? allowedStationIds = null)
     {
         var query = ScopedTasks().AsNoTracking();
+
+        if (allowedStationIds is not null)
+        {
+            var allowed = allowedStationIds.ToArray();
+            query = query.Where(t => allowed.Contains(t.KitchenStationId));
+        }
 
         if (stationId.HasValue && stationId.Value != Guid.Empty)
         {
@@ -134,15 +151,27 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
                 .ThenInclude(i => i.OrderItemOptions)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.Order)
+                    .ThenInclude(o => o.OrderDelivery)
+            .Include(t => t.OrderItem)
+                .ThenInclude(i => i.Order)
                     .ThenInclude(o => o.OrderItems)
+                        .ThenInclude(i => i.KitchenTasks)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.KitchenTaskId == id, ct);
     }
 
     public async Task<(int Pending, int Cooking, int Ready, double AvgCookingMinutes)> GetSummaryAsync(
         Guid? stationId,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyCollection<Guid>? allowedStationIds = null)
     {
         var query = ScopedTasks().AsNoTracking();
+
+        if (allowedStationIds is not null)
+        {
+            var allowed = allowedStationIds.ToArray();
+            query = query.Where(t => allowed.Contains(t.KitchenStationId));
+        }
 
         if (stationId.HasValue && stationId.Value != Guid.Empty)
         {
@@ -167,10 +196,19 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
         return (pending, cooking, ready, Math.Round(avgMinutes, 1));
     }
 
-    public Task<List<KitchenTask>> GetPendingForBatchesAsync(Guid? stationId, CancellationToken ct)
+    public Task<List<KitchenTask>> GetPendingForBatchesAsync(
+        Guid? stationId,
+        CancellationToken ct,
+        IReadOnlyCollection<Guid>? allowedStationIds = null)
     {
         var query = ScopedTasks().AsNoTracking()
             .Where(t => t.Status == "Pending" && t.OrderItem.Status != "Served");
+
+        if (allowedStationIds is not null)
+        {
+            var allowed = allowedStationIds.ToArray();
+            query = query.Where(t => allowed.Contains(t.KitchenStationId));
+        }
 
         if (stationId.HasValue && stationId.Value != Guid.Empty)
         {
@@ -181,6 +219,8 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
             .Include(t => t.KitchenStation)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.Order)
+            .Include(t => t.OrderItem)
+                .ThenInclude(i => i.OrderItemOptions)
             .OrderByDescending(t => t.Priority)
             .ThenBy(t => t.QueuedAt)
             .ToListAsync(ct);
@@ -193,7 +233,12 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
             .Include(t => t.Events)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.Order)
+                    .ThenInclude(o => o.OrderDelivery)
+            .Include(t => t.OrderItem)
+                .ThenInclude(i => i.Order)
                     .ThenInclude(o => o.OrderItems)
+                        .ThenInclude(i => i.KitchenTasks)
+            .AsSplitQuery()
             .Where(t => idList.Contains(t.KitchenTaskId))
             .ToListAsync(ct);
     }

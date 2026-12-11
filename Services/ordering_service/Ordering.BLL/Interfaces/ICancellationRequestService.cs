@@ -7,6 +7,7 @@ public interface ICancellationRequestService
 {
     Task<(CancellationRequestDTO Result, bool Created)> Create(Guid sessionId, Guid id, Guid itemId, int quantity, string reason, string guestToken, CancellationToken ct);
     Task<(CancellationRequestDTO Result, bool Created)> CancelByStaff(Guid sessionId, Guid id, Guid itemId, int quantity, string reason, CancellationToken ct);
+    Task<(CancellationRequestDTO Result, bool Created)> ReturnByStaff(Guid sessionId, Guid id, Guid itemId, int quantity, string reason, CancellationToken ct);
     Task<CancellationRequestDTO> GetById(Guid sessionId, Guid id, string guestToken, CancellationToken ct);
     Task<PagedResult<CancellationRequestDTO>> GetAll(Guid? sessionId, string? status, int page, int pageSize, string guestToken, CancellationToken ct);
     Task<PagedResult<CancellationRequestDTO>> GetAllForStaffActivity(int page, int pageSize, CancellationToken ct);

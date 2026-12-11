@@ -86,7 +86,7 @@ public sealed class CashierBoardRepositorySqlTests : IAsyncLifetime
     }
 
     [BillingSqlServerFact]
-    public async Task IncomingCardsMergeRoutedLegacyBillAndKeepMissingBillAmountsNull()
+    public async Task IncomingCardsKeepUnpaidPartialPaymentBillsAndMergeRoutedLegacyBill()
     {
         await using var db = Context();
         var restaurantId = Guid.NewGuid();
@@ -96,9 +96,14 @@ public sealed class CashierBoardRepositorySqlTests : IAsyncLifetime
             RestaurantId = restaurantId,
             Code = "DEFAULT"
         };
+        var shift = Shift(register, closed: false);
+        db.CashShifts.Add(shift);
         var bill = Bill(restaurantId, paid: false, lines: 2);
+        var partialPayment = Payment(bill, shift, "Paid");
+        partialPayment.Amount = 25;
         db.Bills.Add(bill);
         db.Bills.Add(Bill(restaurantId, paid: true));
+        db.Payments.Add(partialPayment);
         var routed = Checkout(register, bill.BillLines.First().TableSessionRef);
         var unbilled = Checkout(register, Guid.NewGuid());
         db.BillCheckouts.AddRange(routed, unbilled);

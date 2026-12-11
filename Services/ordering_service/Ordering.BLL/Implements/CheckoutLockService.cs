@@ -132,6 +132,32 @@ public sealed class CheckoutLockService(ICheckoutLockRepository locks, IOrderRep
                     new CheckoutHashOption(option.OptionRef, option.Quantity, option.ExtraPriceSnapshot)).ToArray())));
     }
 
+    internal static string HashWithCommittedReturns(IEnumerable<Order> orders, IReadOnlyDictionary<Guid, int> committedReturns)
+    {
+        var items = orders.Where(order => order.Status is "Confirmed" or "Ready" or "Served" or "Cancelled")
+            .SelectMany(order => order.OrderItems).ToArray();
+        if (items.Any(item => item.CancelledQuantity < 0 || item.CancelledQuantity > item.Quantity))
+        {
+            throw new OrderingException(409, "Món ăn có số lượng hủy không hợp lệ.");
+        }
+
+        return CheckoutHash.Compute(items
+            .Where(item => item.Status != "Cancelled" || committedReturns.ContainsKey(item.OrderItemId))
+            .Select(item => new
+            {
+                Item = item,
+                Qty = item.Quantity - item.CancelledQuantity + committedReturns.GetValueOrDefault(item.OrderItemId)
+            })
+            .Where(entry => entry.Qty > 0)
+            .Select(entry => new CheckoutHashLine(
+                entry.Item.OrderItemId,
+                entry.Item.ItemRef,
+                entry.Qty,
+                entry.Item.UnitPriceSnapshot,
+                entry.Item.OrderItemOptions.Select(option =>
+                    new CheckoutHashOption(option.OptionRef, option.Quantity, option.ExtraPriceSnapshot)).ToArray())));
+    }
+
     private static CheckoutLockDTO Map(CheckoutLock value)
     {
         return new CheckoutLockDTO

@@ -106,6 +106,10 @@ public sealed class MyTakeawayOrderController(OrderGrpc.OrderGrpcClient ordering
             Status = order.Status,
             PaymentStatus = string.IsNullOrEmpty(order.PaymentStatus) ? null : order.PaymentStatus,
             TotalAmount = decimal.Parse(order.TotalAmount, CultureInfo.InvariantCulture),
+            FulfillmentType = string.IsNullOrEmpty(order.FulfillmentType) ? "Pickup" : order.FulfillmentType,
+            DeliveryFee = string.IsNullOrEmpty(order.DeliveryFee) ? 0m : decimal.Parse(order.DeliveryFee, CultureInfo.InvariantCulture),
+            DeliveryStatus = order.Delivery?.Status,
+            DeliveryShareLink = order.Delivery is { HasShareLink: true } ? order.Delivery.ShareLink : null,
             Items = order.Items.Select(item =>
             {
                 var result = OrderingMapping.MapOrderLine<MyTakeawayOrderItemDTO>(item);

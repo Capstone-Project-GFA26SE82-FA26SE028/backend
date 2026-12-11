@@ -18,5 +18,9 @@ public sealed class BillSourceLineDTO
     public Guid? ComboGroupId { get; set; }
     public int Quantity { get; set; }
     public decimal? CogsSnapshot { get; set; }
+    public bool IsReturnable { get; set; }
+    public int PendingCancellationQuantity { get; set; }
+    public int CommittedReturnQuantity { get; set; }
+    public int ReturnedQuantity { get; set; }
     public BillItemSnapshot Item { get; set; } = new();
 }

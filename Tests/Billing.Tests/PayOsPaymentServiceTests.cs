@@ -395,6 +395,7 @@ public sealed class PayOsPaymentServiceTests
         public bool IsConfigured => true;
         public bool Offline { get; set; }
         public bool CancelTimeout { get; set; }
+        public bool OmitLinkDetailsOnGet { get; set; }
         public int CreateCalls { get; private set; }
         public int CancelCalls { get; private set; }
         public PayOsProviderResult? Value { get; set; }
@@ -428,7 +429,13 @@ public sealed class PayOsPaymentServiceTests
                 throw new PayOsClientException("OutcomeUnknown");
             }
 
-            return Task.FromResult(Value);
+            return Task.FromResult(OmitLinkDetailsOnGet
+                ? Value with
+                {
+                    CheckoutUrl = null,
+                    QrCode = null
+                }
+                : Value);
         }
 
         public Task<PayOsProviderResult> CancelAsync(long orderCode, string reason, CancellationToken ct)

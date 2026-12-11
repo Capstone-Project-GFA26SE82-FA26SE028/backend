@@ -13,7 +13,8 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [Route("api/restaurant-registrations")]
 public sealed class RestaurantRegistrationController(
     RestaurantRegistrationGrpc.RestaurantRegistrationGrpcClient client,
-    IPlatformRealtimePublisher? platformRealtimePublisher = null)
+    IPlatformRealtimePublisher? platformRealtimePublisher = null,
+    IMenuRealtimePublisher? menuRealtimePublisher = null)
     : ManagementControllerBase
 {
     [HttpPost]
@@ -50,6 +51,8 @@ public sealed class RestaurantRegistrationController(
                     Hotline = form.Hotline,
                     TaxCode = form.TaxCode,
                     TimeZone = form.TimeZone,
+                    Latitude = form.Latitude,
+                    Longitude = form.Longitude,
                     OpeningHours = form.OpeningHours
                 }),
                 BusinessCertificateImage = await ByteString.FromStreamAsync(business, ct),
@@ -133,14 +136,20 @@ public sealed class RestaurantRegistrationController(
             {
                 Id = id.ToString()
             }, Options(ct));
+            Guid? approvedRestaurantId = result.HasRestaurantId && Guid.TryParse(result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null;
             if (platformRealtimePublisher is not null)
             {
                 await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
                 {
                     Scope = "registrations",
                     Action = "registration_approved",
-                    RestaurantId = result.HasRestaurantId && Guid.TryParse(result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null
+                    RestaurantId = approvedRestaurantId
                 }, ct);
+            }
+
+            if (menuRealtimePublisher is not null && approvedRestaurantId.HasValue)
+            {
+                await menuRealtimePublisher.PublishRestaurantsChangedAsync(approvedRestaurantId, "restaurant_created", ct);
             }
 
             return Receipt(result);

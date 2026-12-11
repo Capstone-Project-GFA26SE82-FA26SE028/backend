@@ -3,6 +3,15 @@ using System.Text.Json.Serialization;
 namespace Billing.Common.DTOs;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class JointBillReturnItem
+{
+    public Guid OrderItemId { get; set; }
+    public int Quantity { get; set; }
+    public string? Kind { get; set; }
+    public string? Reason { get; set; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class JointBillRequest
 {
     public Guid PrimarySessionId { get; set; }
@@ -12,6 +21,7 @@ public sealed class JointBillRequest
     public bool ConfirmLoyaltyCustomer { get; set; }
     public string? VoucherCode { get; set; }
     public string? PreviewToken { get; set; }
+    public List<JointBillReturnItem> Returns { get; set; } = [];
 }
 
 public sealed class JointBillPreview
@@ -47,8 +57,10 @@ public sealed class JointBillResult
     public Guid? CheckoutId { get; set; }
     public Guid? BillId { get; set; }
     public string Status { get; set; } = "Preview";
+    public string ReturnStatus { get; set; } = "None";
     public JointBillPreview Preview { get; set; } = new();
     public bool CanCreate { get; set; }
+    public bool CanEditReturns { get; set; }
     public bool CanPrint { get; set; }
     public bool CanPay { get; set; }
     public bool CanRecall { get; set; }
@@ -61,6 +73,7 @@ public sealed class JointBillPlan
     public JointBillPreview Preview { get; set; } = new();
     public List<BillSourceDTO> Sources { get; set; } = [];
     public Dictionary<Guid, string> Hashes { get; set; } = [];
+    public Dictionary<Guid, string> PostReturnHashes { get; set; } = [];
     public Guid? VoucherId { get; set; }
     public decimal VoucherAmount { get; set; }
 }
@@ -75,6 +88,9 @@ public sealed class JointBillPreviewLine
     public string OrderStatus { get; set; } = string.Empty;
     public BillItemSnapshot Item { get; set; } = new();
     public int Quantity { get; set; }
+    public int ReturnedQuantity { get; set; }
+    public int BillableQuantity { get; set; }
+    public int MaxReturnQuantity { get; set; }
     public decimal UnitPrice { get; set; }
     public decimal? BillableLineTotal { get; set; }
     public bool IsBillable { get; set; }

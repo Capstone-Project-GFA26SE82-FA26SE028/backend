@@ -7,7 +7,7 @@ public sealed partial class RestaurantService
 {
     public async Task<string> UploadLogo(Guid id, byte[] image, CancellationToken ct)
     {
-        await RequireLogoAccess(id, false, ct);
+        await RequireRestaurantAccess(id, false, ct);
         if (id == Guid.Empty)
         {
             throw new ManagementException(400, "ID nhà hàng không hợp lệ.");
@@ -38,7 +38,7 @@ public sealed partial class RestaurantService
             throw new ManagementException(error.StatusCode, error.Message);
         }
 
-        await RequireLogoAccess(id, true, ct);
+        await RequireRestaurantAccess(id, true, ct);
         return await transaction.ExecuteAsync(async () =>
         {
             var item = await repository.LockAsync(id, ct)
@@ -48,7 +48,7 @@ public sealed partial class RestaurantService
         }, ct);
     }
 
-    private async Task RequireLogoAccess(Guid restaurantId, bool revalidate, CancellationToken ct)
+    private async Task RequireRestaurantAccess(Guid restaurantId, bool revalidate, CancellationToken ct)
     {
         try
         {
@@ -89,7 +89,7 @@ public sealed partial class RestaurantService
             || (actor.RestaurantId.HasValue && actor.RestaurantId.Value != restaurantId)
             || !await restaurantStaff.IsActiveAsync(restaurantId, actor.UserId, ct))
         {
-            throw new ManagementException(403, "Chỉ quản trị viên nền tảng hoặc chủ nhà hàng được phân công mới có quyền đổi ảnh đại diện nhà hàng.");
+            throw new ManagementException(403, "Chỉ quản trị viên nền tảng hoặc chủ nhà hàng được phân công mới có quyền quản lý thông tin nhà hàng.");
         }
     }
 

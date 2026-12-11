@@ -41,8 +41,7 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
         Guid cashRegisterId, CancellationToken ct)
     {
         var unpaid = db.Bills.AsNoTracking().Where(bill => bill.RestaurantId == restaurantId
-            && bill.PrimarySessionRef == null && bill.Status == "Unpaid" && bill.PaidAt == null
-            && !bill.Payments.Any(payment => payment.Status == "Paid" || payment.PaidAt != null));
+            && bill.PrimarySessionRef == null && bill.Status == "Unpaid" && bill.PaidAt == null);
         var active = db.BillCheckouts.AsNoTracking().Where(checkout => checkout.ReleasedAt == null
             && checkout.Status != "Paid" && checkout.Status != "ReleasePending");
         var routed = active.Where(checkout => checkout.CashRegisterId == cashRegisterId
@@ -182,5 +181,26 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
     public void Add(BillCheckout value)
     {
         db.BillCheckouts.Add(value);
+    }
+
+    public async Task ReleaseBareSubmittedAsync(Guid sessionId, Guid cashRegisterId, DateTime releasedAt, CancellationToken ct)
+    {
+        var submitted = await db.BillCheckouts
+            .Where(value => value.TableSessionRef == sessionId && value.ReleasedAt == null
+                && value.Status == "Submitted" && value.JointBillId == null && value.BillId == null && value.PreparedAt == null)
+            .SingleOrDefaultAsync(ct);
+        if (submitted is null)
+        {
+            return;
+        }
+
+        if (submitted.CashRegisterId.HasValue && submitted.CashRegisterId.Value != cashRegisterId)
+        {
+            throw new Billing.Common.Exceptions.BillingException(409, "Phiên đã thuộc quầy thu ngân khác.", "SessionReserved");
+        }
+
+        submitted.Status = "Released";
+        submitted.ReleasedAt = releasedAt;
+        await db.SaveChangesAsync(ct);
     }
 }

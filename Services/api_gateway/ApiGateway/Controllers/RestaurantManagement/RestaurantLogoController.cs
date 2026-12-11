@@ -13,7 +13,9 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [RequireBearerToken]
 public sealed class RestaurantLogoController(
     RestaurantGrpc.RestaurantGrpcClient client,
-    IPlatformRealtimePublisher? platformRealtimePublisher = null) : ManagementControllerBase
+    IPlatformRealtimePublisher? platformRealtimePublisher = null,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IMenuRealtimePublisher? menuRealtimePublisher = null) : ManagementControllerBase
 {
     [HttpPost]
     [Consumes("multipart/form-data")]
@@ -42,6 +44,12 @@ public sealed class RestaurantLogoController(
                     Action = "restaurant_logo_updated",
                     RestaurantId = id
                 }, ct);
+            }
+
+            await staffRealtimePublisher.PublishCashierAsync(id.ToString(), "restaurant", "restaurant_logo_updated", ct);
+            if (menuRealtimePublisher is not null)
+            {
+                await menuRealtimePublisher.PublishRestaurantsChangedAsync(id, "restaurant_logo_updated", ct);
             }
 
             return new

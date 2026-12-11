@@ -20,7 +20,8 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
     ITaxFeePolicyRepository policies, IVoucherRepository vouchers, IUnitOfWork work,
     IBillingAccess access, IBillSourceClient source, IBillingSessionDisplayClient displays,
     ICustomerLoyaltyClient customers, IJointCheckoutSourceClient ordering, IPayOsPaymentService payOs,
-    IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock) : IJointBillService
+    IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock,
+    IPaymentCollectionRepository? collections = null) : IJointBillService
 {
     public async Task<JointBillResult> Preview(Guid restaurantId, JointBillRequest request, CancellationToken ct)
     {
@@ -28,6 +29,9 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
         return new JointBillResult
         {
             Preview = plan.Preview,
+            Status = "Preview",
+            ReturnStatus = (plan.Request.Returns?.Count ?? 0) > 0 ? "Draft" : "None",
+            CanEditReturns = true,
             CanCreate = plan.Preview.PendingOrderCount == 0 && plan.Preview.Bill.Items.Count > 0
                 && !plan.Preview.RequiresCustomerConfirmation,
             Code = plan.Preview.PendingOrderCount > 0 ? "PendingOrders"
@@ -44,6 +48,16 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             throw new BillingException(400, "Cần Idempotency-Key UUID và previewToken từ lần xem tạm tính.");
         }
 
+        var normalizedReturns = (request.Returns ?? [])
+            .OrderBy(item => item.OrderItemId)
+            .Select(item => new
+            {
+                item.OrderItemId,
+                item.Quantity,
+                Reason = item.Reason?.Trim() ?? string.Empty
+            })
+            .ToArray();
+
         var requestHash = Hash(new
         {
             restaurantId,
@@ -53,7 +67,8 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             request.PhoneNumber,
             request.ConfirmLoyaltyCustomer,
             VoucherCode = request.VoucherCode?.Trim().ToUpperInvariant(),
-            request.PreviewToken
+            request.PreviewToken,
+            Returns = normalizedReturns
         });
         var group = await work.ExecuteInTransactionAsync(async () =>
         {
@@ -124,6 +139,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             repository.Add(value);
             foreach (var sessionId in plan.Hashes.Keys.Order())
             {
+                await checkouts.ReleaseBareSubmittedAsync(sessionId, shift.CashRegisterId, value.CreatedAt, ct);
                 checkouts.Add(new BillCheckout
                 {
                     CheckoutId = CheckoutId(id, sessionId, request.PrimarySessionId),
@@ -131,7 +147,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                     TableSessionRef = sessionId,
                     CashRegisterId = shift.CashRegisterId,
                     Status = "JointPreparing",
-                    SourceHash = plan.Hashes[sessionId],
+                    SourceHash = plan.PostReturnHashes.GetValueOrDefault(sessionId) ?? plan.Hashes[sessionId],
                     CreatedAt = value.CreatedAt,
                     SubmittedAt = value.CreatedAt
                 });
@@ -141,12 +157,15 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
         }, IsolationLevel.Serializable, ct);
         if (group.Status == "PreviewChanged")
         {
+            var changedPlan = Plan(group);
             return new JointBillResult
             {
                 HttpStatus = 409,
                 Code = "PreviewChanged",
                 Status = "PreviewChanged",
-                Preview = Plan(group).Preview
+                ReturnStatus = (changedPlan.Request.Returns?.Count ?? 0) > 0 ? "Draft" : "None",
+                CanEditReturns = true,
+                Preview = changedPlan.Preview
             };
         }
 
@@ -154,7 +173,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
         {
             try
             {
-                await ordering.FreezeAsync(await Command(group, ct), ct);
+                await ordering.FreezeAsync(await Command(group, false, ct), ct);
                 await CompleteCreation(group, ct);
             }
             catch (BillingException error) when (error.Code == "PreviewChanged")
@@ -164,13 +183,14 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                 fresh.HttpStatus = 409;
                 fresh.Code = "PreviewChanged";
                 fresh.Status = "PreviewChanged";
+                fresh.CanEditReturns = true;
                 return fresh;
             }
         }
 
         if (group.Status == "Active")
         {
-            await ordering.BindAsync(await Command(group, ct), ct);
+            await ordering.BindAsync(await Command(group, true, ct), ct);
         }
 
         return await GetById(restaurantId, id, ct);
@@ -266,7 +286,8 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
     public async Task<JointBillResult> GetById(Guid restaurantId, Guid id, CancellationToken ct)
     {
         var group = await Find(restaurantId, id, ct);
-        var preview = Plan(group).Preview;
+        var plan = Plan(group);
+        var preview = plan.Preview;
         Bill? bill = null;
         if (group.BillId.HasValue)
         {
@@ -283,8 +304,24 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
         Enrich(preview);
         var unpaid = bill is { Status: "Unpaid", PaidAt: null };
         var pending = bill?.Payments.Any(PayOsPaymentRules.IsBlocking) == true;
+        var pendingHandover = bill?.Payments.Any(PayOsPaymentRules.IsPendingCashHandover) == true;
         var review = bill?.Payments.Any(value => PayOsPaymentRules.IsBlocking(value)
+            && !PayOsPaymentRules.IsPendingCashHandover(value)
             && value.Status is not ("Pending" or "Paid")) == true;
+        var reservedCollection = group.BillId.HasValue && collections is not null
+            && (await collections.GetAllocationsAsync([group.BillId.Value], ct)).Count > 0;
+        var hasReturns = (plan.Request.Returns?.Count ?? 0) > 0;
+        var returnStatus = !hasReturns
+            ? "None"
+            : group.Status switch
+            {
+                "Preparing" => "Pending",
+                "Active" => "Committed",
+                "Cancelling" => "ReversalPending",
+                "Cancelled" => "Voided",
+                _ => "Pending"
+            };
+
         return new JointBillResult
         {
             JointBillId = group.JointBillId,
@@ -292,12 +329,19 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             BillId = group.BillId,
             Status = bill?.Status == "Paid" ? "Paid" : group.Status == "Active"
                 ? (group.PrintedAt.HasValue ? "Printed" : "Prepared") : group.Status,
+            ReturnStatus = returnStatus,
             Preview = preview,
+            CanEditReturns = false,
             CanPrint = group.Status == "Active" && !review && (bill?.Status is "Unpaid" or "Paid"),
             CanPay = group.Status == "Active" && unpaid && group.PrintedAt.HasValue && !review,
-            CanRecall = group.Status == "Active" && unpaid && !review,
-            CanCancel = !review && (group.Status is "Preparing" or "Cancelling" || (group.Status == "Active" && unpaid)),
-            Code = review ? "PendingReconciliation" : pending ? "PaymentInProgress" : null
+            CanRecall = group.Status == "Active" && unpaid && !review && !pendingHandover && !reservedCollection,
+            CanCancel = !review && !pendingHandover && !reservedCollection
+                && (group.Status is "Preparing" or "Cancelling" || (group.Status == "Active" && unpaid)),
+            Code = review ? "PendingReconciliation"
+                : pendingHandover ? "PendingCashHandover"
+                : reservedCollection ? "CollectionReserved"
+                : pending ? "PaymentInProgress"
+                : null
         };
     }
 
@@ -305,19 +349,31 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
     {
         preview.Items = preview.Sessions.SelectMany(session => session.Items.Select(item => (Item: item, Billable: true))
             .Concat(session.PendingItems.Select(item => (Item: item, Billable: false)))
-            .Select(row => new JointBillPreviewLine
+            .Select(row =>
             {
-                TableSessionId = session.TableSessionId,
-                OriginalTableId = row.Item.OriginalTableId,
-                SourceTableCode = session.Tables.FirstOrDefault(table => table.TableId == row.Item.OriginalTableId)?.TableCode
-                    ?? string.Join(" + ", session.Tables.Select(table => table.TableCode)),
-                OrderItemId = row.Item.OrderItemId,
-                OrderStatus = row.Item.OrderStatus,
-                Item = row.Item.Item,
-                Quantity = row.Item.Quantity,
-                UnitPrice = BillService.UnitPrice(row.Item.Item),
-                BillableLineTotal = row.Billable ? BillService.UnitPrice(row.Item.Item) * row.Item.Quantity : null,
-                IsBillable = row.Billable
+                var returned = row.Billable ? row.Item.ReturnedQuantity : 0;
+                var billableQty = row.Billable ? Math.Max(0, row.Item.Quantity - returned) : 0;
+                var maxReturn = row.Billable && row.Item.IsReturnable
+                    ? Math.Max(0, row.Item.Quantity - row.Item.PendingCancellationQuantity)
+                    : 0;
+                var unitPrice = BillService.UnitPrice(row.Item.Item);
+                return new JointBillPreviewLine
+                {
+                    TableSessionId = session.TableSessionId,
+                    OriginalTableId = row.Item.OriginalTableId,
+                    SourceTableCode = session.Tables.FirstOrDefault(table => table.TableId == row.Item.OriginalTableId)?.TableCode
+                        ?? string.Join(" + ", session.Tables.Select(table => table.TableCode)),
+                    OrderItemId = row.Item.OrderItemId,
+                    OrderStatus = row.Item.OrderStatus,
+                    Item = row.Item.Item,
+                    Quantity = row.Item.Quantity,
+                    ReturnedQuantity = returned,
+                    BillableQuantity = billableQty,
+                    MaxReturnQuantity = maxReturn,
+                    UnitPrice = unitPrice,
+                    BillableLineTotal = row.Billable ? unitPrice * billableQty : null,
+                    IsBillable = row.Billable
+                };
             })).ToList();
         var order = preview.Sessions.Select((value, index) => (value.TableSessionId, index))
             .ToDictionary(value => value.TableSessionId, value => value.index);
@@ -402,9 +458,15 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             ?? throw new BillingException(409, "Bản chụp hóa đơn chung không hợp lệ.");
     }
 
-    private async Task<JointCheckoutCommand> Command(JointBill group, CancellationToken ct)
+    private Task<JointCheckoutCommand> Command(JointBill group, bool postReturn, CancellationToken ct)
+    {
+        return BuildCommandAsync(group, postReturn, ct);
+    }
+
+    private async Task<JointCheckoutCommand> BuildCommandAsync(JointBill group, bool postReturn, CancellationToken ct)
     {
         var plan = Plan(group);
+        var hashes = postReturn && plan.PostReturnHashes.Count > 0 ? plan.PostReturnHashes : plan.Hashes;
         return new JointCheckoutCommand
         {
             JointBillId = group.JointBillId,
@@ -412,7 +474,11 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             BillId = group.BillId,
             Members = (await repository.GetCheckoutsAsync(group.JointBillId, ct))
                 .Select(value => new JointCheckoutMember(value.TableSessionRef, value.CheckoutId,
-                    plan.Hashes[value.TableSessionRef])).ToList()
+                    hashes.GetValueOrDefault(value.TableSessionRef) ?? plan.Hashes[value.TableSessionRef])).ToList(),
+            Returns = (plan.Request.Returns ?? [])
+                .OrderBy(ret => ret.OrderItemId)
+                .Select(ret => new JointCheckoutReturnItem(ret.OrderItemId, ret.Quantity, ret.Reason?.Trim() ?? string.Empty))
+                .ToList()
         };
     }
 

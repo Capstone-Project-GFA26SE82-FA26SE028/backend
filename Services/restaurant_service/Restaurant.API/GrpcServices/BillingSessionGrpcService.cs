@@ -47,6 +47,22 @@ public sealed class BillingSessionGrpcService(IBillingSessionService service) : 
         }
 
         var result = await service.GetById(id, context.CancellationToken);
+        return ToReply(result);
+    }
+
+    public override async Task<BillingSessionReply> GetForBilling(BillingSessionRequest request, ServerCallContext context)
+    {
+        if (!Guid.TryParse(request.TableSessionId, out var id) || id == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã phiên bàn không hợp lệ hoặc bị trống."));
+        }
+
+        var result = await service.GetForBilling(id, context.CancellationToken);
+        return ToReply(result);
+    }
+
+    private static BillingSessionReply ToReply(Restaurant.Common.DTOs.BillingSessionDto result)
+    {
         var reply = new BillingSessionReply
         {
             TableSessionId = result.TableSessionId.ToString(),

@@ -195,6 +195,23 @@ public sealed partial class GatewayFlowTests
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         Assert.Equal(2, _logoImages.Calls);
 
+        var fetchedOwned = await Read<RestaurantDto>(await _http.GetAsync($"/api/restaurants/{owned.RestaurantId}"));
+        Assert.Equal(owned.RestaurantId, fetchedOwned.RestaurantId);
+
+        var updateBody = RestaurantBody();
+        updateBody.RestaurantName = "Owned Updated Name";
+        updateBody.Address = "25 Pho Hue, Hai Ba Trung, Ha Noi";
+        updateBody.Latitude = 21.015500m;
+        updateBody.Longitude = 105.851200m;
+        var updatedOwned = await Read<RestaurantDto>(await _http.PutAsJsonAsync($"/api/restaurants/{owned.RestaurantId}", updateBody));
+        Assert.Equal("Owned Updated Name", updatedOwned.RestaurantName);
+        Assert.Equal(21.015500m, updatedOwned.Latitude);
+        Assert.Equal(105.851200m, updatedOwned.Longitude);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.GetAsync($"/api/restaurants/{other.RestaurantId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.PutAsJsonAsync($"/api/restaurants/{other.RestaurantId}", updateBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.PostAsJsonAsync("/api/restaurants", updateBody)).StatusCode);
+
         using (var scope = _restaurant.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();

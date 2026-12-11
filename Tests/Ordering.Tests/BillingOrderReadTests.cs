@@ -88,6 +88,22 @@ public sealed class BillingOrderReadTests
     }
 
     [Fact]
+    public async Task BillingSnapshotUsesTheClosedSessionReadPath()
+    {
+        var session = new Session();
+        var restaurantId = Guid.NewGuid();
+        var customerRef = Guid.NewGuid();
+        session.BillingSessionInfo = (restaurantId, customerRef);
+        var result = await new BillingOrderService(new Orders(), session, new AllowOrderReportAccess())
+            .GetBySession(Guid.NewGuid(), default);
+
+        Assert.Equal(restaurantId, result.RestaurantId);
+        Assert.Equal(customerRef, result.CustomerRef);
+        Assert.Equal(1, session.BillingReads);
+        Assert.Equal(0, session.ActiveReads);
+    }
+
+    [Fact]
     public async Task MissingOriginalTableIsReportedWithoutSubstitutingCurrentTable()
     {
         var repository = new Orders();
@@ -143,9 +159,25 @@ public sealed class BillingOrderReadTests
 
     private sealed class Session : IBillingSessionClient
     {
+        public (Guid RestaurantId, Guid? CustomerRef) BillingSessionInfo { get; set; }
+        public int BillingReads { get; private set; }
+        public int ActiveReads { get; private set; }
+
         public Task<Guid> GetRestaurantIdAsync(Guid sessionId, CancellationToken ct)
         {
             return Task.FromResult(Guid.NewGuid());
+        }
+
+        public Task<(Guid RestaurantId, Guid? CustomerRef)> GetSessionInfoAsync(Guid sessionId, CancellationToken ct)
+        {
+            ActiveReads++;
+            return Task.FromResult(BillingSessionInfo);
+        }
+
+        public Task<(Guid RestaurantId, Guid? CustomerRef)> GetSessionInfoForBillingAsync(Guid sessionId, CancellationToken ct)
+        {
+            BillingReads++;
+            return Task.FromResult(BillingSessionInfo);
         }
     }
 
@@ -210,6 +242,26 @@ public sealed class BillingOrderReadTests
         }
 
         public void Create(Order order)
+        {
+            Writes++;
+        }
+
+        public void AddDelivery(OrderDelivery delivery)
+        {
+            Writes++;
+        }
+
+        public Task<Order?> GetByExternalDeliveryIdAsync(string provider, string externalOrderId, CancellationToken ct)
+        {
+            return Task.FromResult<Order?>(null);
+        }
+
+        public Task<bool> HasDeliveryWebhookAsync(string provider, string eventId, CancellationToken ct)
+        {
+            return Task.FromResult(false);
+        }
+
+        public void AddDeliveryWebhook(DeliveryWebhook webhook)
         {
             Writes++;
         }

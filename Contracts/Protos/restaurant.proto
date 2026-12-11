@@ -44,6 +44,7 @@ service GuestAccessGrpc {
 
 service BillingSessionGrpc {
   rpc GetById(BillingSessionRequest) returns (BillingSessionReply);
+  rpc GetForBilling(BillingSessionRequest) returns (BillingSessionReply);
   rpc GetDisplays(BillingSessionDisplayRequest) returns (BillingSessionDisplayReply);
 }
 message BillingSessionRequest { string table_session_id = 1; }
@@ -138,11 +139,22 @@ message RestaurantInfo {
   optional string logo_url = 6;
   string time_zone = 7;
   repeated OpeningHourInfo opening_hours = 8;
+  optional string latitude = 9;
+  optional string longitude = 10;
+}
+message RestaurantLocationReply {
+  string restaurant_id = 1;
+  string restaurant_name = 2;
+  string address = 3;
+  string hotline = 4;
+  optional string latitude = 5;
+  optional string longitude = 6;
 }
 message RestaurantPage { repeated RestaurantInfo items = 1; int32 total_count = 2; int32 page = 3; int32 page_size = 4; }
 service RestaurantGrpc {
   rpc UploadLogo(RestaurantLogoUploadRequest) returns (RestaurantLogoUploadReply);
   rpc GetNames(RestaurantNamesRequest) returns (RestaurantNamesReply);
+  rpc GetLocation(IdRequest) returns (RestaurantLocationReply);
   rpc Browse(ListRequest) returns (RestaurantPage);
   rpc GetAll(ListRequest) returns (RestaurantPage);
   rpc GetById(IdRequest) returns (RestaurantInfo);

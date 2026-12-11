@@ -112,15 +112,6 @@ public sealed partial class BillCheckoutService
                 return result;
             }
 
-            var bill = await bills.GetForRefreshAsync(result.Bill.BillId, token)
-                ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
-            if (!bill.Payments.Any(payment => PayOsPaymentRules.BelongsToCheckout(payment, id)
-                && PayOsPaymentRules.HasIssuedQr(payment) && payment.Status == PayOsStates.Pending
-                && payment.ProviderTransactionId is null && payment.ExpiredAt > clock.GetUtcNow().UtcDateTime))
-            {
-                throw new BillingException(409, "Cần tạo QR PayOS còn hiệu lực trước khi giao hóa đơn.");
-            }
-
             checkout.PresentedAt ??= clock.GetUtcNow().UtcDateTime;
             checkout.Status = "Presented";
             return MapPrepared(checkout, result.Bill);

@@ -278,6 +278,28 @@ public sealed class PaymentCollectionTests
         Assert.Empty(await fixture.Db.Payments.ToListAsync());
     }
 
+    [Fact]
+    public async Task GetByBillReturnsActiveCollectionsAndAllocatedQuantities()
+    {
+        await using var fixture = await CashPaymentServiceTests.Fixture.Create();
+        var line = await fixture.Db.BillLines.SingleAsync();
+
+        var service = Make(fixture);
+        var draft = await service.Create(fixture.Bill.RestaurantId, Guid.NewGuid().ToString(),
+            new PaymentCollectionRequest
+            {
+                CashShiftId = fixture.ShiftId,
+                Items = [new SponsoredItemSelection { BillId = fixture.Bill.BillId, BillLineId = line.BillLineId, Quantity = 1 }]
+            }, default);
+
+        var summary = await service.GetByBill(fixture.Bill.RestaurantId, fixture.Bill.BillId, default);
+        Assert.Single(summary.Collections);
+        Assert.Equal(draft.PaymentCollectionId, summary.Collections[0].PaymentCollectionId);
+        var allocation = Assert.Single(summary.Allocations);
+        Assert.Equal(line.BillLineId, allocation.BillLineId);
+        Assert.Equal(1m, allocation.AllocatedQuantity);
+    }
+
     private sealed class MultipleBillSources(params BillSourceDTO[] values) : IBillSourceClient
     {
         public Task<BillSourceDTO> GetBySessionAsync(Guid sessionId, CancellationToken ct)

@@ -116,12 +116,13 @@ public sealed class NotificationRepository(IdentityDbContext db) : INotification
         return db.Notifications.AnyAsync(value => value.EventKey == eventKey, ct);
     }
 
-    public Task<List<User>> GetRecipientsAsync(Guid restaurantId, string[] roles, Guid? customerId, Guid? kitchenUserId, CancellationToken ct)
+    public Task<List<User>> GetRecipientsAsync(Guid restaurantId, string[] roles, Guid? customerId, IReadOnlyCollection<Guid> kitchenUserIds, CancellationToken ct)
     {
+        var targets = kitchenUserIds.ToArray();
         return db.Users.AsNoTracking().Where(user => user.IsActive && !user.ProvisioningPending
             && ((user.UserId == customerId && user.RoleId == "customer")
                 || (user.RestaurantId == restaurantId && roles.Contains(user.RoleId)
-                    && (user.RoleId != "kitchen" || !kitchenUserId.HasValue || user.UserId == kitchenUserId))))
+                    && (user.RoleId != "kitchen" || targets.Length == 0 || targets.Contains(user.UserId)))))
             .ToListAsync(ct);
     }
 

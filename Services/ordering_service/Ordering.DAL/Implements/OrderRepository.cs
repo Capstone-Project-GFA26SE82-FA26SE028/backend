@@ -2,10 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Ordering.DAL.Interfaces;
 using Ordering.DAL.Models;
 using Ordering.Common.DTOs;
+using Shared.Persistence.RestaurantIsolation;
 
 namespace Ordering.DAL.Implements;
 
-public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
+public sealed class OrderRepository(OrderingDbContext db, RestaurantDataScope? scope = null) : IOrderRepository
 {
     public async Task<List<PopularItemStatDTO>> GetPopularItemsAsync(Guid restaurantId, DateTime sinceUtc, int limit, CancellationToken ct)
     {
@@ -114,6 +115,16 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
             .OrderBy(order => order.OrderId).ToListAsync(ct);
     }
 
+    public Task<List<Order>> GetForBillingTrackingAsync(Guid sessionId, CancellationToken ct)
+    {
+        return db.Orders.Where(order => order.TableSessionRef == sessionId)
+            .Include(order => order.OrderItems).ThenInclude(item => item.OrderItemOptions)
+            .Include(order => order.OrderItems).ThenInclude(item => item.CancellationRequests)
+            .Include(order => order.OrderItems).ThenInclude(item => item.KitchenTasks).ThenInclude(task => task.Events)
+            .AsSplitQuery()
+            .OrderBy(order => order.OrderId).ToListAsync(ct);
+    }
+
     public Task<Order?> GetByIdAsync(Guid id, CancellationToken ct)
     {
         var query = db.Database.IsSqlServer()
@@ -175,6 +186,7 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
         var totalCount = await query.CountAsync(ct);
         var items = await query.OrderByDescending(order => order.CreatedAt).ThenBy(order => order.OrderId)
             .Skip((page - 1) * pageSize).Take(pageSize)
+            .Include(order => order.OrderDelivery)
             .Include(order => order.OrderItems).ThenInclude(item => item.OrderItemOptions)
             .AsSingleQuery().ToListAsync(ct);
         return (items, totalCount);
@@ -183,6 +195,7 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
     private static IQueryable<Order> Details(IQueryable<Order> query)
     {
         return query
+            .Include(order => order.OrderDelivery)
             .Include(order => order.OrderItems).ThenInclude(item => item.CancellationRequests)
             .Include(order => order.OrderItems)
                 .ThenInclude(item => item.OrderItemOptions)
@@ -200,9 +213,71 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
             .OrderBy(order => order.CreatedAt).Take(100).ToListAsync(ct);
     }
 
+    public Task<List<Order>> GetOnlineActiveDeliveriesAsync(DateTime? staleBefore, CancellationToken ct)
+    {
+        var query = db.Orders.AsNoTracking()
+            .Where(order => order.CustomerUserRef != null
+                && order.RestaurantRef != null
+                && order.Channel == "Takeaway"
+                && order.FulfillmentType == "Delivery"
+                && order.Status != "Cancelled"
+                && order.Status != "Rejected"
+                && order.Status != "Completed"
+                && order.OrderDelivery != null
+                && order.OrderDelivery.Provider == "Lalamove"
+                && order.OrderDelivery.ExternalOrderId != null
+                && order.OrderDelivery.ExternalOrderId != ""
+                && ((order.OrderDelivery.Status != "COMPLETED"
+                        && order.OrderDelivery.Status != "CANCELED"
+                        && order.OrderDelivery.Status != "EXPIRED"
+                        && order.OrderDelivery.Status != "REJECTED")
+                    || (order.OrderDelivery.Status == "COMPLETED" && order.Status == "ReadyForPickup")));
+
+        if (staleBefore.HasValue)
+        {
+            query = query.Where(order => order.OrderDelivery!.UpdatedAt <= staleBefore.Value);
+        }
+
+        return query
+            .Include(order => order.OrderDelivery)
+            .OrderBy(order => order.CreatedAt)
+            .Take(50)
+            .ToListAsync(ct);
+    }
+
     public void Create(Order order)
     {
         db.Orders.Add(order);
+    }
+
+    public void AddDelivery(OrderDelivery delivery)
+    {
+        db.OrderDeliveries.Add(delivery);
+    }
+
+    public Task<Order?> GetByExternalDeliveryIdAsync(string provider, string externalOrderId, CancellationToken ct)
+    {
+        var query = db.Orders.IgnoreQueryFilters()
+            .Where(order => order.OrderDelivery != null
+                && order.OrderDelivery.Provider == provider
+                && order.OrderDelivery.ExternalOrderId == externalOrderId);
+        return Details(query).SingleOrDefaultAsync(ct);
+    }
+
+    public void SelectRestaurantScope(Guid restaurantId)
+    {
+        scope?.Select(restaurantId);
+    }
+
+    public Task<bool> HasDeliveryWebhookAsync(string provider, string eventId, CancellationToken ct)
+    {
+        return db.DeliveryWebhooks.AsNoTracking()
+            .AnyAsync(item => item.Provider == provider && item.EventId == eventId, ct);
+    }
+
+    public void AddDeliveryWebhook(DeliveryWebhook webhook)
+    {
+        db.DeliveryWebhooks.Add(webhook);
     }
 
     public void SetOriginalVersion(Order order, byte[] version)

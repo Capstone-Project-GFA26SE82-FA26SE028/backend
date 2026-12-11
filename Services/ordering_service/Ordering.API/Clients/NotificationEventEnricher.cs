@@ -14,12 +14,17 @@ public sealed class NotificationEventEnricher(OrderingDbContext db) : INotificat
             return;
         }
 
-        value.KitchenUserId = await db.KitchenAssignments
+        var userIds = await db.KitchenAssignments
             .Where(assignment => assignment.KitchenStationId == value.KitchenStationId && assignment.KitchenStation.IsActive)
-            .Select(assignment => (Guid?)assignment.UserRef).SingleOrDefaultAsync(ct);
-        if (!value.KitchenUserId.HasValue)
+            .Select(assignment => assignment.UserRef)
+            .Distinct()
+            .ToArrayAsync(ct);
+        if (userIds.Length == 0)
         {
             throw new InvalidOperationException("Chưa có nhân viên phụ trách trạm bếp; thông báo sẽ được thử lại.");
         }
+
+        value.KitchenUserIds = userIds;
+        value.KitchenUserId = userIds[0];
     }
 }

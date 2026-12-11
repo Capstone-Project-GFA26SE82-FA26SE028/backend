@@ -23,13 +23,35 @@ public sealed class KitchenAssignmentTests
         var second = f.Access.Employees[1].UserId;
         var created = await f.Service.Create(station, first, default);
         Assert.Equal(first, created.Employee!.UserId);
-        Assert.Equal(409, (await Assert.ThrowsAsync<OrderingException>(() => f.Service.Create(station, second, default))).StatusCode);
+        Assert.Equal(409, (await Assert.ThrowsAsync<OrderingException>(() => f.Service.Create(station, first, default))).StatusCode);
+        var addedSecond = await f.Service.Create(station, second, default);
+        Assert.Equal(second, addedSecond.Employee!.UserId);
+        Assert.Equal(2, (await f.Service.GetAll(1, 20, default)).TotalCount);
+        await f.Service.Delete(station, first, default);
         Assert.Equal(1, (await f.Service.GetAll(1, 20, default)).TotalCount);
-        await f.Service.Update(station, second, first, default);
         Assert.Equal(second, (await f.Service.GetById(station, default)).UserId);
         Assert.Equal(409, (await Assert.ThrowsAsync<OrderingException>(() => f.Service.Delete(station, first, default))).StatusCode);
         await f.Service.Delete(station, second, default);
         Assert.Empty((await f.Service.GetAll(1, 20, default)).Items);
+    }
+
+    [Fact]
+    public async Task MultipleChefsAtSameStationAllowPartialRemovalWhileCookingAndKeepLastGuard()
+    {
+        using var f = new Fixture();
+        var station = await f.Station();
+        var first = f.Access.Employees[0].UserId;
+        var second = f.Access.Employees[1].UserId;
+        await f.Service.Create(station, first, default);
+        await f.Service.Create(station, second, default);
+        await f.Task(station, "Cooking");
+
+        // Removing one chef while another remains assigned is permitted.
+        await f.Service.Delete(station, first, default);
+        Assert.Single((await f.Service.GetAll(1, 20, default)).Items);
+
+        // Removing the sole remaining chef while cooking is blocked.
+        Assert.Equal(409, (await Assert.ThrowsAsync<OrderingException>(() => f.Service.Delete(station, second, default))).StatusCode);
     }
 
     [Theory]

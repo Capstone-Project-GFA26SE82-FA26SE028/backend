@@ -29,6 +29,7 @@ public sealed class NotificationEvent
     public Guid? CustomerId { get; set; }
     public Guid? KitchenStationId { get; set; }
     public Guid? KitchenUserId { get; set; }
+    public Guid[]? KitchenUserIds { get; set; }
     public DateTime OccurredAt { get; set; }
 }
 

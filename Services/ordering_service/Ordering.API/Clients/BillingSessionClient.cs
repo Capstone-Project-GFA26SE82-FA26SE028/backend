@@ -18,19 +18,34 @@ public sealed class BillingSessionClient(BillingSessionGrpc.BillingSessionGrpcCl
 
     public async Task<(Guid RestaurantId, Guid? CustomerRef)> GetSessionInfoAsync(Guid sessionId, CancellationToken ct)
     {
+        return await GetSessionInfo(sessionId, forBilling: false, ct);
+    }
+
+    public async Task<(Guid RestaurantId, Guid? CustomerRef)> GetSessionInfoForBillingAsync(Guid sessionId, CancellationToken ct)
+    {
+        return await GetSessionInfo(sessionId, forBilling: true, ct);
+    }
+
+    private async Task<(Guid RestaurantId, Guid? CustomerRef)> GetSessionInfo(Guid sessionId, bool forBilling, CancellationToken ct)
+    {
         var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(authorization))
         {
             throw new OrderingException(401, "Yêu cầu phiên làm việc của nhân viên hợp lệ.");
         }
 
-        var reply = await client.GetByIdAsync(new BillingSessionRequest
+        var request = new BillingSessionRequest
         {
             TableSessionId = sessionId.ToString()
-        }, new Metadata
+        };
+        var metadata = new Metadata
         {
             { "authorization", authorization }
-        }, deadline: DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds), cancellationToken: ct);
+        };
+        var deadline = DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds);
+        var reply = forBilling
+            ? await client.GetForBillingAsync(request, metadata, deadline: deadline, cancellationToken: ct)
+            : await client.GetByIdAsync(request, metadata, deadline: deadline, cancellationToken: ct);
         if (!Guid.TryParse(reply.TableSessionId, out var returnedId) || returnedId != sessionId
             || !Guid.TryParse(reply.RestaurantId, out var branch) || branch == Guid.Empty)
         {

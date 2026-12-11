@@ -10,7 +10,7 @@ public sealed partial class JointBillService
     public async Task<JointBillResult> Print(Guid restaurantId, Guid id, CancellationToken ct)
     {
         var initial = await Find(restaurantId, id, ct);
-        await ordering.BindAsync(await Command(initial, ct), ct);
+        await ordering.BindAsync(await Command(initial, true, ct), ct);
         await work.ExecuteInTransactionAsync(async () =>
         {
             await LockOperation(id, ct);
@@ -76,6 +76,7 @@ public sealed partial class JointBillService
             var group = await Find(restaurantId, id, ct);
             await LockPrimary(group, ct);
             var bill = await EditableBill(group, ct);
+            await RequireNoCollectionAsync(bill, ct);
             RequireNoPayment(bill);
             group.PrintedAt = null;
             bill.PrebillPrintedAt = null;
@@ -120,6 +121,7 @@ public sealed partial class JointBillService
                         throw new BillingException(409, "Đã nhận tiền, không thể hủy hóa đơn.", "AlreadyPaid");
                     }
 
+                    await RequireNoCollectionAsync(bill, ct);
                     RequireNoPayment(bill);
                     bill.Status = "Cancelled";
                     foreach (var redemption in bill.VoucherRedemptions.Where(item => item.Status == "Reserved"))
@@ -144,7 +146,7 @@ public sealed partial class JointBillService
 
         // Release is atomic in Ordering; a failed network call leaves a durable Cancelling
         // operation and keeps every Billing reservation until this same action is retried.
-        await ordering.ReleaseAsync(await Command(group, ct), ct);
+        await ordering.ReleaseAsync(await Command(group, false, ct), ct);
         if (group.BillId.HasValue)
         {
             await customers.CancelPointsAsync(restaurantId, group.BillId.Value, ct);
@@ -181,6 +183,12 @@ public sealed partial class JointBillService
         if (bill.Status == "Paid" || bill.PaidAt.HasValue || bill.Payments.Any(PayOsPaymentRules.IsVerifiedPaid))
         {
             throw new BillingException(409, "Hóa đơn đã nhận tiền, không thể thu hồi hoặc hủy.", "AlreadyPaid");
+        }
+
+        await RequireNoCollectionAsync(bill, ct);
+        if (bill.Payments.Any(PayOsPaymentRules.IsPendingCashHandover))
+        {
+            throw new BillingException(409, "Đang có tiền mặt chờ bàn giao.", "PendingCashHandover");
         }
 
         foreach (var payment in bill.Payments.Where(PayOsPaymentRules.IsBlocking))
@@ -220,11 +228,24 @@ public sealed partial class JointBillService
         return bill;
     }
 
+    private async Task RequireNoCollectionAsync(Bill bill, CancellationToken ct)
+    {
+        if (collections is not null && (await collections.GetAllocationsAsync([bill.BillId], ct)).Count > 0)
+        {
+            throw new BillingException(409, "Hóa đơn thuộc phiếu trả hộ/gộp. Hủy phiếu chưa thu trước.", "CollectionReserved");
+        }
+    }
+
     private static void RequireNoPayment(Bill bill)
     {
         if (bill.Payments.Any(value => value.Status == "Paid" || value.PaidAt.HasValue))
         {
             throw new BillingException(409, "Đã nhận tiền, không được cập nhật hóa đơn.", "AlreadyPaid");
+        }
+
+        if (bill.Payments.Any(PayOsPaymentRules.IsPendingCashHandover))
+        {
+            throw new BillingException(409, "Đang có tiền mặt chờ bàn giao.", "PendingCashHandover");
         }
 
         if (bill.Payments.Any(PayOsPaymentRules.IsBlocking))

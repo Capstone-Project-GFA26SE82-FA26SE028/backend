@@ -8,5 +8,7 @@ public sealed class KitchenRealtimeEvent
 
     public Guid? KitchenTaskId { get; set; }
 
+    public Guid[]? KitchenStationIds { get; set; }
+
     public string Action { get; set; } = string.Empty;
 }

@@ -317,6 +317,7 @@ public sealed class KitchenTaskController(
             RestaurantId = restaurantId.Value,
             OrderId = Guid.TryParse(reply.OrderId, out var parsedOrderId) ? parsedOrderId : null,
             KitchenTaskId = taskId,
+            KitchenStationIds = Guid.TryParse(reply.KitchenStationId, out var stationId) && stationId != Guid.Empty ? [stationId] : null,
             Action = action
         }, ct);
 

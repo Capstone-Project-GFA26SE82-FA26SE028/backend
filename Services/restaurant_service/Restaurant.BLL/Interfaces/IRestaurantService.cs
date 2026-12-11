@@ -16,6 +16,8 @@ public interface IRestaurantService
 
     Task<RestaurantDto> GetById(Guid id, CancellationToken ct);
 
+    Task<RestaurantDto> GetLocation(Guid id, CancellationToken ct);
+
     Task<RestaurantDto> Create(RestaurantWriteDto body, CancellationToken ct);
 
     Task<RestaurantDto> Update(Guid id, RestaurantWriteDto body, CancellationToken ct);

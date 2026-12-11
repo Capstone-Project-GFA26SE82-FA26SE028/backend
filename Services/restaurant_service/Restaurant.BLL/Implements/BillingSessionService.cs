@@ -50,6 +50,16 @@ public sealed class BillingSessionService(ICurrentRestaurantScopeService access,
 
     public async Task<BillingSessionDto> GetById(Guid id, CancellationToken ct)
     {
+        return await GetSession(id, requireOpen: true, ct);
+    }
+
+    public async Task<BillingSessionDto> GetForBilling(Guid id, CancellationToken ct)
+    {
+        return await GetSession(id, requireOpen: false, ct);
+    }
+
+    private async Task<BillingSessionDto> GetSession(Guid id, bool requireOpen, CancellationToken ct)
+    {
         var actor = await access.GetCurrentScope(null, ct);
         if (!actor.IsAdministrator && !settings.Value.ReaderRoleIds.Contains(actor.RoleId, StringComparer.Ordinal))
         {
@@ -70,7 +80,7 @@ public sealed class BillingSessionService(ICurrentRestaurantScopeService access,
         }
 
         await access.GetCurrentScope(branches[0], ct);
-        if (session.ClosedAt.HasValue || session.Status != "Open")
+        if (requireOpen && (session.ClosedAt.HasValue || session.Status != "Open"))
         {
             throw new ManagementException(409, "Phiên bàn chưa được mở hoặc đã đóng.");
         }

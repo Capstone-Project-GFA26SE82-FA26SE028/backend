@@ -10,7 +10,7 @@ public interface INotificationRepository
     Task<int> CountUnreadAsync(Guid userId, Guid? staffRestaurantId, bool customer, CancellationToken ct);
     Task<int> MarkReadAsync(Guid userId, Guid? staffRestaurantId, bool customer, Guid? id, CancellationToken ct);
     Task<bool> ExistsAsync(string eventKey, CancellationToken ct);
-    Task<List<User>> GetRecipientsAsync(Guid restaurantId, string[] roles, Guid? customerId, Guid? kitchenUserId, CancellationToken ct);
+    Task<List<User>> GetRecipientsAsync(Guid restaurantId, string[] roles, Guid? customerId, IReadOnlyCollection<Guid> kitchenUserIds, CancellationToken ct);
     Task<List<NotificationReader>> GetReadersAsync(Guid id, CancellationToken ct);
     void Create(Notification value);
 }

@@ -40,7 +40,21 @@ public sealed class KitchenAssignmentRepository(OrderingDbContext db) : IKitchen
     public Task<KitchenAssignment?> GetByIdAsync(Guid stationId, CancellationToken ct)
     {
         return db.KitchenAssignments.Include(item => item.KitchenStation)
-            .SingleOrDefaultAsync(item => item.KitchenStationId == stationId, ct);
+            .Where(item => item.KitchenStationId == stationId)
+            .OrderBy(item => item.CreatedAt)
+            .ThenBy(item => item.UserRef)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    public Task<KitchenAssignment?> GetByStationAndUserAsync(Guid stationId, Guid userId, CancellationToken ct)
+    {
+        return db.KitchenAssignments.Include(item => item.KitchenStation)
+            .SingleOrDefaultAsync(item => item.KitchenStationId == stationId && item.UserRef == userId, ct);
+    }
+
+    public Task<int> CountForStationAsync(Guid stationId, CancellationToken ct)
+    {
+        return db.KitchenAssignments.CountAsync(item => item.KitchenStationId == stationId, ct);
     }
 
     public async Task<(List<KitchenAssignment> Items, int Total)> GetAllAsync(int page, int pageSize, CancellationToken ct)
@@ -48,7 +62,8 @@ public sealed class KitchenAssignmentRepository(OrderingDbContext db) : IKitchen
         var query = db.KitchenAssignments.AsNoTracking();
         var total = await query.CountAsync(ct);
         var items = await query.Include(item => item.KitchenStation).OrderByDescending(item => item.CreatedAt)
-            .ThenByDescending(item => item.KitchenStationId).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+            .ThenByDescending(item => item.KitchenStationId).ThenBy(item => item.UserRef)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         return (items, total);
     }
 

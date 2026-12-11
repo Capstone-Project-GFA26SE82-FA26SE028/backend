@@ -57,6 +57,7 @@ public sealed class CollectionPaymentTests
     {
         await using var fixture = await Create();
         var provider = new PayOsPaymentServiceTests.FakeProvider();
+        provider.OmitLinkDetailsOnGet = true;
         var service = Make(fixture, provider);
         var draft = await Draft(fixture);
         var key = Guid.NewGuid().ToString();
@@ -66,7 +67,8 @@ public sealed class CollectionPaymentTests
         };
         var pending = await service.CreatePayOs(fixture.Bill.RestaurantId, draft.PaymentCollectionId, key, body, default);
         Assert.Equal("Pending", Assert.Single(pending.Attempts).Status);
-        Assert.NotNull(Assert.Single(pending.Attempts).QrCode);
+        Assert.Equal("real-provider-test-qr", Assert.Single(pending.Attempts).QrCode);
+        Assert.Equal("https://pay.example/link", Assert.Single(pending.Attempts).CheckoutUrl);
         var shiftReport = ShiftReportServiceTests.Make(fixture.Db, fixture.Core.Actor,
             collections: new PaymentCollectionRepository(fixture.Db));
         Assert.Contains((await shiftReport.Preview(fixture.ShiftId, default)).Blockers, blocker => blocker.Code == "UnresolvedCollection");

@@ -29,7 +29,8 @@ public sealed class RestaurantScopeInterceptor(RestaurantAccessGrpc.RestaurantAc
             or "/customer.CustomerGrpc/GetTiers" or "/customer.CustomerGrpc/GetOrCreateForGuest"
             or "/customer.CustomerGrpc/EarnPoints" or "/customer.CustomerGrpc/ReservePoints"
             or "/customer.CustomerGrpc/CommitPoints" or "/customer.CustomerGrpc/CancelPoints"
-            or "/customer.FeedbackGrpc/CreateAccess" or "/customer.FeedbackGrpc/GetOrderStatuses")
+            or "/customer.FeedbackGrpc/CreateAccess" or "/customer.FeedbackGrpc/GetOrderStatuses"
+            or "/ordering.OrderGrpc/ProcessLalamoveWebhook")
         {
             return await continuation(request, context);
         }

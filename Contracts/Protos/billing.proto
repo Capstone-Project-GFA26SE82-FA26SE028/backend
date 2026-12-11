@@ -7,11 +7,24 @@ service PaymentCollectionGrpc {
   rpc Preview(CollectionDraftRequest) returns (CollectionPreviewInfo);
   rpc Create(CollectionDraftRequest) returns (CollectionInfo);
   rpc GetById(CollectionIdRequest) returns (CollectionInfo);
+  rpc GetByBill(BillCollectionListRequest) returns (BillCollectionsReply);
   rpc Cancel(CollectionIdRequest) returns (CollectionInfo);
   rpc PayCash(CollectionPaymentCommand) returns (CollectionInfo);
   rpc CreatePayOs(CollectionPaymentCommand) returns (CollectionInfo);
   rpc Reconcile(CollectionIdRequest) returns (CollectionInfo);
   rpc CancelQr(CollectionIdRequest) returns (CollectionInfo);
+}
+message BillCollectionListRequest {
+  string restaurant_id = 1;
+  string bill_id = 2;
+}
+message SponsoredLineAllocationInfo {
+  string bill_line_id = 1;
+  string allocated_quantity = 2;
+}
+message BillCollectionsReply {
+  repeated CollectionInfo collections = 1;
+  repeated SponsoredLineAllocationInfo allocations = 2;
 }
 message CollectionDraftRequest {
   string restaurant_id = 1;

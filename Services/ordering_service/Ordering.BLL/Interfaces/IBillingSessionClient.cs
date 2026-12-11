@@ -9,4 +9,9 @@ public interface IBillingSessionClient
         var id = await GetRestaurantIdAsync(sessionId, ct);
         return (id, null);
     }
+
+    Task<(Guid RestaurantId, Guid? CustomerRef)> GetSessionInfoForBillingAsync(Guid sessionId, CancellationToken ct)
+    {
+        return GetSessionInfoAsync(sessionId, ct);
+    }
 }

@@ -169,8 +169,35 @@ internal static class OrderingMapping
             Version = value.Version,
             CreatedAt = value.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
             TotalAmount = value.TotalAmount.ToString(CultureInfo.InvariantCulture),
-            Channel = value.Channel
+            Channel = value.Channel,
+            FulfillmentType = string.IsNullOrEmpty(value.FulfillmentType) ? "Pickup" : value.FulfillmentType,
+            DeliveryFee = value.DeliveryFee.ToString(CultureInfo.InvariantCulture)
         };
+        if (value.DeliveryAddress is not null)
+        {
+            result.DeliveryAddress = value.DeliveryAddress;
+        }
+
+        if (value.DeliveryLatitude.HasValue)
+        {
+            result.DeliveryLatitude = value.DeliveryLatitude.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (value.DeliveryLongitude.HasValue)
+        {
+            result.DeliveryLongitude = value.DeliveryLongitude.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (value.DeliveryNote is not null)
+        {
+            result.DeliveryNote = value.DeliveryNote;
+        }
+
+        if (value.Delivery is not null)
+        {
+            result.Delivery = MapDelivery(value.Delivery);
+        }
+
         if (value.CreatedBy.HasValue)
         {
             result.CreatedBy = value.CreatedBy.Value.ToString();
@@ -192,6 +219,7 @@ internal static class OrderingMapping
         }
 
         result.Items.AddRange(value.Items.Select(Map));
+        result.KitchenStationIds.AddRange(value.KitchenStationIds.Select(id => id.ToString()));
         return result;
     }
 
@@ -301,5 +329,63 @@ internal static class OrderingMapping
             ReadyCount = value.ReadyCount,
             AvgCookingTimeMinutes = value.AvgCookingTimeMinutes
         };
+    }
+
+    public static OrderDeliveryInfo MapDelivery(OrderDeliveryDTO value)
+    {
+        var result = new OrderDeliveryInfo
+        {
+            Provider = value.Provider,
+            ServiceType = value.ServiceType,
+            Status = value.Status,
+            FeeAmount = value.FeeAmount.ToString(CultureInfo.InvariantCulture),
+            Currency = value.Currency
+        };
+        if (value.QuotationId is not null)
+        {
+            result.QuotationId = value.QuotationId;
+        }
+
+        if (value.ExternalOrderId is not null)
+        {
+            result.ExternalOrderId = value.ExternalOrderId;
+        }
+
+        if (value.ShareLink is not null)
+        {
+            result.ShareLink = value.ShareLink;
+        }
+
+        if (value.DriverId is not null)
+        {
+            result.DriverId = value.DriverId;
+        }
+
+        if (value.DriverName is not null)
+        {
+            result.DriverName = value.DriverName;
+        }
+
+        if (value.DriverPhone is not null)
+        {
+            result.DriverPhone = value.DriverPhone;
+        }
+
+        if (value.DriverPlate is not null)
+        {
+            result.DriverPlate = value.DriverPlate;
+        }
+
+        if (value.LastError is not null)
+        {
+            result.LastError = value.LastError;
+        }
+
+        if (value.UpdatedAt.HasValue)
+        {
+            result.UpdatedAt = value.UpdatedAt.Value.ToString("O", CultureInfo.InvariantCulture);
+        }
+
+        return result;
     }
 }

@@ -6,6 +6,13 @@ trap 'rm -f "$script"' EXIT
 
 for database in IdentityDb RestaurantDb InventoryDb CatalogDb OrderingDb CustomerDb BillingDb; do
     "${sqlcmd[@]}" -d master -Q "IF DB_ID(N'$database') IS NULL CREATE DATABASE [$database] COLLATE SQL_Latin1_General_CP1_CI_AS;"
+    for attempt in $(seq 1 30); do
+        state=$("${sqlcmd[@]}" -d master -h -1 -W -Q "SET NOCOUNT ON; SELECT COALESCE(CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'$database', N'Status')), N'MISSING');" | tr -d '[:space:]')
+        if [[ "$state" == "ONLINE" ]] && "${sqlcmd[@]}" -d "$database" -h -1 -W -Q "SET NOCOUNT ON; SELECT 1;" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 1
+    done
     version=$("${sqlcmd[@]}" -d "$database" -h -1 -W -Q "SET NOCOUNT ON; SELECT COALESCE((SELECT CONVERT(nvarchar(20), value) FROM sys.extended_properties WHERE class = 0 AND name = N'DockerBootstrapVersion'), N'0');" | tr -d '[:space:]')
     if [[ "$version" == "2" ]]; then
         echo "$database already initialized; keeping existing data."
@@ -41,13 +48,16 @@ for upgrade in BillingCashRegisterRestaurant.sql BillingBillRestaurant.sql Billi
     "${sqlcmd[@]}" -d BillingDb -i "/init/upgrades/$upgrade"
 done
 for upgrade in OrderingCheckoutLock.sql OrderingRefundAccount.sql OrderingCancellationRequest.sql \
-    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingCookingCost.sql NotificationOutbox.sql; do
+    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingKitchenAssignmentMany.sql OrderingCookingCost.sql OrderingLalamoveDelivery.sql OrderingUnusedReturn.sql NotificationOutbox.sql; do
     echo "Applying OrderingDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d OrderingDb -i "/init/upgrades/$upgrade"
 done
 
 echo "Applying CatalogDb upgrade: CatalogCreatedAt.sql"
 "${sqlcmd[@]}" -d CatalogDb -i /init/upgrades/CatalogCreatedAt.sql
+
+echo "Applying CatalogDb upgrade: CatalogUnusedReturn.sql"
+"${sqlcmd[@]}" -d CatalogDb -i /init/upgrades/CatalogUnusedReturn.sql
 
 echo "Applying CustomerDb upgrade: CustomerCreatedAt.sql"
 "${sqlcmd[@]}" -d CustomerDb -i /init/upgrades/CustomerCreatedAt.sql
@@ -73,7 +83,7 @@ echo "Applying RestaurantDb upgrade: RestaurantReservationOptionalArea.sql"
 echo "Applying RestaurantDb upgrade: RestaurantReservationCustomer.sql"
 "${sqlcmd[@]}" -d RestaurantDb -i /init/upgrades/RestaurantReservationCustomer.sql
 
-for upgrade in RestaurantStaffTransferReceipt.sql RestaurantTableTransfer.sql RestaurantCreatedAt.sql NotificationOutbox.sql; do
+for upgrade in RestaurantStaffTransferReceipt.sql RestaurantTableTransfer.sql RestaurantCreatedAt.sql RestaurantCoordinates.sql NotificationOutbox.sql; do
     echo "Applying RestaurantDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d RestaurantDb -i "/init/upgrades/$upgrade"
 done
