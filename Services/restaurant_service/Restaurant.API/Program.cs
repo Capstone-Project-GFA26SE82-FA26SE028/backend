@@ -117,6 +117,12 @@ builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationGrpc.
         ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Identity."));
 });
 builder.Services.AddHostedService<RestaurantIsolation.NotificationOutboxWorker<RestaurantDbContext>>();
+builder.Services.AddHostedService<RestaurantIsolation.CashierRealtimeOutboxWorker<RestaurantDbContext>>();
+builder.Services.AddHttpClient("CashierRealtime", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).RedactLoggedHeaders(_ => true);
+
 
 builder.Services.AddScoped<Restaurant.DAL.Interfaces.IStaffTransferReceiptRepository, Restaurant.DAL.Implements.StaffTransferReceiptRepository>();
 builder.Services.AddScoped<Restaurant.BLL.Interfaces.IStaffTransferReceiptService, Restaurant.BLL.Implements.StaffTransferReceiptService>();
