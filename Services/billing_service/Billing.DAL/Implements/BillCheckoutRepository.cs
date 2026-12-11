@@ -41,8 +41,7 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
         Guid cashRegisterId, CancellationToken ct)
     {
         var unpaid = db.Bills.AsNoTracking().Where(bill => bill.RestaurantId == restaurantId
-            && bill.PrimarySessionRef == null && bill.Status == "Unpaid" && bill.PaidAt == null
-            && !bill.Payments.Any(payment => payment.Status == "Paid" || payment.PaidAt != null));
+            && bill.PrimarySessionRef == null && bill.Status == "Unpaid" && bill.PaidAt == null);
         var active = db.BillCheckouts.AsNoTracking().Where(checkout => checkout.ReleasedAt == null
             && checkout.Status != "Paid" && checkout.Status != "ReleasePending");
         var routed = active.Where(checkout => checkout.CashRegisterId == cashRegisterId
