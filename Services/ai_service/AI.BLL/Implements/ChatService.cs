@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
@@ -12,7 +13,8 @@ public sealed class ChatService(
     IAssistantModelClient model,
     IChatContextToken tokens,
     IOptions<AISettings> options,
-    TimeProvider clock) : IChatService
+    TimeProvider clock,
+    IPopularMenuClient? popularMenu = null) : IChatService
 {
     public async Task<ChatResponseDTO> Chat(ChatRequestDTO request, CancellationToken ct)
     {
@@ -229,9 +231,13 @@ public sealed class ChatService(
         var (references, _) = ChatConversation.References(question, named, state.PresentedItems);
         state = ChatConversation.Update(state, question, references);
 
-        var candidates = await Candidates(request, guest, source.Items, state, references, ct);
+        var popularItems = popularMenu is null
+            ? Array.Empty<PopularMenuItemDTO>()
+            : await popularMenu.GetPopularItemsAsync(request.Guest, guest.RestaurantId, 10, 30, ct);
+
+        var candidates = await NaturalCandidates(request, guest, source.Items, state, references, popularItems, ct);
         var keyed = AssistantRules.Keyed(candidates);
-        var modelRequest = NaturalModelRequest(request, state, keyed, references);
+        var modelRequest = NaturalModelRequest(request, state, keyed, references, source.Items, popularItems);
         var plan = await model.ChatAsync(modelRequest, ct);
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
 
@@ -262,26 +268,139 @@ public sealed class ChatService(
         var selectedIds = CollectNaturalItemIds(plan, keyed, options.Value.MaximumSuggestions);
         var selected = await ReadNaturalSelectedAsync(request, guest, selectedIds, ct);
 
-        var answer = !string.IsNullOrWhiteSpace(plan.Reply)
-            ? plan.Reply.Trim()
+        var cleanedReply = CleanNaturalReply(plan.Reply);
+        var answer = !string.IsNullOrWhiteSpace(cleanedReply)
+            ? cleanedReply
             : Answer(selected, language, state, plan.Intent == "recommendation", plan.NeedsFoodVerification, limited);
 
         return Reply(answer, selected, limited, state, guest);
     }
 
-    private static ChatModelRequestDTO NaturalModelRequest(
+    private static string CleanNaturalReply(string? reply)
+    {
+        if (string.IsNullOrWhiteSpace(reply))
+        {
+            return string.Empty;
+        }
+
+        var withoutKeys = Regex.Replace(
+            reply,
+            @"\s*[\(\[]\s*m\d+(?:\s*,\s*m\d+)*\s*[\)\]]",
+            string.Empty,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            TimeSpan.FromMilliseconds(100));
+
+        var collapsedSpaces = Regex.Replace(
+            withoutKeys,
+            @"[ \t]{2,}",
+            " ",
+            RegexOptions.CultureInvariant,
+            TimeSpan.FromMilliseconds(100));
+
+        return collapsedSpaces.Trim();
+    }
+
+    private async Task<IReadOnlyList<MenuItemDTO>> NaturalCandidates(
+        ChatRequestDTO request,
+        VerifiedGuest guest,
+        IReadOnlyList<MenuItemDTO> items,
+        ChatContextDTO state,
+        IReadOnlyList<Guid> references,
+        IReadOnlyList<PopularMenuItemDTO> popularItems,
+        CancellationToken ct)
+    {
+        var menuById = items.ToDictionary(item => item.ItemId);
+        var prioritized = new List<MenuItemDTO>();
+        var priorityIds = references
+            .Concat(popularItems.Select(entry => entry.ItemId))
+            .Concat(state.PresentedItems)
+            .Distinct();
+
+        foreach (var id in priorityIds)
+        {
+            if (id == Guid.Empty || prioritized.Count >= options.Value.ModelCandidateCount)
+            {
+                continue;
+            }
+
+            var item = menuById.GetValueOrDefault(id)
+                ?? await menu.Refresh(request.Guest, guest.RestaurantId, id, ct);
+            if (item is not null)
+            {
+                prioritized.Add(item);
+            }
+        }
+
+        var ranking = menu.Candidates(items, request.Message);
+        var eligible = ranking.Where(item => !ChatConversation.IsExcluded(item, state)
+            && ChatConversation.MatchesPreference(item, state));
+        return prioritized
+            .Concat(eligible)
+            .Concat(ranking)
+            .DistinctBy(item => item.ItemId)
+            .Take(options.Value.ModelCandidateCount)
+            .ToArray();
+    }
+
+    private ChatModelRequestDTO NaturalModelRequest(
         ChatRequestDTO request,
         ChatContextDTO state,
         IReadOnlyDictionary<string, MenuItemDTO> keyed,
-        IReadOnlyList<Guid> references)
+        IReadOnlyList<Guid> references,
+        IReadOnlyList<MenuItemDTO> allItems,
+        IReadOnlyList<PopularMenuItemDTO> popularItems)
     {
         var keysById = keyed.ToDictionary(entry => entry.Value.ItemId, entry => entry.Key);
+        var popularityById = popularItems.ToDictionary(entry => entry.ItemId);
+        var topOrderableIds = popularItems
+            .Where(entry => entry.TotalQuantity > 0 && allItems.Any(item => item.ItemId == entry.ItemId && item.CanOrder))
+            .Take(3)
+            .Select(entry => entry.ItemId)
+            .ToHashSet();
+
+        var menuItems = keyed.Select(entry =>
+        {
+            var item = entry.Value;
+            var soldCount = popularityById.TryGetValue(item.ItemId, out var stat) ? stat.TotalQuantity : 0;
+            return new ModelItemDTO(
+                entry.Key,
+                item.ItemName,
+                item.CategoryName,
+                item.Description,
+                item.Price,
+                item.CanOrder)
+            {
+                PreparationTimeMinutes = item.PreparationTimeMinutes,
+                OptionSummary = item.OptionSummary,
+                OrderedQuantity = soldCount,
+                IsTopOrdered = topOrderableIds.Contains(item.ItemId)
+            };
+        }).ToArray();
+
+        var itemById = allItems.ToDictionary(item => item.ItemId);
+        var topOrderedSummary = popularItems
+            .Where(entry => entry.TotalQuantity > 0 && itemById.ContainsKey(entry.ItemId))
+            .Take(5)
+            .Select(entry =>
+            {
+                var item = itemById[entry.ItemId];
+                return $"{item.ItemName} ({item.CategoryName}, đã được gọi {entry.TotalQuantity} phần trong 30 ngày gần đây)";
+            })
+            .ToArray();
+
+        var categories = allItems
+            .Where(item => !string.IsNullOrWhiteSpace(item.CategoryName))
+            .Select(item => item.CategoryName.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
+            .ToArray();
+
         var history = request.History
             .TakeLast(4)
             .Select(turn => turn with { Content = turn.Content[..Math.Min(300, turn.Content.Length)] })
             .ToArray();
 
-        return new ChatModelRequestDTO(request.Message, history, AssistantRules.ModelItems(keyed))
+        return new ChatModelRequestDTO(request.Message, history, menuItems)
         {
             PreviousItems = state.PresentedItems.Select(id => keysById.GetValueOrDefault(id)).ToArray(),
             ReferencedItems = references.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
@@ -290,7 +409,23 @@ public sealed class ChatService(
             RequiresLightMeal = state.RequiresLightMeal,
             Preference = state.Preference,
             DefaultLanguage = state.Language,
-            MaximumPrice = state.MaximumPrice
+            MaximumPrice = state.MaximumPrice,
+            MealPeriod = ResolveMealPeriod(clock.GetUtcNow()),
+            TopOrderedSummary = topOrderedSummary,
+            Categories = categories
+        };
+    }
+
+    private static string ResolveMealPeriod(DateTimeOffset utcNow)
+    {
+        var localHour = utcNow.ToOffset(TimeSpan.FromHours(7)).Hour;
+        return localHour switch
+        {
+            >= 5 and < 11 => "buổi sáng",
+            >= 11 and < 14 => "buổi trưa",
+            >= 14 and < 18 => "buổi chiều",
+            >= 18 and < 22 => "buổi tối",
+            _ => "khuya"
         };
     }
 

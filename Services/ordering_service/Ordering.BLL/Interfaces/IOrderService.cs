@@ -35,4 +35,9 @@ public interface IOrderService
     Task<OrderDTO> VerifyTakeawayRefund(Guid restaurantId, Guid id, byte[] receiptImage, string? reference, CancellationToken ct);
 
     Task<OrderDTO> ServeItem(Guid sessionId, Guid id, Guid orderItemId, string? version, CancellationToken ct);
+
+    Task<(Guid RestaurantId, List<PopularItemStatDTO> Items)> GetPopularItems(Guid sessionId, string guestToken, int limit, int days, CancellationToken ct)
+    {
+        return Task.FromResult((Guid.Empty, new List<PopularItemStatDTO>()));
+    }
 }

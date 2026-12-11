@@ -142,7 +142,47 @@ public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<A
             UnavailableReason = item.HasUnavailableReason ? item.UnavailableReason : null,
             Channel = channel,
             EvaluatedAt = at,
-            RequiresOptionSelection = item.OptionGroups.Any(group => group.MinSelection > 0)
+            RequiresOptionSelection = item.OptionGroups.Any(group => group.MinSelection > 0),
+            PreparationTimeMinutes = item.HasPreparationTimeMinutes && item.PreparationTimeMinutes > 0 ? item.PreparationTimeMinutes : null,
+            OptionSummary = FormatOptions(item.OptionGroups)
         };
+    }
+
+    private static string? FormatOptions(Google.Protobuf.Collections.RepeatedField<MenuOptionGroupInfo> groups)
+    {
+        if (groups.Count == 0)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        foreach (var group in groups)
+        {
+            var selectable = group.Options.Where(option => option.CanSelect && !string.IsNullOrWhiteSpace(option.OptionName)).Take(4).ToArray();
+            if (selectable.Length == 0)
+            {
+                continue;
+            }
+
+            var optionsText = string.Join(", ", selectable.Select(option =>
+            {
+                if (decimal.TryParse(option.ExtraPrice, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var extra) && extra > 0)
+                {
+                    return $"{option.OptionName.Trim()} (+{extra.ToString("#,0", CultureInfo.GetCultureInfo("vi-VN"))}₫)";
+                }
+
+                return option.OptionName.Trim();
+            }));
+
+            parts.Add($"{group.OptionGroupName.Trim()}: {optionsText}");
+        }
+
+        if (parts.Count == 0)
+        {
+            return null;
+        }
+
+        var summary = string.Join("; ", parts);
+        return summary.Length <= 160 ? summary : summary[..160];
     }
 }

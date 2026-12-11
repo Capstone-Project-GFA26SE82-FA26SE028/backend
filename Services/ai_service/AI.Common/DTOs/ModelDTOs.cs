@@ -2,7 +2,13 @@ using System.Text.Json.Serialization;
 
 namespace AI.Common.DTOs;
 
-public sealed record ModelItemDTO(string Key, string Name, string Category, string? Description, decimal? Price, bool CanOrder);
+public sealed record ModelItemDTO(string Key, string Name, string Category, string? Description, decimal? Price, bool CanOrder)
+{
+    public int? PreparationTimeMinutes { get; init; }
+    public string? OptionSummary { get; init; }
+    public int OrderedQuantity { get; init; }
+    public bool IsTopOrdered { get; init; }
+}
 
 public sealed record ModelCartLineDTO(string Name, string Category, int Quantity);
 
@@ -16,6 +22,9 @@ public sealed record ChatModelRequestDTO(string Message, IReadOnlyList<Conversat
     public string Preference { get; init; } = "none";
     public string DefaultLanguage { get; init; } = "vi";
     public decimal? MaximumPrice { get; init; }
+    public string? MealPeriod { get; init; }
+    public IReadOnlyList<string> TopOrderedSummary { get; init; } = [];
+    public IReadOnlyList<string> Categories { get; init; } = [];
 }
 
 public sealed record RecommendationModelRequestDTO(

@@ -23,6 +23,23 @@ public sealed partial class OrderService(
     ITakeawayPaymentClient takeawayPayments,
     IImageStorage? images = null) : IOrderService
 {
+    public async Task<(Guid RestaurantId, List<PopularItemStatDTO> Items)> GetPopularItems(
+        Guid sessionId,
+        string guestToken,
+        int limit,
+        int days,
+        CancellationToken ct)
+    {
+        var actor = await access.RequireAsync(sessionId, null, guestToken, ct);
+        var restaurantId = actor.RestaurantId
+            ?? throw new OrderingException(403, "Không xác định được phạm vi nhà hàng.");
+        var safeLimit = Math.Clamp(limit <= 0 ? 10 : limit, 1, 20);
+        var safeDays = Math.Clamp(days <= 0 ? 30 : days, 1, 365);
+        var sinceUtc = clock.GetUtcNow().UtcDateTime.AddDays(-safeDays);
+        var items = await orders.GetPopularItemsAsync(restaurantId, sinceUtc, safeLimit, ct);
+        return (restaurantId, items);
+    }
+
     public async Task<(OrderDTO Order, bool Created)> Create(
         Guid sessionId,
         string key,

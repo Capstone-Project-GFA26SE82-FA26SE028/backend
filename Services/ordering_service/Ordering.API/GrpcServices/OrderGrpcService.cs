@@ -7,6 +7,29 @@ namespace Ordering.API.GrpcServices;
 
 public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrpcBase
 {
+    public override async Task<PopularItemsReply> GetPopularItems(PopularItemsRequest request, ServerCallContext context)
+    {
+        var access = request.Access ?? new OrderingAccess();
+        var (restaurantId, items) = await service.GetPopularItems(
+            Guid.Parse(access.TableSessionId),
+            access.GuestToken,
+            request.Limit,
+            request.Days,
+            context.CancellationToken);
+
+        var reply = new PopularItemsReply
+        {
+            RestaurantId = restaurantId.ToString()
+        };
+        reply.Items.AddRange(items.Select(item => new PopularItemInfo
+        {
+            ItemId = item.ItemId.ToString(),
+            TotalQuantity = item.TotalQuantity,
+            OrderCount = item.OrderCount
+        }));
+        return reply;
+    }
+
     public override async Task<RefundAccountInfo> GetRefundAccount(TakeawayIdRequest request, ServerCallContext context)
     {
         return MapRefund(await service.GetRefundAccount(Guid.Parse(request.RestaurantId), Guid.Parse(request.OrderId), context.CancellationToken));
