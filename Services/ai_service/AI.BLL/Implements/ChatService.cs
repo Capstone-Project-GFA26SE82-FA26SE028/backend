@@ -25,6 +25,11 @@ public sealed class ChatService(
         var detectedLanguage = ChatConversation.PreferredLanguage(request.Message);
         var language = detectedLanguage.Length > 0 ? detectedLanguage : state.Language;
         state = state with { Language = language };
+        if (options.Value.NaturalReply)
+        {
+            return await ChatNaturalAsync(request, guest, state, language, detectedLanguage, question, ct);
+        }
+
         var smallTalk = ChatAnswer.SmallTalk(question);
         if (smallTalk is not null && (request.ConversationContext is not null || request.History.Count == 0))
         {
@@ -201,6 +206,152 @@ public sealed class ChatService(
         }
 
         return Reply(answer, selected, limited, state, guest);
+    }
+
+    private async Task<ChatResponseDTO> ChatNaturalAsync(
+        ChatRequestDTO request,
+        VerifiedGuest guest,
+        ChatContextDTO state,
+        string language,
+        string detectedLanguage,
+        string question,
+        CancellationToken ct)
+    {
+        var source = await menu.Read(request.Guest, guest.RestaurantId, ct);
+        if (request.ConversationContext is null)
+        {
+            state = ChatConversation.FromHistory(request.History, source.Items);
+            language = detectedLanguage.Length > 0 ? detectedLanguage : state.Language;
+            state = state with { Language = language };
+        }
+
+        var named = ChatConversation.NamedItems(question, source.Items);
+        var (references, _) = ChatConversation.References(question, named, state.PresentedItems);
+        state = ChatConversation.Update(state, question, references);
+
+        var candidates = await Candidates(request, guest, source.Items, state, references, ct);
+        var keyed = AssistantRules.Keyed(candidates);
+        var modelRequest = NaturalModelRequest(request, state, keyed, references);
+        var plan = await model.ChatAsync(modelRequest, ct);
+        AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+
+        var neutralLanguage = ChatConversation.IsLanguageNeutral(request.Message);
+        if (detectedLanguage.Length == 0 && !neutralLanguage && plan.Language is "vi" or "en")
+        {
+            language = plan.Language;
+        }
+
+        state = state with { Language = language };
+        if (plan.RememberFoodRestriction && !ChatConversation.ClearsDiet(question))
+        {
+            state = state with { HasDietaryRestriction = true };
+        }
+
+        if (state.Preference == "none" && plan.Preference is "warm" or "cool" or "light"
+            && ChatConversation.RequestedPreference(question) is null)
+        {
+            state = state with { Preference = plan.Preference };
+        }
+
+        if (plan.MaximumPrice is decimal maximum && maximum >= 0 && state.MaximumPrice is null && question.Any(char.IsDigit))
+        {
+            state = state with { MaximumPrice = maximum };
+        }
+
+        var limited = source.TotalCount > candidates.Count;
+        var selectedIds = CollectNaturalItemIds(plan, keyed, options.Value.MaximumSuggestions);
+        var selected = await ReadNaturalSelectedAsync(request, guest, selectedIds, ct);
+
+        var answer = !string.IsNullOrWhiteSpace(plan.Reply)
+            ? plan.Reply.Trim()
+            : Answer(selected, language, state, plan.Intent == "recommendation", plan.NeedsFoodVerification, limited);
+
+        return Reply(answer, selected, limited, state, guest);
+    }
+
+    private static ChatModelRequestDTO NaturalModelRequest(
+        ChatRequestDTO request,
+        ChatContextDTO state,
+        IReadOnlyDictionary<string, MenuItemDTO> keyed,
+        IReadOnlyList<Guid> references)
+    {
+        var keysById = keyed.ToDictionary(entry => entry.Value.ItemId, entry => entry.Key);
+        var history = request.History
+            .TakeLast(4)
+            .Select(turn => turn with { Content = turn.Content[..Math.Min(300, turn.Content.Length)] })
+            .ToArray();
+
+        return new ChatModelRequestDTO(request.Message, history, AssistantRules.ModelItems(keyed))
+        {
+            PreviousItems = state.PresentedItems.Select(id => keysById.GetValueOrDefault(id)).ToArray(),
+            ReferencedItems = references.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
+            ExcludedItems = state.ExcludedItems.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
+            ExcludedTerms = state.ExcludedTerms,
+            RequiresLightMeal = state.RequiresLightMeal,
+            Preference = state.Preference,
+            DefaultLanguage = state.Language,
+            MaximumPrice = state.MaximumPrice
+        };
+    }
+
+    private static IReadOnlyList<Guid> CollectNaturalItemIds(
+        ChatPlanDTO plan,
+        IReadOnlyDictionary<string, MenuItemDTO> keyed,
+        int maximumSuggestions)
+    {
+        var ids = new List<Guid>();
+        if (plan.RecommendationKeys is not null)
+        {
+            foreach (var key in plan.RecommendationKeys)
+            {
+                if (!string.IsNullOrWhiteSpace(key)
+                    && keyed.TryGetValue(key, out var item)
+                    && AssistantRules.CanRecommend(item)
+                    && !ids.Contains(item.ItemId))
+                {
+                    ids.Add(item.ItemId);
+                }
+            }
+        }
+
+        if (plan.InformationKeys is not null)
+        {
+            foreach (var key in plan.InformationKeys)
+            {
+                if (!string.IsNullOrWhiteSpace(key)
+                    && keyed.TryGetValue(key, out var item)
+                    && !ids.Contains(item.ItemId))
+                {
+                    ids.Add(item.ItemId);
+                }
+            }
+        }
+
+        return ids.Take(maximumSuggestions).ToArray();
+    }
+
+    private async Task<List<MenuItemDTO>> ReadNaturalSelectedAsync(
+        ChatRequestDTO request,
+        VerifiedGuest guest,
+        IReadOnlyList<Guid> ids,
+        CancellationToken ct)
+    {
+        var selected = new List<MenuItemDTO>();
+        foreach (var id in ids)
+        {
+            var item = await menu.Refresh(request.Guest, guest.RestaurantId, id, ct);
+            if (item is not null)
+            {
+                selected.Add(item);
+            }
+
+            if (selected.Count == options.Value.MaximumSuggestions)
+            {
+                break;
+            }
+        }
+
+        return selected;
     }
 
     private void Validate(ChatRequestDTO request)

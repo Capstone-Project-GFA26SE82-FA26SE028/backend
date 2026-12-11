@@ -41,6 +41,7 @@ public sealed class ChatPlanDTO
     public List<string> RecommendationKeys { get; set; } = [];
     [JsonRequired]
     public decimal? MaximumPrice { get; set; }
+    public string? Reply { get; set; }
 }
 
 public sealed class ModelSuggestionDTO

@@ -15,21 +15,37 @@ public static class AIServiceExtensions
 {
     public static IServiceCollection AddAssistant(this IServiceCollection services, IConfiguration configuration)
     {
+        var useOllama = string.Equals(configuration["AI:Provider"], "Ollama", StringComparison.OrdinalIgnoreCase);
+
         services.AddOptions<AISettings>().Bind(configuration.GetSection("AI"))
             .Validate(value => value.Channel == "DineIn" && value.DuplicatePolicy == "ItemId", "Configure the approved channel and ItemId duplicate policy.")
+            .Validate(value => string.Equals(value.Provider, "Gemini", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(value.Provider, "Ollama", StringComparison.OrdinalIgnoreCase), "Configure AI:Provider as Gemini or Ollama.")
             .Validate(value => value.RequestTimeoutSeconds is > 0 and <= 90 && value.DependencyTimeoutSeconds is > 0 and <= 10
-                && value.MaximumConcurrentInferences == 1 && value.MaximumSuggestions is > 0 and <= 3
+                && (string.Equals(value.Provider, "Ollama", StringComparison.OrdinalIgnoreCase)
+                    ? value.MaximumConcurrentInferences is >= 1 and <= 8 && value.ModelCandidateCount is > 0 and <= 50
+                    : value.MaximumConcurrentInferences == 1 && value.ModelCandidateCount is > 0 and <= 10)
+                && value.MaximumSuggestions is > 0 and <= 3
                 && value.MaximumMenuItems is > 0 and <= 1000 && value.MenuPageSize is > 0 and <= 100
-                && value.ModelCandidateCount is > 0 and <= 10 && value.ModelCandidateCount <= value.MaximumMenuItems
+                && value.ModelCandidateCount <= value.MaximumMenuItems
                 && value.MaximumMessageLength is > 0 and <= 1000 && value.MaximumHistoryTurns is >= 0 and <= 6, "Invalid assistant limits.")
             .ValidateOnStart();
         services.AddOptions<GeminiSettings>().Bind(configuration.GetSection("Gemini"))
-            .Validate(value => IsGeminiAddress(value.Endpoint) && IsGeminiModel(value.Model)
+            .Validate(value => useOllama || (IsGeminiAddress(value.Endpoint) && IsGeminiModel(value.Model)
                 && value.MaximumOutputTokens is >= 128 and <= 512
                 && value.MaximumPromptCharacters is >= 1000 and <= 6000
                 && value.ReadinessTimeoutSeconds is > 0 and <= 5
                 && value.RequestTimeoutSeconds is > 0 and <= 20
-                && value.RetryDelayMilliseconds is >= 100 and <= 1000, "Invalid Gemini configuration.")
+                && value.RetryDelayMilliseconds is >= 100 and <= 1000), "Invalid Gemini configuration.")
+            .ValidateOnStart();
+        services.AddOptions<OllamaSettings>().Bind(configuration.GetSection("Ollama"))
+            .Validate(value => !useOllama || (IsHttpAddress(value.Endpoint)
+                && !string.IsNullOrWhiteSpace(value.Model) && value.Model.Length <= 100
+                && value.MaximumOutputTokens is >= 128 and <= 2048
+                && value.MaximumPromptCharacters is >= 1000 and <= 32000
+                && value.ReadinessTimeoutSeconds is > 0 and <= 15
+                && value.RequestTimeoutSeconds is > 0 and <= 90
+                && value.Temperature is >= 0 and <= 1.5), "Invalid Ollama configuration.")
             .ValidateOnStart();
 
         services.TryAddSingleton(TimeProvider.System);
@@ -61,7 +77,23 @@ public static class AIServiceExtensions
             client.MaxResponseContentBufferSize = 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RedactLoggedHeaders(["x-goog-api-key"]);
-        services.AddScoped<IAssistantModelClient>(provider => provider.GetRequiredService<GeminiModelClient>());
+        services.AddHttpClient<OllamaModelClient>((provider, client) =>
+        {
+            var settings = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<OllamaSettings>>().Value;
+            client.BaseAddress = new Uri(settings.Endpoint.TrimEnd('/') + "/");
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.MaxResponseContentBufferSize = 1024 * 1024;
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        if (useOllama)
+        {
+            services.AddScoped<IAssistantModelClient>(provider => provider.GetRequiredService<OllamaModelClient>());
+            services.AddScoped<IModelStatusProvider>(provider => provider.GetRequiredService<OllamaModelClient>());
+        }
+        else
+        {
+            services.AddScoped<IAssistantModelClient>(provider => provider.GetRequiredService<GeminiModelClient>());
+            services.AddScoped<IModelStatusProvider>(provider => provider.GetRequiredService<GeminiModelClient>());
+        }
         services.AddGrpcClient<GuestAccessGrpc.GuestAccessGrpcClient>(options =>
         {
             options.Address = Address(configuration, "Restaurant");
