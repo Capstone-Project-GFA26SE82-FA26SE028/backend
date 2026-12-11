@@ -17,6 +17,11 @@ public interface IOrderRepository
     Task<List<OrderReportChannelDTO>> GetReportChannelsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct);
     Task<List<Order>> GetForBillingAsync(Guid sessionId, CancellationToken ct);
 
+    Task<List<Order>> GetForBillingTrackingAsync(Guid sessionId, CancellationToken ct)
+    {
+        return GetForBillingAsync(sessionId, ct);
+    }
+
     Task<Order?> GetByIdAsync(Guid id, CancellationToken ct);
 
     Task<Order?> GetByKeyAsync(string key, CancellationToken ct);

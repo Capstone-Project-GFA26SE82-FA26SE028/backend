@@ -50,6 +50,8 @@ public partial class OrderingDbContext : Shared.Persistence.RestaurantIsolation.
 
     public virtual DbSet<OrderItemOption> OrderItemOptions { get; set; }
 
+    public virtual DbSet<OrderItemReturn> OrderItemReturns { get; set; }
+
     public virtual DbSet<ServiceRecord> ServiceRecords { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -369,6 +371,30 @@ public partial class OrderingDbContext : Shared.Persistence.RestaurantIsolation.
             entity.Property(e => e.EventType).IsRequired().HasMaxLength(100).IsUnicode(false);
             entity.Property(e => e.ExternalOrderId).HasMaxLength(100);
             entity.Property(e => e.Payload).IsRequired();
+        });
+
+        modelBuilder.Entity<OrderItemReturn>(entity =>
+        {
+            entity.ToTable("OrderItemReturn");
+
+            entity.HasKey(e => e.OrderItemReturnId);
+            entity.HasIndex(e => new { e.JointBillId, e.OrderItemId }, "UX_OrderItemReturn_Bill_Item").IsUnique();
+            entity.HasIndex(e => e.OrderItemId, "IX_OrderItemReturn_OrderItemId");
+
+            entity.Property(e => e.OrderItemReturnId).ValueGeneratedNever();
+            entity.Property(e => e.Reason)
+                .IsRequired()
+                .HasMaxLength(1000);
+            entity.Property(e => e.Status)
+                .IsRequired()
+                .HasMaxLength(30)
+                .IsUnicode(false);
+            entity.Property(e => e.SnapshotJson).IsRequired();
+
+            entity.HasOne(d => d.OrderItem).WithMany(p => p.OrderItemReturns)
+                .HasForeignKey(d => d.OrderItemId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_OrderItemReturn_OrderItem");
         });
 
         ConfigureTableTransfers(modelBuilder);

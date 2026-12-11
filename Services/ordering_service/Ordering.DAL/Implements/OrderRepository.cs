@@ -52,6 +52,16 @@ public sealed class OrderRepository(OrderingDbContext db, RestaurantDataScope? s
             .OrderBy(order => order.OrderId).ToListAsync(ct);
     }
 
+    public Task<List<Order>> GetForBillingTrackingAsync(Guid sessionId, CancellationToken ct)
+    {
+        return db.Orders.Where(order => order.TableSessionRef == sessionId)
+            .Include(order => order.OrderItems).ThenInclude(item => item.OrderItemOptions)
+            .Include(order => order.OrderItems).ThenInclude(item => item.CancellationRequests)
+            .Include(order => order.OrderItems).ThenInclude(item => item.KitchenTasks).ThenInclude(task => task.Events)
+            .AsSplitQuery()
+            .OrderBy(order => order.OrderId).ToListAsync(ct);
+    }
+
     public Task<Order?> GetByIdAsync(Guid id, CancellationToken ct)
     {
         var query = db.Database.IsSqlServer()

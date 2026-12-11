@@ -56,6 +56,15 @@ public sealed class JointCheckoutSourceClient(JointCheckoutGrpc.JointCheckoutGrp
         }
         catch (RpcException error) when (!ct.IsCancellationRequested)
         {
+            var isConflict = error.StatusCode is StatusCode.AlreadyExists or StatusCode.FailedPrecondition or StatusCode.Aborted;
+            var message = isConflict && operation == "Release" && !string.IsNullOrWhiteSpace(error.Status.Detail)
+                ? error.Status.Detail
+                : "Chưa hoàn tất thao tác nhóm phiên. Thử lại cùng Idempotency-Key hoặc hủy yêu cầu.";
+            var code = !isConflict
+                ? "JointBillPending"
+                : operation == "Release"
+                    ? "ReturnReversalBlocked"
+                    : "PreviewChanged";
             throw new BillingException(error.StatusCode switch
             {
                 StatusCode.InvalidArgument => 400,
@@ -64,9 +73,7 @@ public sealed class JointCheckoutSourceClient(JointCheckoutGrpc.JointCheckoutGrp
                 StatusCode.NotFound => 404,
                 StatusCode.AlreadyExists or StatusCode.FailedPrecondition or StatusCode.Aborted => 409,
                 _ => 503
-            }, "Chưa hoàn tất thao tác nhóm phiên. Thử lại cùng Idempotency-Key hoặc hủy yêu cầu.",
-                error.StatusCode is StatusCode.AlreadyExists or StatusCode.FailedPrecondition or StatusCode.Aborted
-                    ? "PreviewChanged" : "JointBillPending");
+            }, message, code);
         }
     }
 }

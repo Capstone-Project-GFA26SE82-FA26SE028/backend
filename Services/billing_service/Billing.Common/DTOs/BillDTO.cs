@@ -52,6 +52,7 @@ public sealed class BillItemSnapshot
     public string Name { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public decimal BaseUnitPrice { get; set; }
+    public int ReturnedQuantity { get; set; }
     public List<BillOptionSnapshot> Options { get; set; } = [];
 }
 

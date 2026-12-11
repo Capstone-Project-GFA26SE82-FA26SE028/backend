@@ -402,6 +402,334 @@ public sealed class StockIssueService(
         }, ct);
     }
 
+    public async Task<ReturnRestockResultDTO> RestockForReturn(ReturnRestockDTO request, CancellationToken ct)
+    {
+        var actor = await access.RequireAsync("UnusedReturn", ct);
+        InventoryValidation.Id(request.ReturnEventId);
+        if (request.Items is null || request.Items.Count == 0)
+        {
+            return new ReturnRestockResultDTO();
+        }
+
+        if (request.Items.Select(item => item.TaskId).Distinct().Count() != request.Items.Count)
+        {
+            throw new InventoryException(400, "Không được trùng mã nhiệm vụ bếp trong yêu cầu trả món.");
+        }
+
+        foreach (var item in request.Items)
+        {
+            InventoryValidation.Id(item.TaskId);
+            InventoryValidation.Id(item.OrderItemId);
+            if (item.OriginalTaskQuantity <= 0 || item.ReturnQuantity <= 0 || item.ReturnQuantity > item.OriginalTaskQuantity)
+            {
+                throw new InventoryException(400, "Số lượng trả món nhập lại kho không hợp lệ.");
+            }
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+            request.Items.OrderBy(item => item.TaskId).Select(item => new
+            {
+                item.TaskId,
+                item.OrderItemId,
+                item.OriginalTaskQuantity,
+                item.ReturnQuantity
+            })))));
+
+        return await transaction.ExecuteAsync(async () =>
+        {
+            var existing = await repository.GetByIdAsync(request.ReturnEventId, ct);
+            if (existing is not null)
+            {
+                if (!string.Equals(existing.RequestHash, hash, StringComparison.Ordinal))
+                {
+                    throw new InventoryException(409, "Mã sự kiện trả món đã được dùng với dữ liệu khác.");
+                }
+
+                return new ReturnRestockResultDTO
+                {
+                    Restocked = true,
+                    StockIssueId = existing.StockIssueId,
+                    Movements = existing.Movements.Select(MapMovement).ToList()
+                };
+            }
+
+            var taskIds = request.Items.Select(item => item.TaskId).ToArray();
+            var taskMovements = await repository.GetTaskReturnEligibleMovementsAsync(taskIds, ct);
+            var movementsByTask = taskMovements
+                .Where(move => move.KitchenTaskRef.HasValue)
+                .GroupBy(move => move.KitchenTaskRef!.Value)
+                .ToDictionary(group => group.Key, group => group.ToList());
+
+            var now = clock.GetUtcNow().UtcDateTime;
+            var reason = request.Items.Count == 1
+                ? $"Hoàn kho trả món chưa dùng: {request.Items[0].DishName} (Vé: {request.Items[0].TaskId})"
+                : $"Hoàn kho trả món chưa dùng ({request.Items.Count} nhiệm vụ, sự kiện: {request.ReturnEventId})";
+
+            var issue = new StockIssue
+            {
+                StockIssueId = request.ReturnEventId,
+                CreatedByRef = actor,
+                CreatedAt = now,
+                Reason = reason,
+                RequestHash = hash
+            };
+
+            var restockPerIngredient = new Dictionary<Guid, decimal>();
+
+            foreach (var item in request.Items.OrderBy(x => x.TaskId))
+            {
+                if (!movementsByTask.TryGetValue(item.TaskId, out var moves))
+                {
+                    continue;
+                }
+
+                var cookingMoves = moves.Where(m => m.MovementType == "Cooking").ToList();
+                if (cookingMoves.Count == 0)
+                {
+                    continue;
+                }
+
+                if (cookingMoves.Any(m => m.OrderItemRef.HasValue && m.OrderItemRef.Value != item.OrderItemId))
+                {
+                    throw new InventoryException(409, "Nhiệm vụ bếp không khớp với món trả lại.");
+                }
+
+                var itemReason = string.IsNullOrWhiteSpace(item.DishName)
+                    ? $"Hoàn kho trả món chưa dùng (Vé: {item.TaskId})"
+                    : $"Hoàn kho trả món chưa dùng: {item.DishName} (Vé: {item.TaskId})";
+
+                foreach (var ingredientGroup in moves.GroupBy(m => m.IngredientId).OrderBy(g => g.Key))
+                {
+                    var lotGroups = ingredientGroup
+                        .GroupBy(m => m.GoodsReceiptItemId)
+                        .Select(lot =>
+                        {
+                            var lotMoves = lot.OrderBy(m => m.CreatedAt).ThenBy(m => m.StockMovementId).ToList();
+                            var netDeducted = -lotMoves.Sum(m => m.QuantityChange);
+                            var hasCost = lotMoves.All(m => m.CookingCostSnapshot.HasValue);
+                            decimal? netCost = hasCost ? lotMoves.Sum(m => m.CookingCostSnapshot!.Value) : null;
+                            var lastCooking = lotMoves.LastOrDefault(m => m.MovementType == "Cooking");
+                            var receiptTime = lotMoves
+                                .Select(m => m.GoodsReceiptItem?.GoodsReceipt?.ConfirmAt ?? m.GoodsReceiptItem?.GoodsReceipt?.CreatedAt)
+                                .FirstOrDefault(t => t.HasValue);
+                            return new
+                            {
+                                GoodsReceiptItemId = lot.Key,
+                                NetDeducted = netDeducted,
+                                NetCost = netCost,
+                                CookingEventRef = lastCooking?.CookingEventRef,
+                                SortTime = lastCooking?.CreatedAt ?? lotMoves[^1].CreatedAt,
+                                ReceivedAt = receiptTime ?? DateTime.MinValue,
+                                SortLotId = lot.Key ?? Guid.Empty
+                            };
+                        })
+                        .Where(lot => lot.NetDeducted > 0)
+                        .OrderByDescending(lot => lot.SortTime)
+                        .ThenByDescending(lot => lot.ReceivedAt)
+                        .ThenByDescending(lot => lot.SortLotId)
+                        .ToList();
+
+                    var totalNetDeducted = lotGroups.Sum(lot => lot.NetDeducted);
+                    if (totalNetDeducted <= 0)
+                    {
+                        continue;
+                    }
+
+                    var targetRestock = item.ReturnQuantity == item.OriginalTaskQuantity
+                        ? totalNetDeducted
+                        : decimal.Round(
+                            totalNetDeducted * item.ReturnQuantity / item.OriginalTaskQuantity,
+                            6,
+                            MidpointRounding.AwayFromZero);
+
+                    if (targetRestock <= 0)
+                    {
+                        continue;
+                    }
+
+                    var remaining = Math.Min(targetRestock, totalNetDeducted);
+                    foreach (var lot in lotGroups)
+                    {
+                        var quantity = Math.Min(remaining, lot.NetDeducted);
+                        if (quantity <= 0)
+                        {
+                            continue;
+                        }
+
+                        decimal? costSnapshot = null;
+                        if (lot.NetCost.HasValue && lot.NetDeducted > 0)
+                        {
+                            costSnapshot = -decimal.Round(
+                                lot.NetCost.Value * quantity / lot.NetDeducted,
+                                8,
+                                MidpointRounding.AwayFromZero);
+                        }
+
+                        issue.Movements.Add(new StockMovement
+                        {
+                            StockMovementId = Guid.NewGuid(),
+                            StockIssueId = issue.StockIssueId,
+                            IngredientId = ingredientGroup.Key,
+                            GoodsReceiptItemId = lot.GoodsReceiptItemId,
+                            MovementType = "Return",
+                            QuantityChange = quantity,
+                            CookingEventRef = lot.CookingEventRef,
+                            KitchenTaskRef = item.TaskId,
+                            CookingCostSnapshot = costSnapshot,
+                            OrderItemRef = item.OrderItemId,
+                            PerformedByRef = actor,
+                            Reason = itemReason,
+                            CreatedAt = now
+                        });
+
+                        restockPerIngredient[ingredientGroup.Key] =
+                            restockPerIngredient.GetValueOrDefault(ingredientGroup.Key) + quantity;
+                        remaining -= quantity;
+                        if (remaining <= 0)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (issue.Movements.Count == 0)
+            {
+                return new ReturnRestockResultDTO();
+            }
+
+            foreach (var (ingredientId, restockQty) in restockPerIngredient)
+            {
+                var ingredient = await ingredients.GetByIdAsync(ingredientId, ct)
+                    ?? throw new InventoryException(404, $"Không tìm thấy nguyên liệu '{ingredientId}'.");
+                ingredient.StockQuantity += restockQty;
+            }
+
+            await repository.CreateAsync(issue, ct);
+
+            return new ReturnRestockResultDTO
+            {
+                Restocked = true,
+                StockIssueId = issue.StockIssueId,
+                Movements = issue.Movements.Select(MapMovement).ToList()
+            };
+        }, ct);
+    }
+
+    public async Task<ReturnReversalResultDTO> ReverseReturn(Guid returnEventId, CancellationToken ct)
+    {
+        var actor = await access.RequireAsync("UnusedReturn", ct);
+        InventoryValidation.Id(returnEventId);
+        var reversalIssueId = DeterministicGuid($"ReturnReversal:{returnEventId:N}");
+
+        return await transaction.ExecuteAsync(async () =>
+        {
+            var existingReversal = await repository.GetByIdAsync(reversalIssueId, ct);
+            if (existingReversal is not null)
+            {
+                return new ReturnReversalResultDTO
+                {
+                    Reversed = true,
+                    StockIssueId = existingReversal.StockIssueId,
+                    Movements = existingReversal.Movements.Select(MapMovement).ToList()
+                };
+            }
+
+            var originalIssue = await repository.GetByIdAsync(returnEventId, ct);
+            var returnMovements = originalIssue?.Movements
+                .Where(m => m.MovementType == "Return" && m.QuantityChange > 0)
+                .ToList() ?? [];
+
+            if (returnMovements.Count == 0)
+            {
+                return new ReturnReversalResultDTO();
+            }
+
+            var now = clock.GetUtcNow().UtcDateTime;
+            var reversalIssue = new StockIssue
+            {
+                StockIssueId = reversalIssueId,
+                CreatedByRef = actor,
+                CreatedAt = now,
+                Reason = $"Hoàn tác nhập kho trả món (Sự kiện: {returnEventId})",
+                RequestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"Reverse:{returnEventId:N}")))
+            };
+
+            foreach (var ingredientGroup in returnMovements.GroupBy(m => m.IngredientId).OrderBy(g => g.Key))
+            {
+                var totalToReverse = ingredientGroup.Sum(m => m.QuantityChange);
+                var ingredient = await ingredients.GetByIdAsync(ingredientGroup.Key, ct)
+                    ?? throw new InventoryException(404, $"Không tìm thấy nguyên liệu '{ingredientGroup.Key}'.");
+
+                if (ingredient.StockQuantity < totalToReverse)
+                {
+                    throw new InventoryException(409, $"Nguyên liệu '{ingredient.IngredientName}' không đủ tồn kho để hoàn tác trả món.");
+                }
+
+                var lotMovements = ingredientGroup
+                    .Where(m => m.GoodsReceiptItemId.HasValue)
+                    .GroupBy(m => m.GoodsReceiptItemId!.Value)
+                    .ToList();
+
+                if (lotMovements.Count > 0)
+                {
+                    var availableLots = await lots.GetAllAsync(ingredientGroup.Key, ct);
+                    foreach (var lotGroup in lotMovements)
+                    {
+                        var targetLot = availableLots.FirstOrDefault(x => x.GoodsReceiptItemId == lotGroup.Key)
+                            ?? throw new InventoryException(404, "Không tìm thấy lô hàng tương ứng để hoàn tác trả món.");
+                        var lotNeeded = lotGroup.Sum(m => m.QuantityChange);
+                        if (targetLot.RemainingQuantity < lotNeeded)
+                        {
+                            throw new InventoryException(409, $"Lô hàng '{targetLot.ReceiptCode}' không đủ số dư để hoàn tác trả món.");
+                        }
+                    }
+                }
+
+                ingredient.StockQuantity -= totalToReverse;
+            }
+
+            foreach (var move in returnMovements.OrderBy(m => m.StockMovementId))
+            {
+                reversalIssue.Movements.Add(new StockMovement
+                {
+                    StockMovementId = Guid.NewGuid(),
+                    StockIssueId = reversalIssue.StockIssueId,
+                    IngredientId = move.IngredientId,
+                    GoodsReceiptItemId = move.GoodsReceiptItemId,
+                    MovementType = "ReturnReversal",
+                    QuantityChange = -move.QuantityChange,
+                    CookingEventRef = move.CookingEventRef,
+                    KitchenTaskRef = move.KitchenTaskRef,
+                    CookingCostSnapshot = move.CookingCostSnapshot.HasValue ? -move.CookingCostSnapshot.Value : null,
+                    OrderItemRef = move.OrderItemRef,
+                    PerformedByRef = actor,
+                    Reason = string.IsNullOrWhiteSpace(move.Reason)
+                        ? $"Hoàn tác nhập kho trả món (Sự kiện: {returnEventId})"
+                        : $"Hoàn tác {move.Reason}",
+                    CreatedAt = now
+                });
+            }
+
+            await repository.CreateAsync(reversalIssue, ct);
+
+            return new ReturnReversalResultDTO
+            {
+                Reversed = true,
+                StockIssueId = reversalIssue.StockIssueId,
+                Movements = reversalIssue.Movements.Select(MapMovement).ToList()
+            };
+        }, ct);
+    }
+
+    private static Guid DeterministicGuid(string seed)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+        Span<byte> bytes = stackalloc byte[16];
+        hash.AsSpan(0, 16).CopyTo(bytes);
+        return new Guid(bytes);
+    }
+
     private const decimal MaximumCost = 9999999999999999.99m;
 
     private static decimal? AllocationCost(StockLotDTO lot, decimal quantity)

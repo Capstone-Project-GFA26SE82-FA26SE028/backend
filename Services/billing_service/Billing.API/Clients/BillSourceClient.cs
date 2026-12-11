@@ -12,7 +12,12 @@ namespace Billing.API.Clients;
 public sealed class BillSourceClient(BillingOrderGrpc.BillingOrderGrpcClient client,
     IHttpContextAccessor http, IOptions<RestaurantAccessSettings> settings) : IBillSourceClient
 {
-    public async Task<BillSourceDTO> GetBySessionAsync(Guid sessionId, CancellationToken ct)
+    public Task<BillSourceDTO> GetBySessionAsync(Guid sessionId, CancellationToken ct)
+    {
+        return GetBySessionAsync(sessionId, null, ct);
+    }
+
+    public async Task<BillSourceDTO> GetBySessionAsync(Guid sessionId, Guid? jointBillId, CancellationToken ct)
     {
         var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(authorization))
@@ -23,10 +28,16 @@ public sealed class BillSourceClient(BillingOrderGrpc.BillingOrderGrpcClient cli
         BillingOrderSnapshot reply;
         try
         {
-            reply = await client.GetBySessionAsync(new BillingOrderRequest
+            var request = new BillingOrderRequest
             {
                 TableSessionId = sessionId.ToString()
-            }, new Metadata
+            };
+            if (jointBillId.HasValue && jointBillId.Value != Guid.Empty)
+            {
+                request.JointBillId = jointBillId.Value.ToString();
+            }
+
+            reply = await client.GetBySessionAsync(request, new Metadata
             {
                 { "authorization", authorization }
             }, deadline: DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), cancellationToken: ct);
@@ -76,6 +87,9 @@ public sealed class BillSourceClient(BillingOrderGrpc.BillingOrderGrpcClient cli
             Quantity = line.Quantity,
             CogsSnapshot = line.HasCogsSnapshot
                 ? decimal.Parse(line.CogsSnapshot, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) : null,
+            IsReturnable = line.IsReturnable,
+            PendingCancellationQuantity = line.PendingCancellationQuantity,
+            CommittedReturnQuantity = line.CommittedReturnQuantity,
             Item = new BillItemSnapshot
             {
                 OrderId = Guid.Parse(line.OrderId),

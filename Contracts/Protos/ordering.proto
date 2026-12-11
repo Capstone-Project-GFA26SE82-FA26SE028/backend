@@ -30,7 +30,10 @@ service BillingOrderGrpc {
   rpc GetReportItems(OrderReportChannelsRequest) returns (ReportOrdersReply);
   rpc GetReportItemsByLines(OrderReportLineLookupRequest) returns (ReportOrdersReply);
 }
-message BillingOrderRequest { string table_session_id = 1; }
+message BillingOrderRequest {
+  string table_session_id = 1;
+  optional string joint_bill_id = 2;
+}
 message BillingOrderSnapshot {
   string table_session_id = 1;
   string restaurant_id = 2;
@@ -52,6 +55,9 @@ message BillingOrderLine {
   repeated QuotedOptionInfo options = 10;
   optional string cogs_snapshot = 11;
   string order_status = 12;
+  bool is_returnable = 13;
+  int32 pending_cancellation_quantity = 14;
+  int32 committed_return_quantity = 15;
 }
 
 message OrderingAccess { string table_session_id = 1; string guest_token = 2; }

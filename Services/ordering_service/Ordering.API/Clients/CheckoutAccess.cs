@@ -19,6 +19,11 @@ public sealed class CheckoutAccess(IOrderingAccess guests, IBillingSessionClient
             return;
         }
 
+        await RequireActorAsync(sessionId, write, ct);
+    }
+
+    public async Task<Guid> RequireActorAsync(Guid sessionId, bool write, CancellationToken ct)
+    {
         var branch = await sessions.GetRestaurantIdAsync(sessionId, ct);
         var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(authorization))
@@ -43,5 +48,7 @@ public sealed class CheckoutAccess(IOrderingAccess guests, IBillingSessionClient
         {
             throw new OrderingException(403, "Chỉ thu ngân được phân công mới có thể quản lý thanh toán.");
         }
+
+        return userId;
     }
 }

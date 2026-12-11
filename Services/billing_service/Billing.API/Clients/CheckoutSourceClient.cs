@@ -65,13 +65,16 @@ public sealed class CheckoutSourceClient(CheckoutLockGrpc.CheckoutLockGrpcClient
             var plan = System.Text.Json.JsonSerializer.Deserialize<JointBillPlan>(group.PlanJson)
                 ?? throw new BillingException(409, "Thiếu bản chụp nhóm phiên.");
             var members = await jointBills!.GetCheckoutsAsync(group.JointBillId, ct);
+            var hashes = plan.PostReturnHashes is { Count: > 0 } ? plan.PostReturnHashes : plan.Hashes;
             await jointOrdering.BindAsync(new Shared.Common.Billing.JointCheckoutCommand
             {
                 JointBillId = group.JointBillId,
                 RestaurantId = group.RestaurantId,
                 BillId = billId,
                 Members = members.Select(value => new Shared.Common.Billing.JointCheckoutMember(
-                    value.TableSessionRef, value.CheckoutId, plan.Hashes[value.TableSessionRef])).ToList()
+                    value.TableSessionRef,
+                    value.CheckoutId,
+                    hashes.GetValueOrDefault(value.TableSessionRef) ?? plan.Hashes[value.TableSessionRef])).ToList()
             }, ct);
             return;
         }

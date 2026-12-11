@@ -378,3 +378,36 @@ CREATE TABLE dbo.[DeliveryWebhook]
 GO
 CREATE UNIQUE NONCLUSTERED INDEX [UX_DeliveryWebhook_Provider_EventId] ON dbo.[DeliveryWebhook] ([Provider] ASC, [EventId] ASC);
 GO
+
+CREATE TABLE dbo.[OrderItemReturn]
+(
+    [OrderItemReturnId] uniqueidentifier NOT NULL,
+    [JointBillId] uniqueidentifier NOT NULL,
+    [CheckoutId] uniqueidentifier NOT NULL,
+    [OrderItemId] uniqueidentifier NOT NULL,
+    [TableSessionRef] uniqueidentifier NOT NULL,
+    [Quantity] int NOT NULL,
+    [Reason] nvarchar(1000) NOT NULL,
+    [Status] varchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [InventoryRestockId] uniqueidentifier NULL,
+    [InventoryRestocked] bit NOT NULL CONSTRAINT [DF_OrderItemReturn_InventoryRestocked] DEFAULT ((0)),
+    [SnapshotJson] nvarchar(max) NOT NULL,
+    [CreatedByRef] uniqueidentifier NOT NULL,
+    [CreatedAt] datetime2(7) NOT NULL,
+    [ReversedByRef] uniqueidentifier NULL,
+    [ReversedAt] datetime2(7) NULL,
+    [RestaurantId] uniqueidentifier NULL,
+    CONSTRAINT [PK_OrderItemReturn] PRIMARY KEY CLUSTERED ([OrderItemReturnId] ASC),
+    CONSTRAINT [CK_OrderItemReturn_Quantity] CHECK ([Quantity] > (0)),
+    CONSTRAINT [CK_OrderItemReturn_Status] CHECK ([Status] IN ('Committed', 'Reversed')),
+    CONSTRAINT [CK_OrderItemReturn_SnapshotJson] CHECK (ISJSON([SnapshotJson]) = (1))
+);
+GO
+CREATE UNIQUE NONCLUSTERED INDEX [UX_OrderItemReturn_Bill_Item] ON dbo.[OrderItemReturn] ([JointBillId] ASC, [OrderItemId] ASC);
+GO
+CREATE NONCLUSTERED INDEX [IX_OrderItemReturn_OrderItemId] ON dbo.[OrderItemReturn] ([OrderItemId] ASC);
+GO
+CREATE NONCLUSTERED INDEX [IX_OrderItemReturn_RestaurantIsolation] ON dbo.[OrderItemReturn] ([RestaurantId] ASC);
+GO
+ALTER TABLE dbo.[OrderItemReturn] WITH CHECK ADD CONSTRAINT [FK_OrderItemReturn_OrderItem] FOREIGN KEY ([OrderItemId]) REFERENCES dbo.[OrderItem] ([OrderItemId]);
+GO

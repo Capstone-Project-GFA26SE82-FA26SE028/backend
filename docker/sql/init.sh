@@ -8,7 +8,7 @@ for database in IdentityDb RestaurantDb InventoryDb CatalogDb OrderingDb Custome
     "${sqlcmd[@]}" -d master -Q "IF DB_ID(N'$database') IS NULL CREATE DATABASE [$database] COLLATE SQL_Latin1_General_CP1_CI_AS;"
     for attempt in $(seq 1 30); do
         state=$("${sqlcmd[@]}" -d master -h -1 -W -Q "SET NOCOUNT ON; SELECT COALESCE(CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'$database', N'Status')), N'MISSING');" | tr -d '[:space:]')
-        if [[ "$state" == "ONLINE" ]]; then
+        if [[ "$state" == "ONLINE" ]] && "${sqlcmd[@]}" -d "$database" -h -1 -W -Q "SET NOCOUNT ON; SELECT 1;" >/dev/null 2>&1; then
             break
         fi
         sleep 1
@@ -48,13 +48,16 @@ for upgrade in BillingCashRegisterRestaurant.sql BillingBillRestaurant.sql Billi
     "${sqlcmd[@]}" -d BillingDb -i "/init/upgrades/$upgrade"
 done
 for upgrade in OrderingCheckoutLock.sql OrderingRefundAccount.sql OrderingCancellationRequest.sql \
-    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingKitchenAssignmentMany.sql OrderingCookingCost.sql OrderingLalamoveDelivery.sql NotificationOutbox.sql; do
+    OrderingTableTransfer.sql OrderingCreatedAt.sql OrderingKitchenAssignmentMany.sql OrderingCookingCost.sql OrderingLalamoveDelivery.sql OrderingUnusedReturn.sql NotificationOutbox.sql; do
     echo "Applying OrderingDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d OrderingDb -i "/init/upgrades/$upgrade"
 done
 
 echo "Applying CatalogDb upgrade: CatalogCreatedAt.sql"
 "${sqlcmd[@]}" -d CatalogDb -i /init/upgrades/CatalogCreatedAt.sql
+
+echo "Applying CatalogDb upgrade: CatalogUnusedReturn.sql"
+"${sqlcmd[@]}" -d CatalogDb -i /init/upgrades/CatalogUnusedReturn.sql
 
 echo "Applying CustomerDb upgrade: CustomerCreatedAt.sql"
 "${sqlcmd[@]}" -d CustomerDb -i /init/upgrades/CustomerCreatedAt.sql

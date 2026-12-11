@@ -23,5 +23,8 @@ public sealed class BillingOrderLineDTO
     public decimal UnitPrice { get; set; }
     public decimal? CogsSnapshot { get; set; }
     public string Status { get; set; } = string.Empty;
+    public bool IsReturnable { get; set; }
+    public int PendingCancellationQuantity { get; set; }
+    public int CommittedReturnQuantity { get; set; }
     public List<QuotedOptionDTO> Options { get; set; } = [];
 }
