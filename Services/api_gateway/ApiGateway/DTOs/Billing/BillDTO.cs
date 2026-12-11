@@ -42,6 +42,11 @@ public sealed class BillLineDTO
 
 public sealed class BillItemSnapshot
 {
+    public int? OrderedQuantity { get; set; }
+    public int ReturnedQuantity { get; set; }
+    public string? ReturnReason { get; set; }
+    public string? ReturnKind { get; set; }
+    public string? StockReturnStatus { get; set; }
     public string SourceFingerprint { get; set; } = string.Empty;
     public Guid OrderId { get; set; }
     public Guid ItemId { get; set; }

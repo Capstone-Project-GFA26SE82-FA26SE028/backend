@@ -52,6 +52,7 @@ message BillingOrderLine {
   repeated QuotedOptionInfo options = 10;
   optional string cogs_snapshot = 11;
   string order_status = 12;
+  repeated string active_cooking_task_ids = 13;
 }
 
 message OrderingAccess { string table_session_id = 1; string guest_token = 2; }

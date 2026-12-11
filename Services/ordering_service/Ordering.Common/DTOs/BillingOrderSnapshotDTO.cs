@@ -22,6 +22,7 @@ public sealed class BillingOrderLineDTO
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
     public decimal? CogsSnapshot { get; set; }
+    public List<Guid> ActiveCookingTaskIds { get; set; } = [];
     public string Status { get; set; } = string.Empty;
     public List<QuotedOptionDTO> Options { get; set; } = [];
 }

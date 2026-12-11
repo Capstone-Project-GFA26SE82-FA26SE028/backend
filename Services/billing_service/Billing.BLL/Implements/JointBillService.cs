@@ -20,7 +20,8 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
     ITaxFeePolicyRepository policies, IVoucherRepository vouchers, IUnitOfWork work,
     IBillingAccess access, IBillSourceClient source, IBillingSessionDisplayClient displays,
     ICustomerLoyaltyClient customers, IJointCheckoutSourceClient ordering, IPayOsPaymentService payOs,
-    IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock) : IJointBillService
+    IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock,
+    IBillReturnInventoryClient? returnInventory = null) : IJointBillService
 {
     public async Task<JointBillResult> Preview(Guid restaurantId, JointBillRequest request, CancellationToken ct)
     {
@@ -28,10 +29,12 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
         return new JointBillResult
         {
             Preview = plan.Preview,
-            CanCreate = plan.Preview.PendingOrderCount == 0 && plan.Preview.Bill.Items.Count > 0
+            CanEditReturns = true,
+            ReturnStatus = request.Returns.Any(value => value.Quantity > 0) ? "Draft" : "None",
+            CanCreate = plan.Preview.PendingOrderCount == 0 && plan.Preview.Bill.Items.Any(line => line.Quantity > 0)
                 && !plan.Preview.RequiresCustomerConfirmation,
             Code = plan.Preview.PendingOrderCount > 0 ? "PendingOrders"
-                : plan.Preview.Bill.Items.Count == 0 ? "NoBillableItems"
+                : !plan.Preview.Bill.Items.Any(line => line.Quantity > 0) ? "NoBillableItems"
                 : plan.Preview.RequiresCustomerConfirmation ? "LoyaltyConfirmationRequired" : null
         };
     }
@@ -44,7 +47,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             throw new BillingException(400, "Cần Idempotency-Key UUID và previewToken từ lần xem tạm tính.");
         }
 
-        var requestHash = Hash(new
+        var baseRequest = new
         {
             restaurantId,
             request.PrimarySessionId,
@@ -54,7 +57,18 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             request.ConfirmLoyaltyCustomer,
             VoucherCode = request.VoucherCode?.Trim().ToUpperInvariant(),
             request.PreviewToken
-        });
+        };
+        var requestHash = request.Returns.Any(value => value.Quantity > 0) ? Hash(new
+        {
+            Request = baseRequest,
+            Returns = request.Returns.Where(value => value.Quantity > 0).OrderBy(value => value.OrderItemId).Select(value => new
+            {
+                value.OrderItemId,
+                value.Quantity,
+                value.Kind,
+                Reason = value.Quantity > 0 ? value.Reason?.Trim() : null
+            })
+        }) : Hash(baseRequest);
         var group = await work.ExecuteInTransactionAsync(async () =>
         {
             await RequireCashier(restaurantId, request.CashShiftId, ct);
@@ -96,7 +110,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                 throw new BillingException(409, "Còn món chờ xác nhận. Vui lòng xử lý trước khi lập hóa đơn.", "PendingOrders");
             }
 
-            if (plan.Preview.Bill.Items.Count == 0)
+            if (!plan.Preview.Bill.Items.Any(line => line.Quantity > 0))
             {
                 throw new BillingException(409, "Chưa có món đủ điều kiện tính tiền.", "NoBillableItems");
             }
@@ -146,6 +160,8 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                 HttpStatus = 409,
                 Code = "PreviewChanged",
                 Status = "PreviewChanged",
+                CanEditReturns = true,
+                ReturnStatus = Plan(group).Request.Returns.Any(value => value.Quantity > 0) ? "Draft" : "None",
                 Preview = Plan(group).Preview
             };
         }
@@ -155,7 +171,9 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             try
             {
                 await ordering.FreezeAsync(await Command(group, ct), ct);
-                await CompleteCreation(group, ct);
+                await VerifyReturnProofAfterFreeze(group, ct);
+                var returns = await CommitReturns(group, ct);
+                await CompleteCreation(group, returns, ct);
             }
             catch (BillingException error) when (error.Code == "PreviewChanged")
             {
@@ -176,7 +194,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
         return await GetById(restaurantId, id, ct);
     }
 
-    private Task CompleteCreation(JointBill group, CancellationToken ct)
+    private Task CompleteCreation(JointBill group, Shared.Common.Billing.BillStockReturnResult returns, CancellationToken ct)
     {
         return work.ExecuteInTransactionAsync(async () =>
         {
@@ -203,7 +221,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             // Service progress and cooking cost may advance without changing the payable quote.
             // Keep those freshly verified facts when taking the immutable invoice snapshot.
             plan = current;
-            group.PlanJson = JsonSerializer.Serialize(plan);
+            plan.RestoredCosts = returns.RestoredCosts;
             var bill = new Bill
             {
                 BillId = group.JointBillId,
@@ -219,6 +237,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                 ServiceRateSnapshot = plan.Preview.Bill.ServiceRateSnapshot
             };
             AddLines(bill, plan);
+            group.PlanJson = JsonSerializer.Serialize(plan);
             foreach (var adjustment in plan.Preview.Bill.Adjustments)
             {
                 bill.BillAdjustments.Add(new BillAdjustment
@@ -290,6 +309,10 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             JointBillId = group.JointBillId,
             CheckoutId = group.JointBillId,
             BillId = group.BillId,
+            ReturnStatus = !Plan(group).Request.Returns.Any(value => value.Quantity > 0) ? "None"
+                : group.Status == "Cancelled" ? "Voided"
+                : group.Status == "Cancelling" ? "ReversalPending"
+                : group.Status == "Preparing" ? "Pending" : "Committed",
             Status = bill?.Status == "Paid" ? "Paid" : group.Status == "Active"
                 ? (group.PrintedAt.HasValue ? "Printed" : "Prepared") : group.Status,
             Preview = preview,
@@ -315,8 +338,12 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                 OrderStatus = row.Item.OrderStatus,
                 Item = row.Item.Item,
                 Quantity = row.Item.Quantity,
+                ReturnedQuantity = row.Item.Item.ReturnedQuantity,
+                BillableQuantity = row.Billable ? BillItemReturns.BillableQuantity(row.Item) : 0,
+                MaxReturnQuantity = row.Billable ? row.Item.Quantity : 0,
+                ReturnReason = row.Item.Item.ReturnReason,
                 UnitPrice = BillService.UnitPrice(row.Item.Item),
-                BillableLineTotal = row.Billable ? BillService.UnitPrice(row.Item.Item) * row.Item.Quantity : null,
+                BillableLineTotal = row.Billable ? BillService.UnitPrice(row.Item.Item) * BillItemReturns.BillableQuantity(row.Item) : null,
                 IsBillable = row.Billable
             })).ToList();
         var order = preview.Sessions.Select((value, index) => (value.TableSessionId, index))
@@ -338,10 +365,11 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             var service = items.Sum(line => line.ServiceAllocated);
             return value with
             {
+                SubTotal = items.Sum(line => line.Quantity * line.UnitPriceSnapshot),
                 DiscountAmount = discount,
                 VatAmount = vat,
                 ServiceAmount = service,
-                TotalAmount = value.SubTotal - discount + vat + service
+                TotalAmount = items.Sum(line => line.Quantity * line.UnitPriceSnapshot) - discount + vat + service
                     + (index == preview.Sessions.Count - 1 ? preview.Bill.RoundingAdjustment : 0)
             };
         }).ToList();

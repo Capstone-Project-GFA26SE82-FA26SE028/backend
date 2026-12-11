@@ -14,6 +14,61 @@ namespace Billing.Tests;
 public sealed class RestaurantDishReportServiceTests
 {
     [Theory]
+    [InlineData(50)]
+    [InlineData(75)]
+    public async Task ItemReturnsUseNetQuantityAndRecordedCostInsteadOfOverwritingWithOriginalKitchenCost(decimal cost)
+    {
+        var fixture = new Fixture();
+        var snapshot = JsonSerializer.Deserialize<BillItemSnapshot>(fixture.Line.ItemSnapshot)!;
+        snapshot.OrderedQuantity = 3;
+        snapshot.ReturnedQuantity = 1;
+        snapshot.ReturnKind = "Unused";
+        fixture.Line.ItemSnapshot = JsonSerializer.Serialize(snapshot);
+        fixture.Line.CogsSnapshot = cost;
+        fixture.SetOrder(cancelled: 0, cost: 75);
+        var result = await fixture.Get();
+        var item = Assert.Single(result.Items);
+        Assert.Equal(2, item.Quantity.Quantity);
+        Assert.Equal(cost, item.Cost.Amount);
+        Assert.True(result.QuantityComplete);
+        Assert.DoesNotContain(result.Warnings, value => value.Code is "DishCostUnavailable" or "InvalidDishSnapshot");
+    }
+
+    [Fact]
+    public async Task FullyRemovedUnservedLineStillContributesItsConsumedCost()
+    {
+        var fixture = new Fixture();
+        var snapshot = JsonSerializer.Deserialize<BillItemSnapshot>(fixture.Line.ItemSnapshot)!;
+        snapshot.OrderedQuantity = 1;
+        snapshot.ReturnedQuantity = 1;
+        snapshot.ReturnKind = "NotServed";
+        snapshot.StockReturnStatus = "NotApplicable";
+        var line = new BillLine
+        {
+            BillLineId = Guid.NewGuid(),
+            BillId = fixture.Payment.Bill.BillId,
+            OrderItemRef = Guid.NewGuid(),
+            TableSessionRef = fixture.Line.TableSessionRef,
+            OriginalTableRef = fixture.Line.OriginalTableRef,
+            Quantity = 0,
+            UnitPriceSnapshot = 100,
+            CogsSnapshot = 50,
+            ItemSnapshot = JsonSerializer.Serialize(snapshot)
+        };
+        fixture.Payment.Bill.BillLines.Add(line);
+        var order = fixture.Orders[fixture.OrderId];
+        fixture.Orders[fixture.OrderId] = order with
+        {
+            Items = order.Items.Append(new ReportOrderItemDTO(line.OrderItemRef, fixture.ItemId, "Removed item", 80,
+                1, 0, "Ready", snapshot.Options, 50, true)).ToArray()
+        };
+        var item = Assert.Single((await fixture.Get()).Items);
+        Assert.Equal(2, item.Quantity.Quantity);
+        Assert.Equal(100, item.Cost.Amount);
+        Assert.Equal(100, item.GrossProfit.Amount);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task MissingSnapshotRecoversOnlyWhenHistoricalPriceMatches(bool wrongPrice)

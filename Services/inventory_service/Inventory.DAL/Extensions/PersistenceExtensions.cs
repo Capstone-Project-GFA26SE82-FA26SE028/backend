@@ -21,6 +21,7 @@ public static class PersistenceExtensions
         services.AddScoped<IUnitOfWork, UnitOfWork<InventoryDbContext>>();
         services.AddScoped<IGenericRepository<StockIssue>, GenericRepository<StockIssue, InventoryDbContext>>();
         services.AddScoped<Repositories.StockIssueRepository>();
+        services.AddScoped<Repositories.BillStockReturnRepository>();
         services.AddScoped<Repositories.StockLotRepository>();
         services.AddScoped<IGenericRepository<Unit>, GenericRepository<Unit, InventoryDbContext>>();
         services.AddScoped<IGenericRepository<IngredientUnit>, GenericRepository<IngredientUnit, InventoryDbContext>>();

@@ -90,6 +90,9 @@ public sealed class BillingOrderService(IOrderRepository orders, IBillingSession
                     Quantity = item.Quantity - item.CancelledQuantity,
                     UnitPrice = item.UnitPriceSnapshot,
                     CogsSnapshot = item.GetCookingCost(),
+                    ActiveCookingTaskIds = item.KitchenTasks.Where(task => task.CookingAt.HasValue
+                            && task.Status is "Cooking" or "Ready" or "Served")
+                        .Select(task => task.KitchenTaskId).Order().ToList(),
                     Status = item.Status,
                     Options = item.OrderItemOptions.OrderBy(option => option.OptionRef).Select(option => new QuotedOptionDTO
                     {

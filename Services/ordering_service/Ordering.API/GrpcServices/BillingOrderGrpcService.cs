@@ -156,6 +156,7 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
             UnitPrice = line.UnitPrice.ToString(CultureInfo.InvariantCulture),
             Status = line.Status
         };
+        value.ActiveCookingTaskIds.AddRange(line.ActiveCookingTaskIds.Select(id => id.ToString()));
         if (line.ComboGroupId.HasValue)
         {
             value.ComboGroupId = line.ComboGroupId.Value.ToString();

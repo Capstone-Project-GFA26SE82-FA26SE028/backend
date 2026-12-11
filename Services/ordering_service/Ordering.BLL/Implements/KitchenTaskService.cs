@@ -472,12 +472,12 @@ public sealed class KitchenTaskService(
                 throw new OrderingException(409, "Luồng đặt mang đi online chưa hỗ trợ thao tác làm lại món.");
             }
 
-            if (task.OrderItem?.Status == "Cancelled" && task.OrderItem.Order?.TableSessionRef is Guid sessionId)
+            if (task.OrderItem?.Order?.TableSessionRef is Guid sessionId)
             {
                 await checkouts.LockSessionAsync(sessionId, ct);
                 if ((await checkouts.GetActiveAsync(sessionId, ct))?.Status == "Frozen")
                 {
-                    throw new OrderingException(409, "Không thể khôi phục món đã hủy trong lúc đang khóa thanh toán.");
+                    throw new OrderingException(409, "Đã chốt thanh toán. Cần hủy lập hóa đơn trước khi làm lại hoặc khôi phục món.");
                 }
             }
 

@@ -144,6 +144,7 @@ public sealed partial class JointBillService
 
         // Release is atomic in Ordering; a failed network call leaves a durable Cancelling
         // operation and keeps every Billing reservation until this same action is retried.
+        await ReverseReturns(group, ct);
         await ordering.ReleaseAsync(await Command(group, ct), ct);
         if (group.BillId.HasValue)
         {

@@ -12,6 +12,16 @@ public sealed class JointBillRequest
     public bool ConfirmLoyaltyCustomer { get; set; }
     public string? VoucherCode { get; set; }
     public string? PreviewToken { get; set; }
+    public List<BillItemReturnRequest> Returns { get; set; } = [];
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class BillItemReturnRequest
+{
+    public Guid OrderItemId { get; set; }
+    public int Quantity { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public string Kind { get; set; } = "Unused";
 }
 
 public sealed class JointBillPreview
@@ -53,6 +63,8 @@ public sealed class JointBillResult
     public bool CanPay { get; set; }
     public bool CanRecall { get; set; }
     public bool CanCancel { get; set; }
+    public bool CanEditReturns { get; set; }
+    public string ReturnStatus { get; set; } = "None";
 }
 
 public sealed class JointBillPlan
@@ -63,6 +75,7 @@ public sealed class JointBillPlan
     public Dictionary<Guid, string> Hashes { get; set; } = [];
     public Guid? VoucherId { get; set; }
     public decimal VoucherAmount { get; set; }
+    public Dictionary<Guid, decimal> RestoredCosts { get; set; } = [];
 }
 
 
@@ -78,4 +91,8 @@ public sealed class JointBillPreviewLine
     public decimal UnitPrice { get; set; }
     public decimal? BillableLineTotal { get; set; }
     public bool IsBillable { get; set; }
+    public int ReturnedQuantity { get; set; }
+    public int BillableQuantity { get; set; }
+    public int MaxReturnQuantity { get; set; }
+    public string? ReturnReason { get; set; }
 }

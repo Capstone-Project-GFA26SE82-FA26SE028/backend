@@ -174,6 +174,11 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
 
         var initial = await bills.GetDetailsAsync(id, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
         RequireBranch(actor, initial.RestaurantId);
+        if (initial.PrimarySessionRef.HasValue)
+        {
+            throw new BillingException(409, "Số lượng hóa đơn đã chốt. Hãy Hủy lập hóa đơn để sửa món hoặc số lượng trả.", "BillItemsLocked");
+        }
+
         var initialSessions = initial.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
         if (initialSessions.Length != 1)
         {

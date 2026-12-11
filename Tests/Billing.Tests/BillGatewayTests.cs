@@ -16,6 +16,38 @@ namespace Billing.Tests;
 public sealed class BillGatewayTests
 {
     [Fact]
+    public async Task BillDetailPreservesReturnAuditAlongsideNetBillableQuantity()
+    {
+        var billId = Guid.NewGuid();
+        await using var app = await Start(new BillingUnaryInvoker((_, _, _) =>
+        {
+            var result = Reply(billId);
+            result.Items.Add(new Wire.BillLineInfo
+            {
+                BillLineId = Guid.NewGuid().ToString(),
+                OrderItemRef = Guid.NewGuid().ToString(),
+                TableSessionRef = Guid.NewGuid().ToString(),
+                OriginalTableRef = Guid.NewGuid().ToString(),
+                ItemSnapshotJson = "{\"OrderedQuantity\":10,\"ReturnedQuantity\":2,\"ReturnKind\":\"Unused\",\"ReturnReason\":\"Returned\",\"StockReturnStatus\":\"Restocked\"}",
+                Quantity = "8",
+                UnitPriceSnapshot = "18000",
+                LineTotal = "144000"
+            });
+            return result;
+        }));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "cashier-session");
+        using var response = await client.GetAsync($"/api/bills/{billId}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var line = json.RootElement.GetProperty("result").GetProperty("items")[0];
+        Assert.Equal(8, line.GetProperty("quantity").GetDecimal());
+        Assert.Equal(10, line.GetProperty("item").GetProperty("orderedQuantity").GetInt32());
+        Assert.Equal(2, line.GetProperty("item").GetProperty("returnedQuantity").GetInt32());
+        Assert.Equal("Restocked", line.GetProperty("item").GetProperty("stockReturnStatus").GetString());
+    }
+
+    [Fact]
     public async Task RefreshForwardsBillIdAndEmployeeTokenWithoutClientAmounts()
     {
         var billId = Guid.NewGuid();

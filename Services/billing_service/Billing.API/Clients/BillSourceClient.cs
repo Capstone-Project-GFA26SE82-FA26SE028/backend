@@ -74,6 +74,7 @@ public sealed class BillSourceClient(BillingOrderGrpc.BillingOrderGrpcClient cli
             OriginalTableId = Guid.Parse(line.OriginalTableId),
             ComboGroupId = line.HasComboGroupId ? Guid.Parse(line.ComboGroupId) : null,
             Quantity = line.Quantity,
+            ActiveCookingTaskIds = line.ActiveCookingTaskIds.Select(Guid.Parse).ToList(),
             CogsSnapshot = line.HasCogsSnapshot
                 ? decimal.Parse(line.CogsSnapshot, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) : null,
             Item = new BillItemSnapshot

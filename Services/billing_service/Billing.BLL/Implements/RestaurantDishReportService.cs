@@ -57,7 +57,8 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
             Warn(warnings, "MissingPaymentTime", "Có thanh toán thiếu ngày xác nhận; chưa thể khẳng định đủ món trong kỳ.");
         }
 
-        var ids = source.Payments.SelectMany(payment => payment.Bill.BillLines.Where(line => line.Quantity > 0)
+        var ids = source.Payments.SelectMany(payment => payment.Bill.BillLines.Where(line => line.Quantity > 0
+                    || line.Quantity == 0 && Snapshot(line)?.ReturnedQuantity > 0)
                 .Select(line => Snapshot(line)?.OrderId ?? Guid.Empty))
             .Concat(source.OnlineSales.Select(value => value.OrderId)).Where(id => id != Guid.Empty).Distinct().ToArray();
         var snapshots = ids.Length == 0 ? new Dictionary<Guid, ReportOrderSnapshotDTO>()
@@ -78,7 +79,8 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
             }
 
             var selected = payment.CollectionAllocation?.Collection.SponsoredItems.ToDictionary(item => item.BillLineId);
-            var positive = payment.Bill.BillLines.Where(line => line.Quantity > 0
+            var positive = payment.Bill.BillLines.Where(line => (line.Quantity > 0
+                    || line.Quantity == 0 && Snapshot(line)?.ReturnedQuantity > 0)
                 && (selected is null || selected.ContainsKey(line.BillLineId))).ToArray();
             if (positive.Length == 0 || payment.Bill.BillLines.Any(line => line.Quantity < 0))
             {
@@ -136,6 +138,13 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                     }
 
                     var quantity = current is not null && current.ItemId == snapshot.ItemId ? Remaining(current) : null;
+                    if (snapshot.ReturnedQuantity > 0 && quantity.HasValue)
+                    {
+                        quantity = snapshot.OrderedQuantity == quantity.Value
+                            && snapshot.ReturnedQuantity <= quantity.Value
+                            ? quantity.Value - snapshot.ReturnedQuantity : null;
+                    }
+
                     if (quantity.HasValue)
                     {
                         if (selected is not null && quantity.Value != line.Quantity)
@@ -154,7 +163,7 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                         Warn(warnings, "DishSourceUnavailable", "Một số dòng món thiếu hoặc sai nguồn lịch sử; kiểm tra cờ đầy đủ của từng món và bảng.");
                     }
 
-                    if (quantity == 0)
+                    if (quantity == 0 && snapshot.ReturnedQuantity == 0)
                     {
                         continue;
                     }
@@ -176,7 +185,14 @@ public sealed class RestaurantDishReportService(IRestaurantReportService periods
                         Warn(warnings, "DishDiscountUnavailable", "Chưa có phân bổ giảm giá hợp lệ cho phần số lượng còn bán; không tự chia giảm giá.");
                     }
 
-                    var currentCost = current is not null && Remaining(current) == line.Quantity ? current.CogsSnapshot : null;
+                    var currentCost = snapshot.ReturnedQuantity == 0 && current is not null && Remaining(current) == line.Quantity
+                        ? current.CogsSnapshot : null;
+                    if (current is not null && snapshot.ReturnedQuantity > 0
+                        && snapshot.StockReturnStatus is "NotApplicable" or "NotRestocked"
+                        && snapshot.OrderedQuantity == Remaining(current))
+                    {
+                        currentCost = current.CogsSnapshot;
+                    }
                     var cost = sameQuantity ? currentCost ?? line.CogsSnapshot : null;
                     if (cost < 0)
                     {

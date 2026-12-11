@@ -69,12 +69,31 @@ public sealed class BillingOrderReadTests
     {
         var repository = new Orders();
         var confirmed = Order("Confirmed", "Ready", 3, 1);
+        var currentTaskId = Guid.NewGuid();
+        confirmed.OrderItems.Single().KitchenTasks.Add(new KitchenTask
+        {
+            KitchenTaskId = currentTaskId,
+            Quantity = 2,
+            Status = "Ready",
+            CookingAt = DateTime.UtcNow,
+            CookingCostSnapshot = 50
+        });
+        confirmed.OrderItems.Single().KitchenTasks.Add(new KitchenTask
+        {
+            KitchenTaskId = Guid.NewGuid(),
+            Quantity = 1,
+            Status = "Cancelled",
+            CookingAt = DateTime.UtcNow,
+            CookingCostSnapshot = 25
+        });
         var cancelled = Order("Confirmed", "Cancelled", 2, 0);
         var pending = Order("PendingConfirmation", "PendingConfirmation", 1, 0);
         repository.Values.AddRange([confirmed, cancelled, pending]);
         var result = await new BillingOrderService(repository, new Session(), new AllowOrderReportAccess()).GetBySession(Guid.NewGuid(), default);
         var line = Assert.Single(result.Items);
         Assert.Equal(2, line.Quantity);
+        Assert.Equal(currentTaskId, Assert.Single(line.ActiveCookingTaskIds));
+        Assert.Equal(75, line.CogsSnapshot);
         Assert.Equal(45000.25m, line.UnitPrice);
         Assert.Equal(confirmed.OrderItems.Single().OriginalTableRef, line.OriginalTableId);
         Assert.Equal(1000, Assert.Single(line.Options).ExtraPrice);

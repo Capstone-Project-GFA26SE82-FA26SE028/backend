@@ -142,6 +142,11 @@ service StockIssueGrpc {
   rpc GetById (InventoryIdRequest) returns (StockIssueInfo);
   rpc DeductForCooking (CookingDeductionRequest) returns (CookingDeductionReply);
 }
+service BillStockReturnGrpc {
+  rpc Commit (BillStockReturnPayload) returns (BillStockReturnPayload);
+  rpc Reverse (BillStockReturnPayload) returns (BillStockReturnPayload);
+}
+message BillStockReturnPayload { string payload = 1; }
 message StockCostBasisRequest { repeated string ingredient_ids = 1; }
 message StockCostBasisReply { repeated StockCostBasisInfo items = 1; }
 message StockCostBasisInfo {

@@ -12,4 +12,14 @@ public sealed class JointBillRequestDTO
     public bool ConfirmLoyaltyCustomer { get; set; }
     public string? VoucherCode { get; set; }
     public string? PreviewToken { get; set; }
+    public List<BillItemReturnRequestDTO> Returns { get; set; } = [];
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class BillItemReturnRequestDTO
+{
+    public Guid OrderItemId { get; set; }
+    public int Quantity { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public string Kind { get; set; } = "Unused";
 }

@@ -24,6 +24,7 @@ builder.Services.AddScoped<Inventory.BLL.Interfaces.IInventoryStaffProfileClient
 builder.Services.AddScoped<Inventory.BLL.Services.IngredientService>();
 builder.Services.AddScoped<Inventory.BLL.Services.StockLotService>();
 builder.Services.AddScoped<Inventory.BLL.Services.StockIssueService>();
+builder.Services.AddScoped<Inventory.BLL.Services.BillStockReturnService>();
 builder.Services.AddScoped<Inventory.BLL.Services.UnitService>();
 builder.Services.AddScoped<Inventory.BLL.Services.IngredientUnitService>();
 builder.Services.AddScoped<Inventory.BLL.Services.GoodsReceiptService>();
@@ -42,6 +43,7 @@ var app = builder.Build();
 app.MapGrpcService<Inventory.API.GrpcServices.IngredientGrpcService>();
 app.MapGrpcService<Inventory.API.GrpcServices.StockLotGrpcService>();
 app.MapGrpcService<Inventory.API.GrpcServices.StockIssueGrpcService>();
+app.MapGrpcService<Inventory.API.GrpcServices.BillStockReturnGrpcService>();
 app.MapGrpcService<Inventory.API.GrpcServices.UnitGrpcService>();
 app.MapGrpcService<Inventory.API.GrpcServices.IngredientUnitGrpcService>();
 app.MapGrpcService<Inventory.API.GrpcServices.GoodsReceiptGrpcService>();

@@ -18,6 +18,228 @@ namespace Billing.Tests;
 public sealed class JointBillTests
 {
     [Fact]
+    public async Task ReturnPreviewChargesEightOfTenWithoutCreatingBillOrPostingStock()
+    {
+        await using var f = await Fixture.Create();
+        var line = f.Sources.Values.First().Items[0];
+        line.Quantity = 10;
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = 2
+            }
+        ];
+        var result = await f.Preview();
+        var returned = result.Preview.Items.Single(value => value.OrderItemId == line.OrderItemId);
+        Assert.Equal(10, returned.Quantity);
+        Assert.Equal(2, returned.ReturnedQuantity);
+        Assert.Equal(8, returned.BillableQuantity);
+        Assert.Equal(8 * returned.UnitPrice, returned.BillableLineTotal);
+        Assert.Equal(result.Preview.Bill.TotalAmount, result.Preview.Sessions.Sum(value => value.TotalAmount));
+        Assert.True(result.CanEditReturns);
+        Assert.Equal(0, f.ReturnInventory.Commits);
+        Assert.Empty(await f.Db.Bills.ToArrayAsync());
+        f.Request.Returns.Clear();
+        Assert.Equal(10, (await f.Preview()).Preview.Items.Single(value => value.OrderItemId == line.OrderItemId).BillableQuantity);
+    }
+
+    [Fact]
+    public async Task InvoiceLocksReturnsAndRecallPreservesThemButCancelAllowsNewQuantities()
+    {
+        await using var f = await Fixture.Create();
+        var line = f.Sources.Values.First().Items[0];
+        line.Quantity = 10;
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = 2,
+                Reason = "Returned"
+            }
+        ];
+        var created = await f.CreateBill();
+        Assert.False(created.CanEditReturns);
+        Assert.Equal(8, created.Preview.Bill.Items.Single(value => value.OrderItemRef == line.OrderItemId).Quantity);
+        var replay = await f.Service.Create(f.Restaurant, f.Id, f.Request, default);
+        Assert.Equal(created.BillId, replay.BillId);
+        Assert.Single(f.ReturnInventory.Posted);
+        await f.Service.Print(f.Restaurant, f.Id, default);
+        var recalled = await f.Service.Recall(f.Restaurant, f.Id, default);
+        Assert.Equal(2, recalled.Preview.Bill.Items.Single(value => value.OrderItemRef == line.OrderItemId).Item.ReturnedQuantity);
+        var locked = await Assert.ThrowsAsync<BillingException>(() => f.BillService.Refresh(f.Id, default));
+        Assert.Equal("BillItemsLocked", locked.Code);
+        f.Request.Returns[0].Quantity = 3;
+        var conflict = await Assert.ThrowsAsync<BillingException>(() => f.Service.Create(f.Restaurant, f.Id, f.Request, default));
+        Assert.Equal("IdempotencyConflict", conflict.Code);
+        var oldId = f.Id;
+        await f.Service.Cancel(f.Restaurant, oldId, default);
+        Assert.Contains(oldId, f.ReturnInventory.Reversed);
+        f.Id = Guid.NewGuid();
+        var next = await f.CreateBill();
+        Assert.Equal(7, next.Preview.Bill.Items.Single(value => value.OrderItemRef == line.OrderItemId).Quantity);
+        Assert.Equal("Cancelled", (await f.Service.GetById(f.Restaurant, oldId, default)).Status);
+    }
+
+    [Fact]
+    public async Task ReturnReversalFailureKeepsAllReservationsUntilRetry()
+    {
+        await using var f = await Fixture.Create();
+        var line = f.Sources.Values.First().Items[0];
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = 1
+            }
+        ];
+        await f.CreateBill();
+        f.ReturnInventory.FailReverse = true;
+        await Assert.ThrowsAsync<BillingException>(() => f.Service.Cancel(f.Restaurant, f.Id, default));
+        Assert.Equal("Cancelling", (await f.Db.Set<JointBill>().SingleAsync()).Status);
+        Assert.All(await f.Db.BillCheckouts.ToArrayAsync(), value => Assert.Equal("ReleasePending", value.Status));
+        f.ReturnInventory.FailReverse = false;
+        Assert.Equal("Cancelled", (await f.Service.Cancel(f.Restaurant, f.Id, default)).Status);
+    }
+
+    [Fact]
+    public async Task LostInventoryReplyRetriesOneReturnAndSnapshotsOnlyItsVerifiedCostReduction()
+    {
+        await using var f = await Fixture.Create();
+        var line = f.Sources.Values.First().Items[0];
+        line.Quantity = 10;
+        line.CogsSnapshot = 1000;
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = 2
+            }
+        ];
+        f.ReturnInventory.RestoredCosts[line.OrderItemId] = 200;
+        f.ReturnInventory.LoseCommitReply = true;
+        await f.Preview();
+        await Assert.ThrowsAsync<BillingException>(() => f.Service.Create(f.Restaurant, f.Id, f.Request, default));
+        Assert.Empty(await f.Db.Bills.ToListAsync());
+        f.ReturnInventory.LoseCommitReply = false;
+        var created = await f.Service.Create(f.Restaurant, f.Id, f.Request, default);
+        var billed = created.Preview.Bill.Items.Single(value => value.OrderItemRef == line.OrderItemId);
+        Assert.Equal(8, billed.Quantity);
+        Assert.Equal(800, billed.CogsSnapshot);
+        Assert.Equal("Restocked", billed.Item.StockReturnStatus);
+        Assert.Single(f.ReturnInventory.Posted);
+    }
+
+    [Fact]
+    public async Task UnservedRemovalKeepsConsumedCostAndDoesNotAskInventoryToRestock()
+    {
+        await using var f = await Fixture.Create();
+        var line = f.Sources.Values.First().Items[0];
+        line.Quantity = 10;
+        line.CogsSnapshot = 100;
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = 2,
+                Kind = "NotServed"
+            }
+        ];
+        var created = await f.CreateBill();
+        var billed = created.Preview.Bill.Items.Single(value => value.OrderItemRef == line.OrderItemId);
+        Assert.Equal(8, billed.Quantity);
+        Assert.Equal(100, billed.CogsSnapshot);
+        Assert.False(Assert.Single(f.ReturnInventory.Posted.Values).Items.Single().RestoreStock);
+    }
+
+    [Theory]
+    [InlineData(1.23, 1.234, 10, 0)]
+    [InlineData(0, 0.004, 2, 0)]
+    [InlineData(1500, 1000, 10, 500)]
+    public async Task HistoricalLotCostRoundingAndFullReturnsPreserveTheCostOfWastedRemakes(decimal cost, decimal restored, int quantity, decimal expected)
+    {
+        await using var f = await Fixture.Create();
+        var line = f.Sources.Values.First().Items[0];
+        line.Quantity = 10;
+        line.CogsSnapshot = cost;
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = quantity
+            }
+        ];
+        f.ReturnInventory.RestoredCosts[line.OrderItemId] = restored;
+        var result = await f.CreateBill();
+        Assert.Equal(expected, result.Preview.Bill.Items.Single(value => value.OrderItemRef == line.OrderItemId).CogsSnapshot);
+    }
+
+    [Theory]
+    [InlineData(-1, "InvalidItemReturn")]
+    [InlineData(1000000, "ReturnQuantityExceeded")]
+    public async Task InvalidReturnQuantityDoesNotCreateBill(int quantity, string code)
+    {
+        await using var f = await Fixture.Create();
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = f.Sources.Values.First().Items[0].OrderItemId,
+                Quantity = quantity
+            }
+        ];
+        var error = await Assert.ThrowsAsync<BillingException>(() => f.Preview());
+        Assert.Equal(code, error.Code);
+        Assert.Empty(await f.Db.Bills.ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task DuplicateAndForeignReturnLinesAreRejectedAndAllReturnedCannotCreateAnEmptyInvoice()
+    {
+        await using var f = await Fixture.Create();
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = Guid.NewGuid(),
+                Quantity = 1
+            }
+        ];
+        Assert.Equal("ReturnItemUnavailable", (await Assert.ThrowsAsync<BillingException>(() => f.Preview())).Code);
+        var line = f.Sources.Values.First().Items[0];
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = 1
+            },
+            new BillItemReturnRequest
+            {
+                OrderItemId = line.OrderItemId,
+                Quantity = 1
+            }
+        ];
+        Assert.Equal("InvalidItemReturn", (await Assert.ThrowsAsync<BillingException>(() => f.Preview())).Code);
+        f.Request.Returns = f.Sources.Values.SelectMany(value => value.Items)
+            .Select(value => new BillItemReturnRequest
+            {
+                OrderItemId = value.OrderItemId,
+                Quantity = value.Quantity
+            }).ToList();
+        var preview = await f.Preview();
+        Assert.False(preview.CanCreate);
+        Assert.Equal("NoBillableItems", preview.Code);
+        Assert.Equal("NoBillableItems", (await Assert.ThrowsAsync<BillingException>(() => f.Service.Create(f.Restaurant, f.Id, f.Request, default))).Code);
+    }
+
+    [Fact]
     public async Task PreviewDeduplicatesMergedSessionsAndCreatesNoInvoiceOrLock()
     {
         await using var f = await Fixture.Create();
@@ -160,12 +382,21 @@ public sealed class JointBillTests
     public async Task PaymentDetectedDuringCancelPaysAllCheckoutsAndBlocksCancellation()
     {
         await using var f = await Fixture.Create();
+        f.Request.Returns =
+        [
+            new BillItemReturnRequest
+            {
+                OrderItemId = f.Sources.Values.First().Items[0].OrderItemId,
+                Quantity = 1
+            }
+        ];
         await f.CreateBill();
         await f.CreateQr();
         await f.Service.Print(f.Restaurant, f.Id, default);
         f.Provider.Settle((long)f.Provider.Value!.Amount);
         var error = await Assert.ThrowsAsync<BillingException>(() => f.Service.Cancel(f.Restaurant, f.Id, default));
         Assert.Equal("AlreadyPaid", error.Code);
+        Assert.Empty(f.ReturnInventory.Reversed);
         Assert.Equal("Paid", (await f.Db.Bills.SingleAsync()).Status);
         Assert.All(await f.Db.BillCheckouts.ToListAsync(), value => Assert.Equal("Paid", value.Status));
         Assert.Single(await f.Db.Payments.ToListAsync());
@@ -423,6 +654,7 @@ public sealed class JointBillTests
         private Dictionary<Guid, Guid> TableIds { get; } = [];
         public JointBillRequest Request { get; } = new();
         public Remote Remote { get; } = new();
+        public ReturnInventory ReturnInventory { get; } = new();
         public TestPaidSessionClosureClient Closure { get; } = new();
         public PayOsPaymentServiceTests.FakeProvider Provider { get; } = new();
         public JointBillService Service { get; private set; } = null!;
@@ -448,6 +680,7 @@ public sealed class JointBillTests
             f.Sources.Add(second.TableSessionId, second);
             foreach (var source in f.Sources.Values)
             {
+                source.Items[0].ActiveCookingTaskIds = [Guid.NewGuid()];
                 f.TableIds[source.TableSessionId] = source.Items[0].OriginalTableId;
             }
             var register = new CashRegister
@@ -514,7 +747,7 @@ public sealed class JointBillTests
                 payOs: f.PayOs, methods: new PaymentMethodRepository(f.Db), closure: f.Closure);
             f.Service = new JointBillService(groups, bills, checks, payments, shifts,
                 new TaxFeePolicyRepository(f.Db), new VoucherRepository(f.Db), work, f.core.Actor,
-                f, f, f.core.Customers, f.Remote, f.PayOs, roles, Options.Create(f.core.Settings), TimeProvider.System);
+                f, f, f.core.Customers, f.Remote, f.PayOs, roles, Options.Create(f.core.Settings), TimeProvider.System, f.ReturnInventory);
             return f;
         }
 
@@ -584,6 +817,42 @@ public sealed class JointBillTests
         public ValueTask DisposeAsync()
         {
             return core.DisposeAsync();
+        }
+    }
+
+    internal sealed class ReturnInventory : IBillReturnInventoryClient
+    {
+        public int Commits { get; private set; }
+        public bool FailReverse { get; set; }
+        public bool LoseCommitReply { get; set; }
+        public Dictionary<Guid, decimal> RestoredCosts { get; } = [];
+        public Dictionary<Guid, BillStockReturnCommand> Posted { get; } = [];
+        public HashSet<Guid> Reversed { get; } = [];
+
+        public Task<BillStockReturnResult> CommitAsync(BillStockReturnCommand request, CancellationToken ct)
+        {
+            Commits++;
+            Posted.TryAdd(request.BillId, request);
+            if (LoseCommitReply)
+            {
+                throw new BillingException(503, "Reply lost", "ItemReturnPending");
+            }
+
+            return Task.FromResult(new BillStockReturnResult
+            {
+                RestoredCosts = RestoredCosts
+            });
+        }
+
+        public Task ReverseAsync(BillStockReturnCommand request, CancellationToken ct)
+        {
+            if (FailReverse)
+            {
+                throw new BillingException(503, "Stock busy", "ReturnReversalPending");
+            }
+
+            Reversed.Add(request.BillId);
+            return Task.CompletedTask;
         }
     }
 

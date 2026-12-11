@@ -33,6 +33,9 @@ public sealed class KitchenTaskTests
         await fixture.Service.SetStatus(task.KitchenTaskId, "Cooking", null, default);
         var ready = await fixture.Service.SetStatus(task.KitchenTaskId, "Ready", null, default);
         Assert.Equal("Ready", ready.Status);
+        var remake = await Assert.ThrowsAsync<OrderingException>(() => fixture.Service.RemakeTask(task.KitchenTaskId,
+            "Remake must not invalidate the frozen return allocation", default));
+        Assert.Equal(409, remake.StatusCode);
     }
 
     [Fact]

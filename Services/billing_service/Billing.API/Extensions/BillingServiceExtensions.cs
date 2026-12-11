@@ -166,6 +166,12 @@ public static class BillingServiceExtensions
 
         services.AddScoped<IPaymentCollectionService, PaymentCollectionService>();
         services.AddScoped<IJointBillService, JointBillService>();
+        services.AddGrpcClient<Backend.Contracts.Inventory.BillStockReturnGrpc.BillStockReturnGrpcClient>(options =>
+        {
+            options.Address = new Uri(configuration["GrpcServices:Inventory"]
+                ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Inventory."));
+        });
+        services.AddScoped<IBillReturnInventoryClient, BillReturnInventoryClient>();
         services.AddScoped<IJointBillEditAccess, JointBillEditAccess>();
         services.AddScoped<IJointCheckoutSourceClient, JointCheckoutSourceClient>();
         services.AddScoped<IPaymentCollectionPaymentService, PaymentCollectionPaymentService>();

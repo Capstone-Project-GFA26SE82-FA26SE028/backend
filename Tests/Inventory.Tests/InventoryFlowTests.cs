@@ -9,12 +9,117 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Shared.Persistence.RestaurantIsolation;
 using Shared.Persistence.UnitOfWorks;
+using Shared.Common.Billing;
 using Xunit;
 
 namespace Inventory.Tests;
 
 public sealed class InventoryFlowTests
 {
+    [Fact]
+    public async Task BillReturnAndCancellationReplayRestoreAndReverseExactlyOnce()
+    {
+        using var f = new Fixture();
+        var ingredient = await f.AddIngredient();
+        var receiptRequest = Receipt(ingredient.IngredientId);
+        receiptRequest.Items[0].ReceivedQuantity = 15;
+        receiptRequest.Items[0].PurchaseUnitPrice = 100;
+        var receipt = await f.Receipts.Create(receiptRequest, default);
+        await f.Receipts.Confirm(receipt.GoodsReceiptId, default);
+        var orderItemId = Guid.NewGuid();
+        var activeTaskId = Guid.NewGuid();
+        f.Db.StockMovements.Add(new StockMovement
+        {
+            StockMovementId = Guid.NewGuid(),
+            IngredientId = ingredient.IngredientId,
+            GoodsReceiptItemId = receipt.GoodsReceiptItems.Single().GoodsReceiptItemId,
+            OrderItemRef = orderItemId,
+            KitchenTaskRef = activeTaskId,
+            MovementType = "Cooking",
+            QuantityChange = -10,
+            CookingCostSnapshot = 1000,
+            CreatedAt = DateTime.UtcNow
+        });
+        ingredient.StockQuantity = 0;
+        f.Db.StockMovements.Add(new StockMovement
+        {
+            StockMovementId = Guid.NewGuid(),
+            IngredientId = ingredient.IngredientId,
+            GoodsReceiptItemId = receipt.GoodsReceiptItems.Single().GoodsReceiptItemId,
+            OrderItemRef = orderItemId,
+            KitchenTaskRef = Guid.NewGuid(),
+            MovementType = "Cooking",
+            QuantityChange = -5,
+            CookingCostSnapshot = 500,
+            CreatedAt = DateTime.UtcNow
+        });
+        await f.Db.SaveChangesAsync();
+        var command = ReturnCommand(f, orderItemId);
+        command.Items[0].ActiveCookingTaskIds = [activeTaskId];
+        var service = ReturnService(f);
+        var result = await service.Commit(command, default);
+        Assert.Equal(200, result.RestoredCosts[orderItemId]);
+        Assert.Equal(2, ingredient.StockQuantity);
+        await service.Commit(command, default);
+        Assert.Equal(2, ingredient.StockQuantity);
+        Assert.Equal(2, (await f.Lots.GetAll(ingredient.IngredientId, 1, 20, default)).Items.Single().RemainingQuantity);
+        await service.Reverse(command, default);
+        await service.Reverse(command, default);
+        Assert.Equal(0, ingredient.StockQuantity);
+        Assert.Equal(0, (await f.Lots.GetAll(ingredient.IngredientId, 1, 20, default)).Items.Single().RemainingQuantity);
+        await Error(409, () => service.Commit(command, default));
+        command.BillId = Guid.NewGuid();
+        command.Items[0].ReturnedQuantity = 3;
+        await service.Commit(command, default);
+        Assert.Equal(3, ingredient.StockQuantity);
+    }
+
+    [Fact]
+    public async Task ReturnWithoutAnIssueDoesNotInventStockAndReversalBeforeCommitIsATombstone()
+    {
+        using var f = new Fixture();
+        var command = ReturnCommand(f, Guid.NewGuid());
+        var service = ReturnService(f);
+        Assert.Empty((await service.Commit(command, default)).RestoredCosts);
+        Assert.Empty(await f.Db.StockMovements.ToListAsync());
+        command.BillId = Guid.NewGuid();
+        await service.Reverse(command, default);
+        await Error(409, () => service.Commit(command, default));
+        command.RestaurantId = Guid.NewGuid();
+        await Error(400, () => service.Commit(command, default));
+    }
+
+    private static BillStockReturnCommand ReturnCommand(Fixture f, Guid orderItemId)
+    {
+        if (!f.Scope.RestaurantId.HasValue)
+        {
+            f.Scope.Select(Guid.NewGuid());
+        }
+
+        return new BillStockReturnCommand
+        {
+            BillId = Guid.NewGuid(),
+            RestaurantId = f.Scope.RestaurantId!.Value,
+            Items =
+            [
+                new BillStockReturnLine
+                {
+                    OrderItemId = orderItemId,
+                    OrderedQuantity = 10,
+                    ReturnedQuantity = 2,
+                    RestoreStock = true
+                }
+            ]
+        };
+    }
+
+    private static BillStockReturnService ReturnService(Fixture f)
+    {
+        return new BillStockReturnService(new BillStockReturnRepository(f.Db), new IngredientRepository(f.Db),
+            new StockLotRepository(f.Db), new InventoryTransaction(new UnitOfWork<InventoryDbContext>(f.Db)),
+            f.Access, f.Scope, TimeProvider.System);
+    }
+
     [Fact]
     public async Task RecipeReferenceLookupReturnsInactiveIngredientsAndExistingUnits()
     {

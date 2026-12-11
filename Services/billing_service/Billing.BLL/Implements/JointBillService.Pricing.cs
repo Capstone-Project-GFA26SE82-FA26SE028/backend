@@ -95,6 +95,7 @@ public sealed partial class JointBillService
             VatRateSnapshot = effective[0].VatRate,
             ServiceRateSnapshot = effective[0].ServiceEnabled ? effective[0].ServiceRate : 0
         };
+        BillItemReturns.Apply(plan);
         AddLines(draft, plan);
         if (customerId.HasValue)
         {
@@ -203,6 +204,21 @@ public sealed partial class JointBillService
             draft.DiscountAmount,
             draft.TotalAmount,
             plan.VoucherId,
+            Returns = request.Returns.Where(value => value.Quantity > 0).OrderBy(value => value.OrderItemId).Select(value => new
+            {
+                value.OrderItemId,
+                value.Quantity,
+                value.Kind,
+                Reason = value.Quantity > 0 ? value.Reason?.Trim() : null
+            }),
+            ReturnStockProof = plan.Sources.SelectMany(value => value.Items)
+                .Where(value => value.Item.ReturnedQuantity > 0 && value.Item.ReturnKind == "Unused")
+                .OrderBy(value => value.OrderItemId).Select(value => new
+                {
+                    value.OrderItemId,
+                    HasCompleteCost = value.CogsSnapshot.HasValue,
+                    Tasks = value.ActiveCookingTaskIds.Order()
+                }),
             Adjustments = draft.BillAdjustments.Select(value => new
             {
                 value.Type,
@@ -220,6 +236,10 @@ public sealed partial class JointBillService
             foreach (var item in snapshot.Items)
             {
                 item.Item.SourceFingerprint = plan.Hashes[snapshot.TableSessionId];
+                item.Item.StockReturnStatus = item.Item.ReturnedQuantity == 0 ? null
+                    : bill.BillId == Guid.Empty ? "NotCommitted"
+                    : item.Item.ReturnKind == "NotServed" ? "NotApplicable"
+                    : plan.RestoredCosts.ContainsKey(item.OrderItemId) ? "Restocked" : "NotRestocked";
                 var price = BillService.UnitPrice(item.Item);
                 bill.BillLines.Add(new BillLine
                 {
@@ -229,12 +249,12 @@ public sealed partial class JointBillService
                     OriginalTableRef = item.OriginalTableId,
                     OrderItemRef = item.OrderItemId,
                     ComboGroupRef = item.ComboGroupId,
-                    Quantity = item.Quantity,
+                    Quantity = BillItemReturns.BillableQuantity(item),
                     UnitPriceSnapshot = price,
-                    CogsSnapshot = item.CogsSnapshot,
+                    CogsSnapshot = BillItemReturns.Cost(item, plan),
                     ItemSnapshot = JsonSerializer.Serialize(item.Item)
                 });
-                bill.SubTotal += price * item.Quantity;
+                bill.SubTotal += price * BillItemReturns.BillableQuantity(item);
             }
         }
     }
@@ -252,5 +272,7 @@ public sealed partial class JointBillService
         {
             throw new BillingException(400, "Cần phiên chính, từ 1 đến 20 phiên và ca thu ngân hợp lệ.", "InvalidJointBillRequest");
         }
+
+        BillItemReturns.Validate(request.Returns);
     }
 }
