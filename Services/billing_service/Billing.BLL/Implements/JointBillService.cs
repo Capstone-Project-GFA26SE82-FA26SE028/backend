@@ -124,6 +124,7 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
             repository.Add(value);
             foreach (var sessionId in plan.Hashes.Keys.Order())
             {
+                await checkouts.ReleaseBareSubmittedAsync(sessionId, shift.CashRegisterId, value.CreatedAt, ct);
                 checkouts.Add(new BillCheckout
                 {
                     CheckoutId = CheckoutId(id, sessionId, request.PrimarySessionId),

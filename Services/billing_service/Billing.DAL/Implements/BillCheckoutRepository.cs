@@ -183,4 +183,25 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
     {
         db.BillCheckouts.Add(value);
     }
+
+    public async Task ReleaseBareSubmittedAsync(Guid sessionId, Guid cashRegisterId, DateTime releasedAt, CancellationToken ct)
+    {
+        var submitted = await db.BillCheckouts
+            .Where(value => value.TableSessionRef == sessionId && value.ReleasedAt == null
+                && value.Status == "Submitted" && value.JointBillId == null && value.BillId == null && value.PreparedAt == null)
+            .SingleOrDefaultAsync(ct);
+        if (submitted is null)
+        {
+            return;
+        }
+
+        if (submitted.CashRegisterId.HasValue && submitted.CashRegisterId.Value != cashRegisterId)
+        {
+            throw new Billing.Common.Exceptions.BillingException(409, "Phiên đã thuộc quầy thu ngân khác.", "SessionReserved");
+        }
+
+        submitted.Status = "Released";
+        submitted.ReleasedAt = releasedAt;
+        await db.SaveChangesAsync(ct);
+    }
 }
