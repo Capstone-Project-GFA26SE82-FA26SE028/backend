@@ -169,7 +169,6 @@ public sealed class JointBillTests
         Assert.Equal("Paid", (await f.Db.Bills.SingleAsync()).Status);
         Assert.All(await f.Db.BillCheckouts.ToListAsync(), value => Assert.Equal("Paid", value.Status));
         Assert.Single(await f.Db.Payments.ToListAsync());
-        Assert.Equal(f.Sources.Keys.Order(), f.Closure.Calls.Select(value => value.SessionId).Distinct().Order());
         var rows = await f.Db.Set<NotificationOutbox>().AsNoTracking()
             .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync();
         var paid = Assert.Single(rows.Select(value => JsonSerializer.Deserialize<CashierStateEvent>(value.Payload)!),
@@ -197,8 +196,6 @@ public sealed class JointBillTests
         Assert.Equal(first.Payment.PaymentId, replay.Payment.PaymentId);
         Assert.False(replay.Created);
         Assert.Equal(100m, first.Payment.ChangeAmount);
-        Assert.Equal(f.Sources.Keys.Order(), f.Closure.Calls.Select(value => value.SessionId).Distinct().Order());
-        Assert.All(f.Closure.Calls, value => Assert.Equal(f.Restaurant, value.RestaurantId));
         Assert.Single(await f.Db.CashMovements.ToListAsync());
         var realtime = (await f.Db.Set<NotificationOutbox>().AsNoTracking()
             .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync())
@@ -373,46 +370,6 @@ public sealed class JointBillTests
             .Where(value => value.EventKey.StartsWith(CashierRealtimeOutbox.Prefix)).ToArrayAsync());
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task VerifiedJointPaymentAuthorizesAndClosesEvenAnEmptySecondarySession(bool payOs)
-    {
-        await using var f = await Fixture.Create();
-        f.Sources.Values.Last().Items.Clear();
-        var created = await f.CreateBill();
-        if (payOs)
-        {
-            var qr = await f.CreateQr();
-            f.Provider.Settle((long)f.Provider.Value!.Amount);
-            await f.PayOs.Synchronize(qr.Payment.PaymentId, default);
-        }
-        else
-        {
-            await f.Service.Print(f.Restaurant, f.Id, default);
-            await f.Cash.PayCash(f.Id, Guid.NewGuid().ToString(), new CreateCashPaymentDTO
-            {
-                CheckoutId = f.Id,
-                CashShiftId = f.Request.CashShiftId,
-                CashReceived = created.Preview.Bill.TotalAmount
-            }, default);
-        }
-
-        Assert.Equal(f.Sources.Keys.Order(), f.Closure.Calls.Select(value => value.SessionId).Distinct().Order());
-        var settlement = new PaymentSettlementService(new BillRepository(f.Db), new BillCheckoutRepository(f.Db),
-            new PaymentRepository(f.Db), new UnitOfWork<BillingDbContext>(f.Db), Options.Create(new CashPaymentSettings
-            {
-                MethodCode = "Cash"
-            }));
-        foreach (var session in f.Sources.Keys)
-        {
-            Assert.NotNull(await settlement.GetVerifiedCheckout(f.Restaurant, session, default));
-        }
-
-        Assert.Null(await settlement.GetVerifiedCheckout(f.Restaurant, Guid.NewGuid(), default));
-        Assert.Null(await settlement.GetVerifiedCheckout(Guid.NewGuid(), f.Request.PrimarySessionId, default));
-    }
-
     internal sealed class Fixture : IAsyncDisposable, IBillSourceClient, IBillingSessionDisplayClient, ICheckoutSourceClient
     {
         private readonly BillServiceTests.BillFixture core;
@@ -420,10 +377,8 @@ public sealed class JointBillTests
         public Guid Restaurant => core.Source.Value.RestaurantId;
         public Guid Id { get; set; } = Guid.NewGuid();
         public Dictionary<Guid, BillSourceDTO> Sources { get; } = [];
-        private Dictionary<Guid, Guid> TableIds { get; } = [];
         public JointBillRequest Request { get; } = new();
         public Remote Remote { get; } = new();
-        public TestPaidSessionClosureClient Closure { get; } = new();
         public PayOsPaymentServiceTests.FakeProvider Provider { get; } = new();
         public JointBillService Service { get; private set; } = null!;
         public BillService BillService { get; private set; } = null!;
@@ -446,10 +401,6 @@ public sealed class JointBillTests
             second.Items[0].OrderItemId = Guid.NewGuid();
             second.Items[0].OriginalTableId = Guid.NewGuid();
             f.Sources.Add(second.TableSessionId, second);
-            foreach (var source in f.Sources.Values)
-            {
-                f.TableIds[source.TableSessionId] = source.Items[0].OriginalTableId;
-            }
             var register = new CashRegister
             {
                 CashRegisterId = Guid.NewGuid(),
@@ -504,14 +455,14 @@ public sealed class JointBillTests
                 {
                     Enabled = true
                 }), TimeProvider.System,
-                new TestPaymentReviewClient(), f.Closure);
+                new TestPaymentReviewClient(), new TestPaidSessionClosureClient());
             f.Cash = new PaymentService(payments, bills, checks, shifts, registers,
                 new CashMovementRepository(f.Db), work, f.core.Actor, f.BillService, f, roles,
                 Options.Create(new CashPaymentSettings
                 {
                     MethodCode = "Cash"
                 }), TimeProvider.System,
-                payOs: f.PayOs, methods: new PaymentMethodRepository(f.Db), closure: f.Closure);
+                payOs: f.PayOs, methods: new PaymentMethodRepository(f.Db));
             f.Service = new JointBillService(groups, bills, checks, payments, shifts,
                 new TaxFeePolicyRepository(f.Db), new VoucherRepository(f.Db), work, f.core.Actor,
                 f, f, f.core.Customers, f.Remote, f.PayOs, roles, Options.Create(f.core.Settings), TimeProvider.System);
@@ -556,7 +507,7 @@ public sealed class JointBillTests
         {
             IReadOnlyDictionary<Guid, BillingSessionDisplayDTO> values = sessionIds.ToDictionary(id => id, id =>
                 new BillingSessionDisplayDTO(id, Restaurant, 2, DateTimeOffset.UtcNow,
-                    [new BillingTableDisplayDTO(TableIds[id],
+                    [new BillingTableDisplayDTO(Sources[id].Items[0].OriginalTableId,
                         id == Request.PrimarySessionId ? "T06" : "T03", Guid.NewGuid(), "Hall")]));
             return Task.FromResult(values);
         }

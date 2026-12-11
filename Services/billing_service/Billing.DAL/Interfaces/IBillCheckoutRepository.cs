@@ -13,8 +13,6 @@ public interface IBillCheckoutRepository
     Task<IReadOnlyList<PaymentSubmissionDTO>> GetIncomingCandidatesAsync(Guid restaurantId, Guid cashRegisterId, CancellationToken ct);
     Task<IReadOnlyList<PaymentSubmissionDTO>> GetPaidCandidatesAsync(Guid restaurantId, Guid cashRegisterId,
         Guid cashShiftId, CancellationToken ct);
-    Task<IReadOnlyList<Guid>> GetPaidSessionIdsAsync(Guid billId, CancellationToken ct);
-
     Task MarkBillPaidAsync(Guid billId, CancellationToken ct)
     {
         return Task.CompletedTask;

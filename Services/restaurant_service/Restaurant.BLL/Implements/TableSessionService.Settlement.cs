@@ -137,7 +137,6 @@ public sealed partial class TableSessionService
                 guest.RevokedAt = now;
             }
 
-            sessions.EnqueueClosedEvent(restaurantId, sessionId, tableIds);
             return true;
         }, ct);
     }

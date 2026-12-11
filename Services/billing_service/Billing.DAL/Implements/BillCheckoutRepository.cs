@@ -162,13 +162,6 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
         }).ToArray();
     }
 
-    public async Task<IReadOnlyList<Guid>> GetPaidSessionIdsAsync(Guid billId, CancellationToken ct)
-    {
-        return await db.BillCheckouts.AsNoTracking().Where(value => value.BillId == billId
-                && value.Status == "Paid" && value.ReleasedAt == null)
-            .Select(value => value.TableSessionRef).Distinct().OrderBy(value => value).ToArrayAsync(ct);
-    }
-
     public async Task MarkBillPaidAsync(Guid billId, CancellationToken ct)
     {
         var values = await db.BillCheckouts.Where(value => value.BillId == billId

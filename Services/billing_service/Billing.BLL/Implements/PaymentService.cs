@@ -37,9 +37,10 @@ public sealed class PaymentService(IPaymentRepository payments, IBillRepository 
         if (closure is not null)
         {
             var bill = await bills.GetDetailsAsync(billId, ct);
-            if (bill is not null)
+            var sessionId = bill?.BillLines.FirstOrDefault()?.TableSessionRef;
+            if (sessionId.HasValue && bill?.PrimarySessionRef is null)
             {
-                await PaidBillSessions.TryClose(bill, checkouts, closure, ct);
+                await closure.TryCloseAsync(result.Payment.RestaurantId, sessionId.Value, ct);
             }
         }
 

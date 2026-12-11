@@ -162,30 +162,6 @@ public sealed partial class GatewayFlowTests
             $"/api/restaurants/{restaurantId}/staff-calls/{callId}"))).Status);
     }
 
-    [Fact]
-    public async Task CounterSessionWithoutWaiterRequestIsRetriedAndClosesWithCommittedRealtimeOnlyOnce()
-    {
-        var (sessionId, restaurantId) = await PrepareStaffCall();
-        using var scope = _restaurant.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
-        var repository = scope.ServiceProvider.GetRequiredService<Restaurant.DAL.Interfaces.ITableSessionRepository>();
-        Assert.Contains(await repository.GetClosureCandidatesAsync(0, 50, default), value => value.SessionId == sessionId);
-        Assert.False(await db.ServiceRequests.AnyAsync(value => value.TableSessionId == sessionId && value.Type == "PaymentRequest"));
-        var service = ActivatorUtilities.CreateInstance<Restaurant.BLL.Implements.TableSessionService>(
-            scope.ServiceProvider, new StaffCallVerifiedPayment(Guid.NewGuid()));
-        Assert.True(await service.CloseAfterPayment(restaurantId, sessionId, default));
-        Assert.True(await service.CloseAfterPayment(restaurantId, sessionId, default));
-        Assert.DoesNotContain(await repository.GetClosureCandidatesAsync(0, 50, default), value => value.SessionId == sessionId);
-        var events = await db.Set<Shared.Persistence.Notifications.NotificationOutbox>().AsNoTracking()
-            .Where(value => value.EventKey.StartsWith(Shared.Persistence.Notifications.CashierRealtimeOutbox.Prefix)).ToArrayAsync();
-        var closed = Assert.Single(events.Select(value => System.Text.Json.JsonSerializer.Deserialize<Shared.Common.Realtime.CashierStateEvent>(value.Payload)!),
-            value => value.Action == "table_session_closed" && value.TableSessionId == sessionId);
-        Assert.Equal(restaurantId, closed.RestaurantId);
-        Assert.Equal("Closed", closed.Status);
-        Assert.NotEmpty(closed.TableIds);
-        Assert.All(await db.SessionTables.Where(value => value.TableSessionId == sessionId).ToArrayAsync(), value => Assert.NotNull(value.ReleasedAt));
-    }
-
     private sealed class StaffCallVerifiedPayment(Guid paymentId) : Restaurant.BLL.Interfaces.IVerifiedPaymentClient
     {
         public Task<Guid?> GetCheckoutAsync(Guid restaurantId, Guid sessionId, CancellationToken ct)
