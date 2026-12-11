@@ -8,7 +8,6 @@ public sealed class RestaurantStaffRealtimeEvent
 
     public IReadOnlyList<Guid> TableSessionIds { get; set; } = [];
 
-    public IReadOnlyList<Guid> TableIds { get; set; } = [];
     public string? Status { get; set; }
 
     public DateTimeOffset? OccurredAt { get; set; }

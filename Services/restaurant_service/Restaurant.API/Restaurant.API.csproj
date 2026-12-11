@@ -23,6 +23,5 @@
   <ItemGroup>
     <Protobuf Include="../../../Contracts/Protos/notifications.proto" GrpcServices="Client" />
     <Compile Include="../../../Shared/RestaurantIsolation/NotificationOutboxWorker.cs" Link="Notifications/NotificationOutboxWorker.cs" />
-    <Compile Include="../../../Shared/RestaurantIsolation/CashierRealtimeOutboxWorker.cs" Link="Notifications/CashierRealtimeOutboxWorker.cs" />
   </ItemGroup>
 </Project>

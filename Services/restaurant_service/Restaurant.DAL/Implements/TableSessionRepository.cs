@@ -1,5 +1,3 @@
-using Shared.Common.Realtime;
-using Shared.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Restaurant.DAL.Interfaces;
 using Restaurant.DAL.Models;
@@ -10,37 +8,6 @@ namespace Restaurant.DAL.Implements;
 public sealed class TableSessionRepository(RestaurantDbContext db)
     : GenericRepository<TableSession, RestaurantDbContext>(db), ITableSessionRepository
 {
-    public void EnqueueClosedEvent(Guid restaurantId, Guid sessionId, IReadOnlyList<Guid> tableIds)
-    {
-        CashierRealtimeOutbox.Enqueue(_context, new CashierStateEvent
-        {
-            RestaurantId = restaurantId,
-            Scope = "tables",
-            Action = "table_session_closed",
-            TableSessionId = sessionId,
-            TableSessionIds = [sessionId],
-            TableIds = tableIds,
-            Status = "Closed"
-        });
-    }
-
-    public async Task<IReadOnlyList<(Guid RestaurantId, Guid SessionId)>> GetClosureCandidatesAsync(int offset, int size, CancellationToken ct)
-    {
-        // An open session is the durable retry marker, including cashier-created joint bills
-        // which have no waiter payment request. Billing verifies payment before any closure.
-        var rows = await _context.TableSessions.AsNoTracking()
-            .Where(session => session.Status == "Open" && session.ClosedAt == null
-                && session.SessionTables.Any(link => link.ReleasedAt == null))
-            .OrderBy(session => session.OpenedAt).ThenBy(session => session.TableSessionId)
-            .Select(session => new
-            {
-                SessionId = session.TableSessionId,
-                RestaurantId = session.SessionTables.Where(link => link.ReleasedAt == null)
-                    .OrderBy(link => link.TableId).Select(link => link.Table.Area.RestaurantId).FirstOrDefault()
-            }).Skip(offset).Take(size).ToListAsync(ct);
-        return rows.Select(value => (value.RestaurantId, value.SessionId)).ToArray();
-    }
-
     public Task<List<TableSession>> GetBillingDisplaysAsync(Guid restaurantId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         return _context.TableSessions.AsNoTracking()

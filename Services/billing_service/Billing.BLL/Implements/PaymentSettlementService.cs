@@ -31,8 +31,7 @@ public sealed class PaymentSettlementService(IBillRepository bills, IBillCheckou
             if (bill is null || bill.RestaurantId != restaurantId || bill.Status != PaymentStatuses.Paid || !bill.PaidAt.HasValue
                 || bill.Currency != "VND" || bill.TotalAmount <= 0 || decimal.Truncate(bill.TotalAmount) != bill.TotalAmount
                 || bill.BillLines.Count == 0 || (!bill.PrimarySessionRef.HasValue && bill.BillLines.Any(line => line.TableSessionRef != sessionId))
-                || (!bill.PrimarySessionRef.HasValue && !bill.BillLines.Any(line => line.TableSessionRef == sessionId))
-                || (bill.PrimarySessionRef.HasValue && checkout.JointBillId != bill.BillId)
+                || !bill.BillLines.Any(line => line.TableSessionRef == sessionId)
                 || PayOsPaymentService.Hash(bill) != checkout.SourceHash)
             {
                 return null;
@@ -45,7 +44,7 @@ public sealed class PaymentSettlementService(IBillRepository bills, IBillCheckou
                 return checkout.CheckoutId;
             }
 
-            if ((!bill.PrimarySessionRef.HasValue && !PayOsPaymentRules.HasPresentedBill(checkout)) || blocking.Length != 1)
+            if (!PayOsPaymentRules.HasPresentedBill(checkout) || blocking.Length != 1)
             {
                 return null;
             }
