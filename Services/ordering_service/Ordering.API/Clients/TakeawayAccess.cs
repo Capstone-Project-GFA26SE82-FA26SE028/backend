@@ -58,6 +58,42 @@ public sealed class TakeawayAccess(UserGrpc.UserGrpcClient identity,
         return userId;
     }
 
+    public async Task<(Guid UserId, string? FullName)?> TryGetLoggedInCustomerAsync(CancellationToken ct)
+    {
+        var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
+        if (string.IsNullOrWhiteSpace(authorization))
+        {
+            return null;
+        }
+
+        try
+        {
+            var headers = new Metadata
+            {
+                { "authorization", authorization }
+            };
+            var deadline = DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds);
+            var user = await identity.GetMeAsync(new GetMeRequest(), headers, deadline: deadline, cancellationToken: ct);
+            if (!user.IsSuccess || user.Result is null || !user.Result.IsActive
+                || user.Result.RoleId != "customer"
+                || !Guid.TryParse(user.Result.UserId, out var userId) || userId == Guid.Empty)
+            {
+                return null;
+            }
+
+            var fullName = string.IsNullOrWhiteSpace(user.Result.FullName) ? null : user.Result.FullName.Trim();
+            return (userId, fullName);
+        }
+        catch (RpcException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     private Metadata AuthorizationHeaders()
     {
         var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();

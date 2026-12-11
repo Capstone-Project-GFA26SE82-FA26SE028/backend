@@ -3,12 +3,53 @@ using Backend.Contracts.Ordering;
 using Grpc.Core;
 using Ordering.BLL.Interfaces;
 using Ordering.Common.DTOs;
+using Shared.Persistence.RestaurantIsolation;
 using Ordering.Common.Exceptions;
 
 namespace Ordering.API.GrpcServices;
 
-public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrpcBase
+public sealed class OrderGrpcService(IOrderService service, RestaurantDataScope scope) : OrderGrpc.OrderGrpcBase
 {
+    public override async Task<PopularItemsReply> GetPopularItems(PopularItemsRequest request, ServerCallContext context)
+    {
+        var access = request.Access ?? new OrderingAccess();
+        Guid? customerRef = request.HasCustomerRef && Guid.TryParse(request.CustomerRef, out var parsedRef) && parsedRef != Guid.Empty
+            ? parsedRef
+            : null;
+        var result = await service.GetPopularItems(
+            Guid.Parse(access.TableSessionId),
+            access.GuestToken,
+            scope.RestaurantId,
+            customerRef,
+            request.Limit,
+            request.Days,
+            context.CancellationToken);
+
+        var reply = new PopularItemsReply
+        {
+            RestaurantId = result.RestaurantId.ToString(),
+            IsCustomerAuthenticated = result.IsCustomerAuthenticated
+        };
+        if (!string.IsNullOrWhiteSpace(result.CustomerName))
+        {
+            reply.CustomerName = result.CustomerName;
+        }
+
+        reply.Items.AddRange(result.Items.Select(item => new PopularItemInfo
+        {
+            ItemId = item.ItemId.ToString(),
+            TotalQuantity = item.TotalQuantity,
+            OrderCount = item.OrderCount
+        }));
+        reply.CustomerFavorites.AddRange(result.CustomerFavorites.Select(item => new PopularItemInfo
+        {
+            ItemId = item.ItemId.ToString(),
+            TotalQuantity = item.TotalQuantity,
+            OrderCount = item.OrderCount
+        }));
+        return reply;
+    }
+
     public override async Task<RefundAccountInfo> GetRefundAccount(TakeawayIdRequest request, ServerCallContext context)
     {
         return MapRefund(await service.GetRefundAccount(Guid.Parse(request.RestaurantId), Guid.Parse(request.OrderId), context.CancellationToken));

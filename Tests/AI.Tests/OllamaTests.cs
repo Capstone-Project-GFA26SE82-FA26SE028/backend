@@ -157,7 +157,202 @@ public sealed class OllamaTests
         Assert.Equal(1, context.ModelCalls);
         Assert.Equal("Chào bạn! Hôm nay quán có món Beef rice rất ngon, bạn có muốn thử không?", result.Answer);
         var card = Assert.Single(result.Items);
-        Assert.Equal(context.Menu[0].ItemId, card.ItemId);
+        var expectedName = context.ChatModelRequest!.Menu.Single(item => item.Key == "m0").Name;
+        Assert.Equal(expectedName, card.ItemName);
+    }
+
+    [Fact]
+    public async Task ChatServiceNaturalReplyStripsInternalMenuKeysFromAnswer()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Plan = new ChatPlanDTO
+        {
+            Intent = "recommendation",
+            Language = "vi",
+            Preference = "none",
+            Reply = "Bạn có thể thử Beef rice (m0) và Lemon tea [m1] nhé!",
+            RecommendationKeys = ["m0", "m1"],
+            InformationKeys = []
+        };
+
+        var result = await context.Chat().Chat(context.Question("Gợi ý món giúp mình"), default);
+
+        Assert.Equal("Bạn có thể thử Beef rice và Lemon tea nhé!", result.Answer);
+        Assert.Equal(2, result.Items.Count);
+    }
+
+    [Fact]
+    public async Task OllamaNaturalChatSendsMultiTurnHistoryAsNativeMessages()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.Provider = "Ollama";
+        context.Settings.NaturalReply = true;
+        using var capacity = new ModelCapacity(Options.Create(context.Settings));
+        using var http = CreateHttp(async (request, ct) =>
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            using var json = JsonDocument.Parse(body);
+            var messages = json.RootElement.GetProperty("messages");
+            Assert.Equal(4, messages.GetArrayLength());
+            Assert.Equal("system", messages[0].GetProperty("role").GetString());
+            Assert.Equal("user", messages[1].GetProperty("role").GetString());
+            Assert.Equal("assistant", messages[2].GetProperty("role").GetString());
+            Assert.Equal("user", messages[3].GetProperty("role").GetString());
+            Assert.Equal(1.15, json.RootElement.GetProperty("options").GetProperty("repeat_penalty").GetDouble());
+            return CreateOllamaChatResponse(new
+            {
+                reply = "Mình chỉ dựa vào mô tả thực đơn chứ chưa có số liệu bán chạy của quán đâu bạn nhé!",
+                intent = "clarify",
+                language = "vi",
+                preference = "none",
+                needsFoodVerification = false,
+                rememberFoodRestriction = false,
+                informationKeys = Array.Empty<string>(),
+                recommendationKeys = Array.Empty<string>(),
+                maximumPrice = (decimal?)null
+            });
+        });
+
+        var client = new OllamaModelClient(http, capacity, Options.Create(CreateOllamaSettings()), Options.Create(context.Settings), NullLogger<OllamaModelClient>.Instance);
+        var plan = await client.ChatAsync(new ChatModelRequestDTO(
+            "dựa vào đâu?",
+            [
+                new ConversationTurn("user", "món nào best seller?"),
+                new ConversationTurn("assistant", "Mình chưa có thống kê bán chạy của quán.")
+            ],
+            [new ModelItemDTO("m0", "Beef rice", "Main dishes", null, 45000, true)]), default);
+
+        Assert.Contains("chưa có số liệu bán chạy", plan.Reply);
+        Assert.Empty(plan.RecommendationKeys);
+    }
+
+    [Fact]
+    public async Task ChatServiceNaturalReplyPrioritizesPopularItemsAndIncludesSmartContext()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Menu[0].PreparationTimeMinutes = 8;
+        context.Menu[0].OptionSummary = "Size: Lớn (+10.000₫)";
+        context.Plan = new ChatPlanDTO
+        {
+            Intent = "recommendation",
+            Language = "vi",
+            Preference = "none",
+            Reply = "Theo thống kê đơn gần đây, Beef rice đang được gọi nhiều nhất với 42 phần và làm khá nhanh chỉ tầm 8 phút nhé!",
+            RecommendationKeys = ["m0"],
+            InformationKeys = []
+        };
+
+        var popularClient = new StubPopularMenuClient(new PopularMenuContextDTO(
+            [new PopularMenuItemDTO(context.Menu[0].ItemId, 42, 30)],
+            [new PopularMenuItemDTO(context.Menu[1].ItemId, 6, 4)],
+            true,
+            "Nguyễn Văn An"));
+        var options = Options.Create(context.Settings);
+        var chatService = new AI.BLL.Implements.ChatService(
+            context,
+            new AI.BLL.Implements.MenuContextReader(context, options),
+            context,
+            new ChatContextToken(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System),
+            options,
+            TimeProvider.System,
+            popularClient);
+
+        var result = await chatService.Chat(context.Question("Hôm nay nên gọi gì?"), default);
+
+        Assert.NotNull(context.ChatModelRequest);
+        Assert.NotEmpty(context.ChatModelRequest!.MealPeriod!);
+        Assert.NotEmpty(context.ChatModelRequest.Categories);
+        Assert.True(context.ChatModelRequest.IsCustomerLoggedIn);
+        Assert.Equal("Nguyễn Văn An", context.ChatModelRequest.CustomerName);
+        Assert.Contains(context.ChatModelRequest.TopOrderedSummary, line => line.Contains("Beef rice") && line.Contains("42"));
+        Assert.Contains(context.ChatModelRequest.CustomerFavoriteSummary, line => line.Contains("Lemon tea") && line.Contains("6"));
+        var topItem = context.ChatModelRequest.Menu.Single(item => item.Name == "Beef rice");
+        Assert.Equal(42, topItem.OrderedQuantity);
+        Assert.True(topItem.IsTopOrdered);
+        Assert.Equal(8, topItem.PreparationTimeMinutes);
+        Assert.Equal("Size: Lớn (+10.000₫)", topItem.OptionSummary);
+        var favoriteItem = context.ChatModelRequest.Menu.Single(item => item.Name == "Lemon tea");
+        Assert.Equal(6, favoriteItem.CustomerOrderedQuantity);
+        Assert.True(favoriteItem.IsCustomerFavorite);
+        Assert.Single(result.Items);
+    }
+
+    [Fact]
+    public async Task OllamaNaturalChatPayloadIncludesCustomerFavoritesTopOrderedAndSmartMenuFields()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.Provider = "Ollama";
+        context.Settings.NaturalReply = true;
+        using var capacity = new ModelCapacity(Options.Create(context.Settings));
+        using var http = CreateHttp(async (request, ct) =>
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            using var json = JsonDocument.Parse(body);
+            var userContent = json.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!;
+            using var payload = JsonDocument.Parse(userContent);
+            Assert.Equal("buổi trưa", payload.RootElement.GetProperty("mealPeriod").GetString());
+            Assert.True(payload.RootElement.GetProperty("customer").GetProperty("isLoggedIn").GetBoolean());
+            Assert.Equal("An", payload.RootElement.GetProperty("customer").GetProperty("name").GetString());
+            Assert.Equal("Phở bò (khách đã đặt 5 phần)", payload.RootElement.GetProperty("customer").GetProperty("favoriteDishes")[0].GetString());
+            Assert.Equal("Phở bò (đã gọi 25 phần)", payload.RootElement.GetProperty("topOrdered")[0].GetString());
+            var row = payload.RootElement.GetProperty("menu")[0];
+            Assert.Equal(7, row[5].GetInt32());
+            Assert.Equal(25, row[6].GetInt32());
+            Assert.True(row[7].GetBoolean());
+            Assert.Equal(5, row[8].GetInt32());
+            Assert.True(row[9].GetBoolean());
+            Assert.Equal("Thêm trứng (+10.000₫)", row[10].GetString());
+            return CreateOllamaChatResponse(new
+            {
+                reply = "Chào buổi trưa An! Mình thấy mấy lần trước bạn hay gọi Phở bò, hôm nay bạn muốn dùng lại món quen này không?",
+                intent = "recommendation",
+                language = "vi",
+                preference = "warm",
+                needsFoodVerification = false,
+                rememberFoodRestriction = false,
+                informationKeys = Array.Empty<string>(),
+                recommendationKeys = new[] { "m0" },
+                maximumPrice = (decimal?)null
+            });
+        });
+
+        var client = new OllamaModelClient(http, capacity, Options.Create(CreateOllamaSettings()), Options.Create(context.Settings), NullLogger<OllamaModelClient>.Instance);
+        var modelRequest = new ChatModelRequestDTO(
+            "Gợi ý giúp mình món hôm nay",
+            [],
+            [
+                new ModelItemDTO("m0", "Phở bò", "Món chính", "Nước dùng hầm xương", 65000, true)
+                {
+                    PreparationTimeMinutes = 7,
+                    OrderedQuantity = 25,
+                    IsTopOrdered = true,
+                    CustomerOrderedQuantity = 5,
+                    IsCustomerFavorite = true,
+                    OptionSummary = "Thêm trứng (+10.000₫)"
+                }
+            ])
+        {
+            MealPeriod = "buổi trưa",
+            IsCustomerLoggedIn = true,
+            CustomerName = "An",
+            CustomerFavoriteSummary = ["Phở bò (khách đã đặt 5 phần)"],
+            TopOrderedSummary = ["Phở bò (đã gọi 25 phần)"],
+            Categories = ["Món chính"]
+        };
+
+        var plan = await client.ChatAsync(modelRequest, default);
+
+        Assert.Contains("Phở bò", plan.Reply);
+    }
+
+    private sealed class StubPopularMenuClient(PopularMenuContextDTO insights) : IPopularMenuClient
+    {
+        public Task<PopularMenuContextDTO> GetMenuInsightsAsync(GuestContext guest, VerifiedGuest verifiedGuest, int limit, int days, CancellationToken ct)
+        {
+            return Task.FromResult(insights);
+        }
     }
 
     private static OllamaSettings CreateOllamaSettings()

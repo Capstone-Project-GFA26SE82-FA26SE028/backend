@@ -44,6 +44,17 @@ public sealed class GuestAccessClient(
             throw new AIException(503, "The restaurant for this QR session could not be verified.");
         }
 
-        return new VerifiedGuest(sessionId, guestId, restaurantId, expiresAt);
+        Guid? customerId = reply.HasCustomerId && Guid.TryParse(reply.CustomerId, out var parsedCustomerId) && parsedCustomerId != Guid.Empty
+            ? parsedCustomerId
+            : null;
+        var customerName = reply.HasCustomerName && !string.IsNullOrWhiteSpace(reply.CustomerName)
+            ? reply.CustomerName.Trim()
+            : null;
+
+        return new VerifiedGuest(sessionId, guestId, restaurantId, expiresAt)
+        {
+            CustomerId = customerId,
+            CustomerName = customerName
+        };
     }
 }

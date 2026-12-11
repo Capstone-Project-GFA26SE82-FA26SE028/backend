@@ -48,6 +48,7 @@ public static class AIServiceExtensions
                 && value.Temperature is >= 0 and <= 1.5), "Invalid Ollama configuration.")
             .ValidateOnStart();
 
+        services.AddHttpContextAccessor();
         services.TryAddSingleton(TimeProvider.System);
         services.AddGrpc(options =>
         {
@@ -68,6 +69,7 @@ public static class AIServiceExtensions
         services.AddScoped<IGuestAccessClient, GuestAccessClient>();
         services.AddScoped<ICatalogMenuClient, CatalogMenuClient>();
         services.AddScoped<ICartClient, OrderingCartClient>();
+        services.AddScoped<IPopularMenuClient, OrderingPopularMenuClient>();
         services.AddSingleton<ModelCapacity>();
         services.AddHttpClient<GeminiModelClient>((provider, client) =>
         {
@@ -107,6 +109,10 @@ public static class AIServiceExtensions
             options.Address = Address(configuration, "Catalog");
         });
         services.AddGrpcClient<CartGrpc.CartGrpcClient>(options =>
+        {
+            options.Address = Address(configuration, "Ordering");
+        });
+        services.AddGrpcClient<OrderGrpc.OrderGrpcClient>(options =>
         {
             options.Address = Address(configuration, "Ordering");
         });

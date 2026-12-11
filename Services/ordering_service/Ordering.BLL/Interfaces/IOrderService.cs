@@ -49,4 +49,9 @@ public interface IOrderService
     Task<LalamoveWebhookResultDTO> ProcessLalamoveWebhook(string rawBody, string requestPath, CancellationToken ct);
 
     Task<OrderDTO> ServeItem(Guid sessionId, Guid id, Guid orderItemId, string? version, CancellationToken ct);
+
+    Task<PopularItemsResultDTO> GetPopularItems(Guid sessionId, string guestToken, Guid? scopedRestaurantId, Guid? customerRef, int limit, int days, CancellationToken ct)
+    {
+        return Task.FromResult(new PopularItemsResultDTO(Guid.Empty, [], [], false, null));
+    }
 }

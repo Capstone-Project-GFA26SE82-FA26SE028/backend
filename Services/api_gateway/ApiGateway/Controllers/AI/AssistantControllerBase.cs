@@ -27,7 +27,17 @@ public abstract class AssistantControllerBase(IOptions<AIClientSettings> setting
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.Value.TimeoutSeconds));
         try
         {
-            var value = await action(new CallOptions(deadline: DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), cancellationToken: timeout.Token));
+            Metadata? headers = null;
+            var authorization = Request.Headers.Authorization.ToString();
+            if (!string.IsNullOrWhiteSpace(authorization))
+            {
+                headers = new Metadata
+                {
+                    { "authorization", authorization }
+                };
+            }
+
+            var value = await action(new CallOptions(headers: headers, deadline: DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), cancellationToken: timeout.Token));
             return Ok(new ResponseDTO("Success.", 200, true, value));
         }
         catch (RpcException error) when (!ct.IsCancellationRequested)
