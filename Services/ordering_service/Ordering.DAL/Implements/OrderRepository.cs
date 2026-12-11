@@ -32,6 +32,44 @@ public sealed class OrderRepository(OrderingDbContext db) : IOrderRepository
         return rows.Select(row => new PopularItemStatDTO(row.ItemId, row.TotalQuantity, row.OrderCount)).ToList();
     }
 
+    public async Task<List<PopularItemStatDTO>> GetCustomerFavoriteItemsAsync(
+        Guid restaurantId,
+        Guid? customerUserId,
+        Guid? customerRef,
+        DateTime sinceUtc,
+        int limit,
+        CancellationToken ct)
+    {
+        if (!customerUserId.HasValue && !customerRef.HasValue)
+        {
+            return [];
+        }
+
+        var validStatuses = new[] { "Confirmed", "Ready", "Served", "Completed", "Collected" };
+        var rows = await db.OrderItems.AsNoTracking()
+            .Where(item => item.Order.RestaurantRef == restaurantId
+                && item.Order.CreatedAt >= sinceUtc
+                && validStatuses.Contains(item.Order.Status)
+                && item.Status != "Cancelled"
+                && item.Quantity > item.CancelledQuantity
+                && ((customerUserId.HasValue && item.Order.CustomerUserRef == customerUserId.Value)
+                    || (customerRef.HasValue && item.Order.CustomerRef == customerRef.Value)))
+            .GroupBy(item => item.ItemRef)
+            .Select(group => new
+            {
+                ItemId = group.Key,
+                TotalQuantity = group.Sum(item => item.Quantity - item.CancelledQuantity),
+                OrderCount = group.Select(item => item.OrderId).Distinct().Count()
+            })
+            .OrderByDescending(entry => entry.TotalQuantity)
+            .ThenByDescending(entry => entry.OrderCount)
+            .ThenBy(entry => entry.ItemId)
+            .Take(limit)
+            .ToListAsync(ct);
+
+        return rows.Select(row => new PopularItemStatDTO(row.ItemId, row.TotalQuantity, row.OrderCount)).ToList();
+    }
+
     public Task<List<Order>> GetForTransferAsync(Guid sessionId, CancellationToken ct)
     {
         return Details(db.Orders.Where(order => order.TableSessionRef == sessionId))

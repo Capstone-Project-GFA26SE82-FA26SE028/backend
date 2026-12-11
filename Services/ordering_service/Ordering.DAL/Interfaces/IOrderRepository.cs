@@ -15,6 +15,11 @@ public interface IOrderRepository
         return Task.FromResult(new List<PopularItemStatDTO>());
     }
 
+    Task<List<PopularItemStatDTO>> GetCustomerFavoriteItemsAsync(Guid restaurantId, Guid? customerUserId, Guid? customerRef, DateTime sinceUtc, int limit, CancellationToken ct)
+    {
+        return Task.FromResult(new List<PopularItemStatDTO>());
+    }
+
     Task<List<Order>> GetForTransferAsync(Guid sessionId, CancellationToken ct);
 
     Task<List<OrderReportSnapshotDTO>> GetReportItemsAsync(Guid restaurantId, Guid[] orderIds, CancellationToken ct);

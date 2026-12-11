@@ -10,12 +10,13 @@ namespace AI.API.Clients;
 
 public sealed class OrderingPopularMenuClient(
     OrderGrpc.OrderGrpcClient client,
+    IHttpContextAccessor http,
     IOptions<AISettings> settings,
     ILogger<OrderingPopularMenuClient> logger) : IPopularMenuClient
 {
-    public async Task<IReadOnlyList<PopularMenuItemDTO>> GetPopularItemsAsync(
+    public async Task<PopularMenuContextDTO> GetMenuInsightsAsync(
         GuestContext guest,
-        Guid restaurantId,
+        VerifiedGuest verifiedGuest,
         int limit,
         int days,
         CancellationToken ct)
@@ -23,44 +24,69 @@ public sealed class OrderingPopularMenuClient(
         using var timing = new AssistantTiming(logger, "PopularItemsRead");
         try
         {
+            var request = new PopularItemsRequest
+            {
+                Access = new OrderingAccess
+                {
+                    TableSessionId = guest.TableSessionId.ToString(),
+                    GuestToken = guest.Token
+                },
+                Limit = limit,
+                Days = days
+            };
+            if (verifiedGuest.CustomerId.HasValue)
+            {
+                request.CustomerRef = verifiedGuest.CustomerId.Value.ToString();
+            }
+
+            var headers = new Metadata
+            {
+                { "x-restaurant-id", verifiedGuest.RestaurantId.ToString() }
+            };
+            var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
+            if (!string.IsNullOrWhiteSpace(authorization))
+            {
+                headers.Add("authorization", authorization);
+            }
+
             var reply = await client.GetPopularItemsAsync(
-                new PopularItemsRequest
-                {
-                    Access = new OrderingAccess
-                    {
-                        TableSessionId = guest.TableSessionId.ToString(),
-                        GuestToken = guest.Token
-                    },
-                    Limit = limit,
-                    Days = days
-                },
-                headers: new Metadata
-                {
-                    { "x-restaurant-id", restaurantId.ToString() }
-                },
+                request,
+                headers: headers,
                 deadline: DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds),
                 cancellationToken: ct);
 
-            var results = new List<PopularMenuItemDTO>();
-            foreach (var item in reply.Items)
-            {
-                if (Guid.TryParse(item.ItemId, out var itemId) && itemId != Guid.Empty && item.TotalQuantity > 0)
-                {
-                    results.Add(new PopularMenuItemDTO(itemId, item.TotalQuantity, item.OrderCount));
-                }
-            }
+            var popular = MapItems(reply.Items);
+            var favorites = MapItems(reply.CustomerFavorites);
+            var customerName = reply.HasCustomerName && !string.IsNullOrWhiteSpace(reply.CustomerName)
+                ? reply.CustomerName.Trim()
+                : verifiedGuest.CustomerName;
+            var isAuthenticated = reply.IsCustomerAuthenticated || verifiedGuest.CustomerId.HasValue;
 
-            return results;
+            return new PopularMenuContextDTO(popular, favorites, isAuthenticated, customerName);
         }
         catch (RpcException ex)
         {
             logger.LogWarning("PopularItemsRead skipped due to gRPC error: {StatusCode}", ex.StatusCode);
-            return [];
+            return new PopularMenuContextDTO([], [], verifiedGuest.CustomerId.HasValue, verifiedGuest.CustomerName);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             logger.LogWarning("PopularItemsRead skipped due to timeout.");
-            return [];
+            return new PopularMenuContextDTO([], [], verifiedGuest.CustomerId.HasValue, verifiedGuest.CustomerName);
         }
+    }
+
+    private static List<PopularMenuItemDTO> MapItems(Google.Protobuf.Collections.RepeatedField<PopularItemInfo> source)
+    {
+        var results = new List<PopularMenuItemDTO>();
+        foreach (var item in source)
+        {
+            if (Guid.TryParse(item.ItemId, out var itemId) && itemId != Guid.Empty && item.TotalQuantity > 0)
+            {
+                results.Add(new PopularMenuItemDTO(itemId, item.TotalQuantity, item.OrderCount));
+            }
+        }
+
+        return results;
     }
 }

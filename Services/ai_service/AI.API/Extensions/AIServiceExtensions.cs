@@ -48,6 +48,7 @@ public static class AIServiceExtensions
                 && value.Temperature is >= 0 and <= 1.5), "Invalid Ollama configuration.")
             .ValidateOnStart();
 
+        services.AddHttpContextAccessor();
         services.TryAddSingleton(TimeProvider.System);
         services.AddGrpc(options =>
         {

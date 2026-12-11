@@ -23,21 +23,36 @@ public sealed partial class OrderService(
     ITakeawayPaymentClient takeawayPayments,
     IImageStorage? images = null) : IOrderService
 {
-    public async Task<(Guid RestaurantId, List<PopularItemStatDTO> Items)> GetPopularItems(
+    public async Task<PopularItemsResultDTO> GetPopularItems(
         Guid sessionId,
         string guestToken,
+        Guid? scopedRestaurantId,
+        Guid? customerRef,
         int limit,
         int days,
         CancellationToken ct)
     {
         var actor = await access.RequireAsync(sessionId, null, guestToken, ct);
-        var restaurantId = actor.RestaurantId
+        var restaurantId = scopedRestaurantId ?? actor.RestaurantId
             ?? throw new OrderingException(403, "Không xác định được phạm vi nhà hàng.");
         var safeLimit = Math.Clamp(limit <= 0 ? 10 : limit, 1, 20);
         var safeDays = Math.Clamp(days <= 0 ? 30 : days, 1, 365);
-        var sinceUtc = clock.GetUtcNow().UtcDateTime.AddDays(-safeDays);
-        var items = await orders.GetPopularItemsAsync(restaurantId, sinceUtc, safeLimit, ct);
-        return (restaurantId, items);
+        var nowUtc = clock.GetUtcNow().UtcDateTime;
+        var items = await orders.GetPopularItemsAsync(restaurantId, nowUtc.AddDays(-safeDays), safeLimit, ct);
+
+        var loggedInCustomer = await takeawayAccess.TryGetLoggedInCustomerAsync(ct);
+        var customerUserId = loggedInCustomer?.UserId;
+        var isCustomerAuthenticated = customerUserId.HasValue || customerRef.HasValue;
+        var favorites = isCustomerAuthenticated
+            ? await orders.GetCustomerFavoriteItemsAsync(restaurantId, customerUserId, customerRef, nowUtc.AddDays(-180), safeLimit, ct)
+            : [];
+
+        return new PopularItemsResultDTO(
+            restaurantId,
+            items,
+            favorites,
+            isCustomerAuthenticated,
+            loggedInCustomer?.FullName);
     }
 
     public async Task<(OrderDTO Order, bool Created)> Create(
@@ -148,6 +163,7 @@ public sealed partial class OrderService(
 
             // Recheck the session immediately before persisting. No distributed lock is held in Restaurant.
             await access.RequireAsync(sessionId, actor.TableId, guestToken, ct);
+            var loggedInCustomer = actor.IsGuest ? await takeawayAccess.TryGetLoggedInCustomerAsync(ct) : null;
             var now = clock.GetUtcNow().UtcDateTime;
             var orderId = Guid.NewGuid();
             var order = new Order
@@ -155,6 +171,7 @@ public sealed partial class OrderService(
                 OrderId = orderId,
                 OrderNumber = $"ORD-{orderId:N}",
                 TableSessionRef = sessionId,
+                CustomerUserRef = loggedInCustomer?.UserId,
                 Channel = channel,
                 CreatedByRef = actor.UserId,
                 IdempotencyKey = scopedKey,

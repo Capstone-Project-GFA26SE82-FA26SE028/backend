@@ -36,8 +36,8 @@ public interface IOrderService
 
     Task<OrderDTO> ServeItem(Guid sessionId, Guid id, Guid orderItemId, string? version, CancellationToken ct);
 
-    Task<(Guid RestaurantId, List<PopularItemStatDTO> Items)> GetPopularItems(Guid sessionId, string guestToken, int limit, int days, CancellationToken ct)
+    Task<PopularItemsResultDTO> GetPopularItems(Guid sessionId, string guestToken, Guid? scopedRestaurantId, Guid? customerRef, int limit, int days, CancellationToken ct)
     {
-        return Task.FromResult((Guid.Empty, new List<PopularItemStatDTO>()));
+        return Task.FromResult(new PopularItemsResultDTO(Guid.Empty, [], [], false, null));
     }
 }

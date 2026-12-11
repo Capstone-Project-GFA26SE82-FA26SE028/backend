@@ -4,5 +4,5 @@ namespace AI.BLL.Interfaces;
 
 public interface IPopularMenuClient
 {
-    Task<IReadOnlyList<PopularMenuItemDTO>> GetPopularItemsAsync(GuestContext guest, Guid restaurantId, int limit, int days, CancellationToken ct);
+    Task<PopularMenuContextDTO> GetMenuInsightsAsync(GuestContext guest, VerifiedGuest verifiedGuest, int limit, int days, CancellationToken ct);
 }

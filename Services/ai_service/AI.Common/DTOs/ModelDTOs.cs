@@ -8,6 +8,8 @@ public sealed record ModelItemDTO(string Key, string Name, string Category, stri
     public string? OptionSummary { get; init; }
     public int OrderedQuantity { get; init; }
     public bool IsTopOrdered { get; init; }
+    public int CustomerOrderedQuantity { get; init; }
+    public bool IsCustomerFavorite { get; init; }
 }
 
 public sealed record ModelCartLineDTO(string Name, string Category, int Quantity);
@@ -25,6 +27,9 @@ public sealed record ChatModelRequestDTO(string Message, IReadOnlyList<Conversat
     public string? MealPeriod { get; init; }
     public IReadOnlyList<string> TopOrderedSummary { get; init; } = [];
     public IReadOnlyList<string> Categories { get; init; } = [];
+    public bool IsCustomerLoggedIn { get; init; }
+    public string? CustomerName { get; init; }
+    public IReadOnlyList<string> CustomerFavoriteSummary { get; init; } = [];
 }
 
 public sealed record RecommendationModelRequestDTO(

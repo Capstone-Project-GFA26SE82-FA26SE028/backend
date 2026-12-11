@@ -2,7 +2,11 @@ namespace AI.Common.DTOs;
 
 public sealed record GuestContext(Guid TableSessionId, string Token);
 
-public sealed record VerifiedGuest(Guid TableSessionId, Guid GuestAccessId, Guid RestaurantId, DateTimeOffset ExpiresAt);
+public sealed record VerifiedGuest(Guid TableSessionId, Guid GuestAccessId, Guid RestaurantId, DateTimeOffset ExpiresAt)
+{
+    public Guid? CustomerId { get; init; }
+    public string? CustomerName { get; init; }
+}
 
 public sealed record ConversationTurn(string Role, string Content);
 
@@ -33,6 +37,12 @@ public sealed class MenuItemDTO
 }
 
 public sealed record PopularMenuItemDTO(Guid ItemId, int TotalQuantity, int OrderCount);
+
+public sealed record PopularMenuContextDTO(
+    IReadOnlyList<PopularMenuItemDTO> RestaurantPopular,
+    IReadOnlyList<PopularMenuItemDTO> CustomerFavorites,
+    bool IsCustomerAuthenticated,
+    string? CustomerName);
 
 public sealed record CartLineDTO(Guid ItemId, int Quantity);
 

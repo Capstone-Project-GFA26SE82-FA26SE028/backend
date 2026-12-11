@@ -244,10 +244,11 @@ public sealed class OllamaTests
             InformationKeys = []
         };
 
-        var popularClient = new StubPopularMenuClient(
-        [
-            new PopularMenuItemDTO(context.Menu[0].ItemId, 42, 30)
-        ]);
+        var popularClient = new StubPopularMenuClient(new PopularMenuContextDTO(
+            [new PopularMenuItemDTO(context.Menu[0].ItemId, 42, 30)],
+            [new PopularMenuItemDTO(context.Menu[1].ItemId, 6, 4)],
+            true,
+            "Nguyễn Văn An"));
         var options = Options.Create(context.Settings);
         var chatService = new AI.BLL.Implements.ChatService(
             context,
@@ -258,22 +259,28 @@ public sealed class OllamaTests
             TimeProvider.System,
             popularClient);
 
-        var result = await chatService.Chat(context.Question("Món nào bán chạy nhất quán mình?"), default);
+        var result = await chatService.Chat(context.Question("Hôm nay nên gọi gì?"), default);
 
         Assert.NotNull(context.ChatModelRequest);
         Assert.NotEmpty(context.ChatModelRequest!.MealPeriod!);
         Assert.NotEmpty(context.ChatModelRequest.Categories);
+        Assert.True(context.ChatModelRequest.IsCustomerLoggedIn);
+        Assert.Equal("Nguyễn Văn An", context.ChatModelRequest.CustomerName);
         Assert.Contains(context.ChatModelRequest.TopOrderedSummary, line => line.Contains("Beef rice") && line.Contains("42"));
+        Assert.Contains(context.ChatModelRequest.CustomerFavoriteSummary, line => line.Contains("Lemon tea") && line.Contains("6"));
         var topItem = context.ChatModelRequest.Menu.Single(item => item.Name == "Beef rice");
         Assert.Equal(42, topItem.OrderedQuantity);
         Assert.True(topItem.IsTopOrdered);
         Assert.Equal(8, topItem.PreparationTimeMinutes);
         Assert.Equal("Size: Lớn (+10.000₫)", topItem.OptionSummary);
+        var favoriteItem = context.ChatModelRequest.Menu.Single(item => item.Name == "Lemon tea");
+        Assert.Equal(6, favoriteItem.CustomerOrderedQuantity);
+        Assert.True(favoriteItem.IsCustomerFavorite);
         Assert.Single(result.Items);
     }
 
     [Fact]
-    public async Task OllamaNaturalChatPayloadIncludesTopOrderedMealPeriodAndSmartMenuFields()
+    public async Task OllamaNaturalChatPayloadIncludesCustomerFavoritesTopOrderedAndSmartMenuFields()
     {
         var context = new AssistantTestContext();
         context.Settings.Provider = "Ollama";
@@ -286,15 +293,20 @@ public sealed class OllamaTests
             var userContent = json.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!;
             using var payload = JsonDocument.Parse(userContent);
             Assert.Equal("buổi trưa", payload.RootElement.GetProperty("mealPeriod").GetString());
+            Assert.True(payload.RootElement.GetProperty("customer").GetProperty("isLoggedIn").GetBoolean());
+            Assert.Equal("An", payload.RootElement.GetProperty("customer").GetProperty("name").GetString());
+            Assert.Equal("Phở bò (khách đã đặt 5 phần)", payload.RootElement.GetProperty("customer").GetProperty("favoriteDishes")[0].GetString());
             Assert.Equal("Phở bò (đã gọi 25 phần)", payload.RootElement.GetProperty("topOrdered")[0].GetString());
             var row = payload.RootElement.GetProperty("menu")[0];
             Assert.Equal(7, row[5].GetInt32());
             Assert.Equal(25, row[6].GetInt32());
             Assert.True(row[7].GetBoolean());
-            Assert.Equal("Thêm trứng (+10.000₫)", row[8].GetString());
+            Assert.Equal(5, row[8].GetInt32());
+            Assert.True(row[9].GetBoolean());
+            Assert.Equal("Thêm trứng (+10.000₫)", row[10].GetString());
             return CreateOllamaChatResponse(new
             {
-                reply = "Chào buổi trưa! Quán mình có Phở bò đang bán chạy nhất, bếp làm nhanh tầm 7 phút thôi.",
+                reply = "Chào buổi trưa An! Mình thấy mấy lần trước bạn hay gọi Phở bò, hôm nay bạn muốn dùng lại món quen này không?",
                 intent = "recommendation",
                 language = "vi",
                 preference = "warm",
@@ -308,7 +320,7 @@ public sealed class OllamaTests
 
         var client = new OllamaModelClient(http, capacity, Options.Create(CreateOllamaSettings()), Options.Create(context.Settings), NullLogger<OllamaModelClient>.Instance);
         var modelRequest = new ChatModelRequestDTO(
-            "Gợi ý món best seller ra nhanh",
+            "Gợi ý giúp mình món hôm nay",
             [],
             [
                 new ModelItemDTO("m0", "Phở bò", "Món chính", "Nước dùng hầm xương", 65000, true)
@@ -316,11 +328,16 @@ public sealed class OllamaTests
                     PreparationTimeMinutes = 7,
                     OrderedQuantity = 25,
                     IsTopOrdered = true,
+                    CustomerOrderedQuantity = 5,
+                    IsCustomerFavorite = true,
                     OptionSummary = "Thêm trứng (+10.000₫)"
                 }
             ])
         {
             MealPeriod = "buổi trưa",
+            IsCustomerLoggedIn = true,
+            CustomerName = "An",
+            CustomerFavoriteSummary = ["Phở bò (khách đã đặt 5 phần)"],
             TopOrderedSummary = ["Phở bò (đã gọi 25 phần)"],
             Categories = ["Món chính"]
         };
@@ -330,11 +347,11 @@ public sealed class OllamaTests
         Assert.Contains("Phở bò", plan.Reply);
     }
 
-    private sealed class StubPopularMenuClient(IReadOnlyList<PopularMenuItemDTO> items) : IPopularMenuClient
+    private sealed class StubPopularMenuClient(PopularMenuContextDTO insights) : IPopularMenuClient
     {
-        public Task<IReadOnlyList<PopularMenuItemDTO>> GetPopularItemsAsync(GuestContext guest, Guid restaurantId, int limit, int days, CancellationToken ct)
+        public Task<PopularMenuContextDTO> GetMenuInsightsAsync(GuestContext guest, VerifiedGuest verifiedGuest, int limit, int days, CancellationToken ct)
         {
-            return Task.FromResult(items);
+            return Task.FromResult(insights);
         }
     }
 

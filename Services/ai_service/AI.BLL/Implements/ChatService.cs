@@ -231,13 +231,13 @@ public sealed class ChatService(
         var (references, _) = ChatConversation.References(question, named, state.PresentedItems);
         state = ChatConversation.Update(state, question, references);
 
-        var popularItems = popularMenu is null
-            ? Array.Empty<PopularMenuItemDTO>()
-            : await popularMenu.GetPopularItemsAsync(request.Guest, guest.RestaurantId, 10, 30, ct);
+        var insights = popularMenu is null
+            ? new PopularMenuContextDTO([], [], guest.CustomerId.HasValue, guest.CustomerName)
+            : await popularMenu.GetMenuInsightsAsync(request.Guest, guest, 10, 30, ct);
 
-        var candidates = await NaturalCandidates(request, guest, source.Items, state, references, popularItems, ct);
+        var candidates = await NaturalCandidates(request, guest, source.Items, state, references, insights, ct);
         var keyed = AssistantRules.Keyed(candidates);
-        var modelRequest = NaturalModelRequest(request, state, keyed, references, source.Items, popularItems);
+        var modelRequest = NaturalModelRequest(request, state, keyed, references, source.Items, insights);
         var plan = await model.ChatAsync(modelRequest, ct);
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
 
@@ -306,13 +306,14 @@ public sealed class ChatService(
         IReadOnlyList<MenuItemDTO> items,
         ChatContextDTO state,
         IReadOnlyList<Guid> references,
-        IReadOnlyList<PopularMenuItemDTO> popularItems,
+        PopularMenuContextDTO insights,
         CancellationToken ct)
     {
         var menuById = items.ToDictionary(item => item.ItemId);
         var prioritized = new List<MenuItemDTO>();
         var priorityIds = references
-            .Concat(popularItems.Select(entry => entry.ItemId))
+            .Concat(insights.CustomerFavorites.Select(entry => entry.ItemId))
+            .Concat(insights.RestaurantPopular.Select(entry => entry.ItemId))
             .Concat(state.PresentedItems)
             .Distinct();
 
@@ -348,11 +349,17 @@ public sealed class ChatService(
         IReadOnlyDictionary<string, MenuItemDTO> keyed,
         IReadOnlyList<Guid> references,
         IReadOnlyList<MenuItemDTO> allItems,
-        IReadOnlyList<PopularMenuItemDTO> popularItems)
+        PopularMenuContextDTO insights)
     {
         var keysById = keyed.ToDictionary(entry => entry.Value.ItemId, entry => entry.Key);
-        var popularityById = popularItems.ToDictionary(entry => entry.ItemId);
-        var topOrderableIds = popularItems
+        var popularityById = insights.RestaurantPopular.ToDictionary(entry => entry.ItemId);
+        var favoriteById = insights.CustomerFavorites.ToDictionary(entry => entry.ItemId);
+        var topOrderableIds = insights.RestaurantPopular
+            .Where(entry => entry.TotalQuantity > 0 && allItems.Any(item => item.ItemId == entry.ItemId && item.CanOrder))
+            .Take(3)
+            .Select(entry => entry.ItemId)
+            .ToHashSet();
+        var topFavoriteIds = insights.CustomerFavorites
             .Where(entry => entry.TotalQuantity > 0 && allItems.Any(item => item.ItemId == entry.ItemId && item.CanOrder))
             .Take(3)
             .Select(entry => entry.ItemId)
@@ -362,6 +369,7 @@ public sealed class ChatService(
         {
             var item = entry.Value;
             var soldCount = popularityById.TryGetValue(item.ItemId, out var stat) ? stat.TotalQuantity : 0;
+            var customerCount = favoriteById.TryGetValue(item.ItemId, out var fav) ? fav.TotalQuantity : 0;
             return new ModelItemDTO(
                 entry.Key,
                 item.ItemName,
@@ -373,18 +381,30 @@ public sealed class ChatService(
                 PreparationTimeMinutes = item.PreparationTimeMinutes,
                 OptionSummary = item.OptionSummary,
                 OrderedQuantity = soldCount,
-                IsTopOrdered = topOrderableIds.Contains(item.ItemId)
+                IsTopOrdered = topOrderableIds.Contains(item.ItemId),
+                CustomerOrderedQuantity = customerCount,
+                IsCustomerFavorite = topFavoriteIds.Contains(item.ItemId)
             };
         }).ToArray();
 
         var itemById = allItems.ToDictionary(item => item.ItemId);
-        var topOrderedSummary = popularItems
+        var topOrderedSummary = insights.RestaurantPopular
             .Where(entry => entry.TotalQuantity > 0 && itemById.ContainsKey(entry.ItemId))
             .Take(5)
             .Select(entry =>
             {
                 var item = itemById[entry.ItemId];
                 return $"{item.ItemName} ({item.CategoryName}, đã được gọi {entry.TotalQuantity} phần trong 30 ngày gần đây)";
+            })
+            .ToArray();
+
+        var customerFavoriteSummary = insights.CustomerFavorites
+            .Where(entry => entry.TotalQuantity > 0 && itemById.ContainsKey(entry.ItemId))
+            .Take(5)
+            .Select(entry =>
+            {
+                var item = itemById[entry.ItemId];
+                return $"{item.ItemName} ({item.CategoryName}, khách đã đặt {entry.TotalQuantity} phần trong {entry.OrderCount} đơn trước)";
             })
             .ToArray();
 
@@ -412,7 +432,10 @@ public sealed class ChatService(
             MaximumPrice = state.MaximumPrice,
             MealPeriod = ResolveMealPeriod(clock.GetUtcNow()),
             TopOrderedSummary = topOrderedSummary,
-            Categories = categories
+            Categories = categories,
+            IsCustomerLoggedIn = insights.IsCustomerAuthenticated,
+            CustomerName = insights.CustomerName,
+            CustomerFavoriteSummary = customerFavoriteSummary
         };
     }
 

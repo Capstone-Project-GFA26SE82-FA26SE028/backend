@@ -2,26 +2,44 @@ using Backend.Contracts.Ordering;
 using Grpc.Core;
 using Ordering.BLL.Interfaces;
 using Ordering.Common.DTOs;
+using Shared.Persistence.RestaurantIsolation;
 
 namespace Ordering.API.GrpcServices;
 
-public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrpcBase
+public sealed class OrderGrpcService(IOrderService service, RestaurantDataScope scope) : OrderGrpc.OrderGrpcBase
 {
     public override async Task<PopularItemsReply> GetPopularItems(PopularItemsRequest request, ServerCallContext context)
     {
         var access = request.Access ?? new OrderingAccess();
-        var (restaurantId, items) = await service.GetPopularItems(
+        Guid? customerRef = request.HasCustomerRef && Guid.TryParse(request.CustomerRef, out var parsedRef) && parsedRef != Guid.Empty
+            ? parsedRef
+            : null;
+        var result = await service.GetPopularItems(
             Guid.Parse(access.TableSessionId),
             access.GuestToken,
+            scope.RestaurantId,
+            customerRef,
             request.Limit,
             request.Days,
             context.CancellationToken);
 
         var reply = new PopularItemsReply
         {
-            RestaurantId = restaurantId.ToString()
+            RestaurantId = result.RestaurantId.ToString(),
+            IsCustomerAuthenticated = result.IsCustomerAuthenticated
         };
-        reply.Items.AddRange(items.Select(item => new PopularItemInfo
+        if (!string.IsNullOrWhiteSpace(result.CustomerName))
+        {
+            reply.CustomerName = result.CustomerName;
+        }
+
+        reply.Items.AddRange(result.Items.Select(item => new PopularItemInfo
+        {
+            ItemId = item.ItemId.ToString(),
+            TotalQuantity = item.TotalQuantity,
+            OrderCount = item.OrderCount
+        }));
+        reply.CustomerFavorites.AddRange(result.CustomerFavorites.Select(item => new PopularItemInfo
         {
             ItemId = item.ItemId.ToString(),
             TotalQuantity = item.TotalQuantity,

@@ -105,6 +105,7 @@ message PopularItemsRequest {
   OrderingAccess access = 1;
   int32 limit = 2;
   int32 days = 3;
+  optional string customer_ref = 4;
 }
 message PopularItemInfo {
   string item_id = 1;
@@ -114,6 +115,9 @@ message PopularItemInfo {
 message PopularItemsReply {
   string restaurant_id = 1;
   repeated PopularItemInfo items = 2;
+  repeated PopularItemInfo customer_favorites = 3;
+  bool is_customer_authenticated = 4;
+  optional string customer_name = 5;
 }
 service OrderGrpc {
   rpc GetPopularItems(PopularItemsRequest) returns (PopularItemsReply);
