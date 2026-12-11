@@ -50,11 +50,12 @@ public sealed partial class PaymentCollectionPaymentService
             return created;
         }, ct);
 
+        PayOsProviderResult? createResult = null;
         if (attempt.Status is "Creating" or "Unknown")
         {
             try
             {
-                await provider.CreateAsync(new PayOsCreateCommand(attempt.ProviderOrderCode!.Value, (long)attempt.Amount,
+                createResult = await provider.CreateAsync(new PayOsCreateCommand(attempt.ProviderOrderCode!.Value, (long)attempt.Amount,
                     attempt.ProviderOrderCode.Value.ToString(CultureInfo.InvariantCulture)[^9..],
                     new DateTimeOffset(DateTime.SpecifyKind(attempt.ExpiresAt!.Value, DateTimeKind.Utc))), ct);
             }
@@ -64,7 +65,7 @@ public sealed partial class PaymentCollectionPaymentService
             }
         }
 
-        return await Synchronize(restaurantId, id, attempt.PaymentCollectionAttemptId, false, ct);
+        return await Synchronize(restaurantId, id, attempt.PaymentCollectionAttemptId, false, ct, createResult);
     }
 
     public async Task<PaymentCollectionResult> Reconcile(Guid restaurantId, Guid id, bool cancelQr, CancellationToken ct)
@@ -124,7 +125,7 @@ public sealed partial class PaymentCollectionPaymentService
     }
 
     private async Task<PaymentCollectionResult> Synchronize(Guid restaurantId, Guid id, Guid attemptId,
-        bool cancelQr, CancellationToken ct)
+        bool cancelQr, CancellationToken ct, PayOsProviderResult? createResult = null)
     {
         provider.EnsureConfigured();
         collections.ResetTracking();
@@ -202,14 +203,24 @@ public sealed partial class PaymentCollectionPaymentService
                 return PaymentCollectionService.Map(value);
             }
 
+            var createdMatches = createResult is not null
+                && createResult.OrderCode == attempt.ProviderOrderCode
+                && createResult.Amount == attempt.Amount && createResult.LinkId == bank.LinkId;
             attempt.ProviderLinkId = bank.LinkId;
-            if (bank.CheckoutUrl is not null && Uri.TryCreate(bank.CheckoutUrl, UriKind.Absolute, out var url)
-                && url.Scheme == Uri.UriSchemeHttps && bank.CheckoutUrl.Length <= 2048)
+            var checkoutUrl = !string.IsNullOrWhiteSpace(bank.CheckoutUrl)
+                ? bank.CheckoutUrl
+                : createdMatches ? createResult?.CheckoutUrl : null;
+            if (checkoutUrl is not null && Uri.TryCreate(checkoutUrl, UriKind.Absolute, out var url)
+                && url.Scheme == Uri.UriSchemeHttps && checkoutUrl.Length <= 2048)
             {
-                attempt.CheckoutUrl = bank.CheckoutUrl;
+                attempt.CheckoutUrl = checkoutUrl;
             }
 
-            attempt.QrCode = bank.QrCode;
+            attempt.QrCode = !string.IsNullOrWhiteSpace(bank.QrCode)
+                ? bank.QrCode
+                : createdMatches && !string.IsNullOrWhiteSpace(createResult?.QrCode)
+                    ? createResult?.QrCode
+                    : attempt.QrCode;
             if (bank.AmountPaid is null || bank.AmountRemaining is null || bank.Transactions is null)
             {
                 attempt.Status = "Unknown";

@@ -32,6 +32,19 @@ public sealed class PayOsClientTests
     }
 
     [Fact]
+    public async Task SignedQueryReturnsCheckoutUrlAndQrCodeWhenProviderIncludesThem()
+    {
+        var data = Data();
+        data["checkoutUrl"] = "https://pay.example/link";
+        data["qrCode"] = "000QR";
+
+        var result = await Client(_ => Response(data)).GetAsync(123, default);
+
+        Assert.Equal("https://pay.example/link", result.CheckoutUrl);
+        Assert.Equal("000QR", result.QrCode);
+    }
+
+    [Fact]
     public async Task CreateUsesOfficialSignatureHeadersAndConfiguredExpiry()
     {
         var expiry = DateTimeOffset.UtcNow.AddMinutes(15);
