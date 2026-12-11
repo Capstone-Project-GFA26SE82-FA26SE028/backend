@@ -22,7 +22,8 @@ public static class CashierRealtimeOutbox
         {
             var pending = JsonSerializer.Deserialize<CashierStateEvent>(entry.Entity.Payload);
             if (pending?.Scope == value.Scope && pending.RestaurantId == value.RestaurantId && pending.JointBillId == value.JointBillId
-                && pending.OrderId == value.OrderId && pending.BillId == value.BillId)
+                && pending.OrderId == value.OrderId && pending.BillId == value.BillId
+                && pending.TableSessionId == value.TableSessionId)
             {
                 value.EventId = pending.EventId;
                 value.OccurredAt = pending.OccurredAt;

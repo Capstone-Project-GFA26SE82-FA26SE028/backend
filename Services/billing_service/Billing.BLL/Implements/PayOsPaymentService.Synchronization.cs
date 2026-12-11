@@ -118,7 +118,7 @@ public sealed partial class PayOsPaymentService
             var result = Map(payment);
             result.ProviderAmountPaid = bank?.AmountPaid;
             result.ProviderAmountRemaining = bank?.AmountRemaining;
-            return (result, result.Status == PaymentStatuses.Paid && payment.Bill.PrimarySessionRef is null ? (Guid?)sessionId : null, loyaltyPayload);
+            return (result, result.Status == PaymentStatuses.Paid ? (Guid?)sessionId : null, loyaltyPayload);
         }, ct));
         if (loyaltyPayload is { } earn && loyaltyClient is not null)
         {
@@ -128,7 +128,11 @@ public sealed partial class PayOsPaymentService
 
         if (paidSessionId.HasValue)
         {
-            await closure.TryCloseAsync(paymentResult.RestaurantId, paidSessionId.Value, ct);
+            var paidBill = await bills.GetDetailsAsync(paymentResult.BillId, ct);
+            if (paidBill is not null)
+            {
+                await PaidBillSessions.TryClose(paidBill, checkouts, closure, ct);
+            }
         }
 
         return paymentResult;
