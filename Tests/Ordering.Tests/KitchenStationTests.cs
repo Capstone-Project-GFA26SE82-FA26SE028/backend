@@ -84,9 +84,50 @@ public sealed class KitchenStationTests
             fixture.Service.GetById(Guid.NewGuid(), default))).StatusCode);
     }
 
+    [Fact]
+    public async Task KitchenRoleOnlySeesAssignedStations()
+    {
+        using var fixture = new Fixture();
+        var hot = await fixture.Service.Create(new KitchenStationWriteDTO
+        {
+            KitchenStationCode = "HOT",
+            KitchenStationName = "Hot kitchen"
+        }, default);
+        var bar = await fixture.Service.Create(new KitchenStationWriteDTO
+        {
+            KitchenStationCode = "BAR",
+            KitchenStationName = "Bar station"
+        }, default);
+
+        var chef = Guid.NewGuid();
+        fixture.Db.KitchenAssignments.Add(new KitchenAssignment
+        {
+            KitchenStationId = hot.KitchenStationId,
+            UserRef = chef
+        });
+        await fixture.Db.SaveChangesAsync();
+
+        fixture.Access.UserId = chef;
+        fixture.Access.RoleId = "kitchen";
+
+        var visible = await fixture.Service.GetAll(1, 20, null, true, default);
+        Assert.Equal(1, visible.TotalCount);
+        Assert.Equal(hot.KitchenStationId, Assert.Single(visible.Items).KitchenStationId);
+
+        Assert.Equal(hot.KitchenStationId, (await fixture.Service.GetById(hot.KitchenStationId, default)).KitchenStationId);
+        var denied = await Assert.ThrowsAsync<OrderingException>(() => fixture.Service.GetById(bar.KitchenStationId, default));
+        Assert.Equal(403, denied.StatusCode);
+
+        // Unassigned chef sees zero stations.
+        fixture.Access.UserId = Guid.NewGuid();
+        Assert.Empty((await fixture.Service.GetAll(1, 20, null, true, default)).Items);
+    }
+
     private sealed class Access : IKitchenStationAccess
     {
         public bool Denied { get; set; }
+        public Guid UserId { get; set; } = Guid.Parse("10000000-0000-0000-0000-000000000002");
+        public string RoleId { get; set; } = "manager";
 
         public Task RequireAsync(bool write, CancellationToken ct)
         {
@@ -95,6 +136,15 @@ public sealed class KitchenStationTests
                 throw new OrderingException(403, "Forbidden");
             }
             return Task.CompletedTask;
+        }
+
+        public Task<KitchenAccessActor> RequireStationAccessAsync(bool write, CancellationToken ct)
+        {
+            if (Denied)
+            {
+                throw new OrderingException(403, "Forbidden");
+            }
+            return Task.FromResult(new KitchenAccessActor(UserId, RoleId));
         }
 
         public Task<Guid> RequireKitchenTaskAccessAsync(CancellationToken ct)

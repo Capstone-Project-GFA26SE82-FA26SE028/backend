@@ -115,6 +115,13 @@ public sealed class OrderDTO
     public Guid? ConfirmedBy { get; set; }
     public DateTimeOffset? ConfirmedAt { get; set; }
     public decimal TotalAmount { get; set; }
+    public string FulfillmentType { get; set; } = "Pickup";
+    public string? DeliveryAddress { get; set; }
+    public decimal? DeliveryLatitude { get; set; }
+    public decimal? DeliveryLongitude { get; set; }
+    public string? DeliveryNote { get; set; }
+    public decimal DeliveryFee { get; set; }
+    public OrderDeliveryDTO? Delivery { get; set; }
     public List<OrderLineDTO> Items { get; set; } = [];
 }
 

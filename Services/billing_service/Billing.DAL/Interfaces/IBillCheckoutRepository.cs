@@ -20,5 +20,10 @@ public interface IBillCheckoutRepository
         return Task.CompletedTask;
     }
 
+    Task ReleaseBareSubmittedAsync(Guid sessionId, Guid cashRegisterId, DateTime releasedAt, CancellationToken ct)
+    {
+        return Task.CompletedTask;
+    }
+
     void Add(BillCheckout value);
 }

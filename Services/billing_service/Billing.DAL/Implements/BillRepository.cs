@@ -52,7 +52,9 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
     {
         return _context.Bills.AsNoTracking()
             .Include(bill => bill.BillLines)
-            .Include(bill => bill.Payments)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CashHandover)
+            .Include(bill => bill.Payments).ThenInclude(value => value.CashMovements)
+            .Include(bill => bill.Payments).ThenInclude(value => value.Refunds)
             .Include(bill => bill.BillAdjustments)
             .Include(bill => bill.VoucherRedemptions)
             .SingleOrDefaultAsync(bill => bill.BillId == id, ct);

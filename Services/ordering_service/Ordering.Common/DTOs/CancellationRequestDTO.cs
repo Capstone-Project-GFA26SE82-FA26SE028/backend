@@ -3,6 +3,7 @@ namespace Ordering.Common.DTOs;
 public sealed class CancellationRequestDTO
 {
     public Guid CancellationRequestId { get; set; }
+    public Guid RestaurantId { get; set; }
     public Guid TableSessionId { get; set; }
     public Guid OrderId { get; set; }
     public string OrderNumber { get; set; } = "";

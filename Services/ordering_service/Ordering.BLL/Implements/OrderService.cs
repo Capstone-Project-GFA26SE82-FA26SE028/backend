@@ -21,7 +21,9 @@ public sealed partial class OrderService(
     ICheckoutLockRepository checkouts,
     ITakeawayAccess takeawayAccess,
     ITakeawayPaymentClient takeawayPayments,
-    IImageStorage? images = null) : IOrderService
+    IImageStorage? images = null,
+    ILalamoveClient? lalamove = null,
+    IRestaurantLocationClient? restaurantLocations = null) : IOrderService
 {
     public async Task<(OrderDTO Order, bool Created)> Create(
         Guid sessionId,
@@ -545,7 +547,40 @@ public sealed partial class OrderService(
             ConfirmedBy = order.ConfirmedByRef,
             ConfirmedAt = order.ConfirmedAt.HasValue ? OrderingRules.Utc(order.ConfirmedAt.Value) : null,
             Items = items,
-            TotalAmount = items.Sum(item => item.LineTotal)
+            FulfillmentType = string.IsNullOrEmpty(order.FulfillmentType) ? "Pickup" : order.FulfillmentType,
+            DeliveryAddress = order.DeliveryAddress,
+            DeliveryLatitude = order.DeliveryLatitude,
+            DeliveryLongitude = order.DeliveryLongitude,
+            DeliveryNote = order.DeliveryNote,
+            DeliveryFee = order.DeliveryFee,
+            Delivery = order.OrderDelivery is null ? null : MapDelivery(order.OrderDelivery),
+            TotalAmount = items.Sum(item => item.LineTotal) + order.DeliveryFee,
+            KitchenStationIds = order.OrderItems
+                .SelectMany(item => item.KitchenTasks)
+                .Select(task => task.KitchenStationId)
+                .Distinct()
+                .ToList()
+        };
+    }
+
+    private static OrderDeliveryDTO MapDelivery(OrderDelivery delivery)
+    {
+        return new OrderDeliveryDTO
+        {
+            Provider = delivery.Provider,
+            QuotationId = delivery.QuotationId,
+            ExternalOrderId = delivery.ExternalOrderId,
+            ServiceType = delivery.ServiceType,
+            Status = delivery.Status,
+            FeeAmount = delivery.FeeAmount,
+            Currency = delivery.Currency,
+            ShareLink = delivery.ShareLink,
+            DriverId = delivery.DriverId,
+            DriverName = delivery.DriverName,
+            DriverPhone = delivery.DriverPhone,
+            DriverPlate = delivery.DriverPlate,
+            LastError = delivery.LastError,
+            UpdatedAt = OrderingRules.Utc(delivery.UpdatedAt)
         };
     }
 }

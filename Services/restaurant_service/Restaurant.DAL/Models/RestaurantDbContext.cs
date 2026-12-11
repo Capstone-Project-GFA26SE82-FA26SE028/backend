@@ -206,6 +206,8 @@ public partial class RestaurantDbContext : DbContext
                 .IsRequired()
                 .HasMaxLength(100)
                 .IsUnicode(false);
+            entity.Property(e => e.Latitude).HasPrecision(9, 6);
+            entity.Property(e => e.Longitude).HasPrecision(9, 6);
         });
 
         modelBuilder.Entity<ServiceRequest>(entity =>

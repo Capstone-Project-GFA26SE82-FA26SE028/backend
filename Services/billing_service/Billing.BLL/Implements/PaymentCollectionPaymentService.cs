@@ -17,7 +17,8 @@ public sealed partial class PaymentCollectionPaymentService(
     IPaymentMethodRepository methods, ICashMovementRepository movements, IUnitOfWork work,
     IBillingAccess access, IBillService billService, IPayOsClient provider,
     IOptions<CashPaymentSettings> cash, IOptions<PayOsSettings> payOs, TimeProvider clock,
-    ICustomerLoyaltyClient? loyalty = null, IVoucherRedemptionRepository? voucherRedemptions = null) : IPaymentCollectionPaymentService
+    ICustomerLoyaltyClient? loyalty = null, IVoucherRedemptionRepository? voucherRedemptions = null,
+    IPaidSessionClosureClient? closure = null) : IPaymentCollectionPaymentService
 {
     public async Task<PaymentCollectionResult> PayCash(Guid restaurantId, Guid id, string key,
         CollectionPaymentRequest request, CancellationToken ct)
@@ -31,9 +32,11 @@ public sealed partial class PaymentCollectionPaymentService(
 
         collections.ResetTracking();
         List<(Guid RestaurantId, Guid CustomerId, Guid BillId, decimal TotalAmount)> settledLoyalty = [];
+        List<Bill> paidBills = [];
         var result = await work.ExecuteInTransactionAsync(async () =>
         {
             settledLoyalty = [];
+            paidBills = [];
             var value = await Lock(restaurantId, id, ct);
             var actor = await Cashier(restaurantId, request.CashShiftId, ct, false);
             var existing = await ExistingAttempt(value, key, request, cash.Value.MethodCode, actor, ct);
@@ -66,10 +69,12 @@ public sealed partial class PaymentCollectionPaymentService(
             attempt.CashReceived = received;
             attempt.ChangeAmount = received - amount;
             settledLoyalty = await Settle(value, attempt, locked, ct);
+            paidBills = locked.Values.Where(b => b.Status == "Paid" && b.PaidAt.HasValue).ToList();
             return PaymentCollectionService.Map(value);
         }, ct);
 
         await AwardLoyaltyAsync(settledLoyalty, ct);
+        await ClosePaidSessionsAsync(paidBills, ct);
         return result;
     }
 
@@ -379,6 +384,19 @@ public sealed partial class PaymentCollectionPaymentService(
         {
             await loyalty.EarnPointsAsync(item.RestaurantId, item.CustomerId, item.BillId, item.TotalAmount, ct);
             await loyalty.CommitPointsAsync(item.RestaurantId, item.BillId, ct);
+        }
+    }
+
+    private async Task ClosePaidSessionsAsync(IReadOnlyList<Bill> paidBills, CancellationToken ct)
+    {
+        if (closure is null || paidBills.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var paidBill in paidBills)
+        {
+            await PaidBillSessions.TryClose(paidBill, checkouts, closure, ct);
         }
     }
 

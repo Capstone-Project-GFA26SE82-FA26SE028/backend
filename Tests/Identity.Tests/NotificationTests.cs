@@ -28,6 +28,8 @@ public sealed class NotificationTests : IDisposable
     private readonly Guid otherCustomer = Guid.NewGuid();
     private readonly Guid foreignWaiter = Guid.NewGuid();
     private readonly Guid kitchen = Guid.NewGuid();
+    private readonly Guid secondKitchen = Guid.NewGuid();
+    private readonly Guid otherKitchen = Guid.NewGuid();
 
     public NotificationTests()
     {
@@ -47,6 +49,8 @@ public sealed class NotificationTests : IDisposable
         AddUser(secondWaiter, "waiter", restaurant);
         AddUser(cashier, "cashier", restaurant);
         AddUser(kitchen, "kitchen", restaurant);
+        AddUser(secondKitchen, "kitchen", restaurant);
+        AddUser(otherKitchen, "kitchen", restaurant);
         AddUser(customer, "customer", null);
         AddUser(otherCustomer, "customer", null);
         AddUser(foreignWaiter, "waiter", otherRestaurant);
@@ -234,6 +238,20 @@ public sealed class NotificationTests : IDisposable
         var list = await notifications.GetAll(cashier, null, new NotificationQuery(), default);
         Assert.Equal("RefundAccountSubmitted", Assert.Single(list.Items).Type);
         Assert.DoesNotContain("accountNumber", System.Text.Json.JsonSerializer.Serialize(list));
+    }
+
+    [Fact]
+    public async Task KitchenNotificationReachesAllAssignedChefsForStation()
+    {
+        var request = Event("KitchenOrderAccepted");
+        request.KitchenUserId = null;
+        request.KitchenUserIds = [kitchen, secondKitchen];
+        await notifications.Publish(request, default);
+        var recipients = await db.NotificationRecipients.Select(item => item.UserId).ToListAsync();
+        Assert.Equal(2, recipients.Count);
+        Assert.Contains(kitchen, recipients);
+        Assert.Contains(secondKitchen, recipients);
+        Assert.DoesNotContain(otherKitchen, recipients);
     }
 
     private static async Task Error(int status, Func<Task> action)

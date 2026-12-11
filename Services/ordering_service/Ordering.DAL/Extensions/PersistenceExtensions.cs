@@ -43,7 +43,9 @@ public static class PersistenceExtensions
         services.AddScoped<IGenericRepository<global::Ordering.DAL.Models.TableTransfer>, GenericRepository<global::Ordering.DAL.Models.TableTransfer, OrderingDbContext>>();
 
         services.AddScoped<ICheckoutLockRepository, CheckoutLockRepository>();
+        services.AddScoped<IOrderItemReturnRepository, OrderItemReturnRepository>();
         services.AddScoped<IGenericRepository<CheckoutLock>, GenericRepository<CheckoutLock, OrderingDbContext>>();
+        services.AddScoped<IGenericRepository<OrderItemReturn>, GenericRepository<OrderItemReturn, OrderingDbContext>>();
         return services;
     }
 }

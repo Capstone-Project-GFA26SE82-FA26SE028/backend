@@ -81,16 +81,16 @@ public sealed class PaymentWebhookGrpcService(IPaymentWebhookService service, IO
                 .Select(value => new
                 {
                     value.RestaurantId,
-                    value.Collection.PayerBillId,
+                    BillId = value.Collection.PayerBillId ?? value.Collection.Bills.Select(b => (Guid?)b.BillId).FirstOrDefault(),
                     value.PaymentCollectionAttemptId
                 })
                 .SingleOrDefaultAsync(context.CancellationToken);
             if (collectionTarget is not null)
             {
                 reply.BillingRestaurantId = collectionTarget.RestaurantId.ToString();
-                if (collectionTarget.PayerBillId.HasValue)
+                if (collectionTarget.BillId.HasValue)
                 {
-                    reply.BillingBillId = collectionTarget.PayerBillId.Value.ToString();
+                    reply.BillingBillId = collectionTarget.BillId.Value.ToString();
                 }
 
                 reply.BillingPaymentId = collectionTarget.PaymentCollectionAttemptId.ToString();

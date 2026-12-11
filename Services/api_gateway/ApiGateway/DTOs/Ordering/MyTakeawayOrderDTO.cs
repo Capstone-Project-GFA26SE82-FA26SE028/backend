@@ -9,6 +9,10 @@ public sealed class MyTakeawayOrderDTO
     public string Status { get; set; } = string.Empty;
     public string? PaymentStatus { get; set; }
     public decimal TotalAmount { get; set; }
+    public string FulfillmentType { get; set; } = "Pickup";
+    public decimal DeliveryFee { get; set; }
+    public string? DeliveryStatus { get; set; }
+    public string? DeliveryShareLink { get; set; }
     public List<MyTakeawayOrderItemDTO> Items { get; set; } = [];
 }
 

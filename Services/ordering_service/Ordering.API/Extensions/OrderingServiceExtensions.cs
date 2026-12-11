@@ -65,6 +65,16 @@ public static class OrderingServiceExtensions
         services.AddScoped<ICancellationRequestStaffAccess, CancellationRequestStaffAccess>();
         services.AddScoped<ITakeawayAccess, TakeawayAccess>();
         services.AddScoped<ITakeawayPaymentClient, TakeawayPaymentClient>();
+        services.Configure<LalamoveSettings>(configuration.GetSection("Lalamove"));
+        services.AddHttpClient<ILalamoveClient, LalamoveClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).RedactLoggedHeaders(_ => true);
+        services.AddGrpcClient<RestaurantGrpc.RestaurantGrpcClient>(options =>
+        {
+            options.Address = Address(configuration, "Restaurant");
+        });
+        services.AddScoped<IRestaurantLocationClient, RestaurantLocationClient>();
         services.AddSingleton(configuration.GetSection("Cloudinary")
             .Get<Shared.Common.Images.CloudinarySettings>() ?? new Shared.Common.Images.CloudinarySettings());
         services.AddHttpClient<Shared.Common.Images.IImageStorage, Shared.Common.Images.CloudinaryImageStorage>(client =>

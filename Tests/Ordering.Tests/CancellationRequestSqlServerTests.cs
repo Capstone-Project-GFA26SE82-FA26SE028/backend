@@ -392,6 +392,11 @@ public sealed partial class CancellationRequestSqlServerTests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
+        public Task<Guid> RequireReturnStaffAsync(Guid sessionId, CancellationToken ct)
+        {
+            return Task.FromResult(waiter);
+        }
+
         public Task RequireAsync(Guid sessionId, string guestToken, bool write, CancellationToken ct)
         {
             return Task.CompletedTask;

@@ -49,10 +49,6 @@ public sealed class BillRecallTests
         Assert.Equal(409, handoverError.StatusCode);
         Assert.Equal("BillNotPresented", handoverError.Code);
 
-        // PresentAtCounter requires a new active VietQR before allowing presentation again.
-        var presentWithoutQr = await Assert.ThrowsAsync<BillingException>(() => fixture.PresentAtCounter());
-        Assert.Equal(409, presentWithoutQr.StatusCode);
-
         // Create a new VietQR, re-present, and then cash payment succeeds.
         var qr2 = await fixture.CreateQr();
         Assert.Equal(PayOsStates.Pending, qr2.Status);
@@ -64,6 +60,18 @@ public sealed class BillRecallTests
         Assert.True(created);
         Assert.Equal(PaymentStatuses.Paid, paid.Status);
         Assert.Equal(PaymentStatuses.Paid, (await fixture.Db.Bills.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task PresentPreparedBillWithoutQr()
+    {
+        await using var fixture = await Fixture.Create(status: "Prepared");
+
+        var represented = await fixture.PresentAtCounter();
+
+        Assert.Equal("Presented", represented.CheckoutStatus);
+        Assert.NotNull(represented.PresentedAt);
+        Assert.Empty(await fixture.Db.Payments.AsNoTracking().ToListAsync());
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Ordering;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Ordering;
@@ -11,8 +12,11 @@ namespace ApiGateway.Controllers.Ordering;
 [ApiController]
 [Route("api/kitchen-assignments")]
 [RequireBearerToken]
-public sealed class KitchenAssignmentController(KitchenAssignmentGrpc.KitchenAssignmentGrpcClient client,
-    IOptions<OrderingClientSettings> settings) : OrderingControllerBase(settings)
+public sealed class KitchenAssignmentController(
+    KitchenAssignmentGrpc.KitchenAssignmentGrpcClient client,
+    IOptions<OrderingClientSettings> settings,
+    IKitchenRealtimePublisher? kitchenRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : OrderingControllerBase(settings)
 {
     [HttpGet]
     public Task<IActionResult> GetAll(CancellationToken ct, int page = 1, int pageSize = 20)
@@ -61,7 +65,10 @@ public sealed class KitchenAssignmentController(KitchenAssignmentGrpc.KitchenAss
     {
         return Execute(async () =>
         {
-            return Result(Map(await client.CreateAsync(Write(stationId, body), Options(ct))), 201);
+            var result = Map(await client.CreateAsync(Write(stationId, body), Options(ct)));
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(
+                scopeResolver, HttpContext, "assignment_updated", ct, kitchenStationIds: [stationId]);
+            return Result(result, 201);
         }, ct);
     }
 
@@ -70,7 +77,10 @@ public sealed class KitchenAssignmentController(KitchenAssignmentGrpc.KitchenAss
     {
         return Execute(async () =>
         {
-            return Result(Map(await client.UpdateAsync(Write(stationId, body), Options(ct))));
+            var result = Map(await client.UpdateAsync(Write(stationId, body), Options(ct)));
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(
+                scopeResolver, HttpContext, "assignment_updated", ct, kitchenStationIds: [stationId]);
+            return Result(result);
         }, ct);
     }
 
@@ -84,6 +94,8 @@ public sealed class KitchenAssignmentController(KitchenAssignmentGrpc.KitchenAss
                 StationId = stationId.ToString(),
                 ExpectedUserId = expectedUserId.ToString()
             }, Options(ct));
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(
+                scopeResolver, HttpContext, "assignment_updated", ct, kitchenStationIds: [stationId]);
             return Result(new { Message = "Đã gỡ phân công bếp." });
         }, ct);
     }

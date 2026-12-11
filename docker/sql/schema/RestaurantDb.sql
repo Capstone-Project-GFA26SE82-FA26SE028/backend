@@ -10,6 +10,8 @@ CREATE TABLE [dbo].[Restaurant](
 	[Hotline] [varchar](20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
 	[LogoUrl] [nvarchar](max) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
 	[TimeZone] [varchar](100) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+	[Latitude] [decimal](9, 6) NULL,
+	[Longitude] [decimal](9, 6) NULL,
 	[CreatedAt] [datetime2] NOT NULL CONSTRAINT [DF_Restaurant_CreatedAt] DEFAULT (SYSUTCDATETIME()),
  CONSTRAINT [PK_Restaurant] PRIMARY KEY CLUSTERED 
 (

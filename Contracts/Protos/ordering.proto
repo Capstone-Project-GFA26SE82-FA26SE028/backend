@@ -30,7 +30,10 @@ service BillingOrderGrpc {
   rpc GetReportItems(OrderReportChannelsRequest) returns (ReportOrdersReply);
   rpc GetReportItemsByLines(OrderReportLineLookupRequest) returns (ReportOrdersReply);
 }
-message BillingOrderRequest { string table_session_id = 1; }
+message BillingOrderRequest {
+  string table_session_id = 1;
+  optional string joint_bill_id = 2;
+}
 message BillingOrderSnapshot {
   string table_session_id = 1;
   string restaurant_id = 2;
@@ -52,6 +55,9 @@ message BillingOrderLine {
   repeated QuotedOptionInfo options = 10;
   optional string cogs_snapshot = 11;
   string order_status = 12;
+  bool is_returnable = 13;
+  int32 pending_cancellation_quantity = 14;
+  int32 committed_return_quantity = 15;
 }
 
 message OrderingAccess { string table_session_id = 1; string guest_token = 2; }
@@ -80,11 +86,31 @@ message CreateOrderRequest { OrderingAccess access = 1; string idempotency_key =
 message OrderIdRequest { OrderingAccess access = 1; string order_id = 2; string version = 3; }
 message OrderListRequest { OrderingAccess access = 1; int32 page = 2; int32 page_size = 3; }
 message OrderLineInfo { int32 cancelled_quantity = 11; int32 remaining_quantity = 12; string order_item_id = 1; string item_id = 2; optional string recipe_version_id = 3; string name_snapshot = 4; int32 quantity = 5; string unit_price_snapshot = 6; string line_total = 7; optional string note = 8; string status = 9; repeated QuotedOptionInfo options = 10; }
+message OrderDeliveryInfo {
+  string provider = 1;
+  optional string quotation_id = 2;
+  optional string external_order_id = 3;
+  string service_type = 4;
+  string status = 5;
+  string fee_amount = 6;
+  string currency = 7;
+  optional string share_link = 8;
+  optional string driver_id = 9;
+  optional string driver_name = 10;
+  optional string driver_phone = 11;
+  optional string driver_plate = 12;
+  optional string last_error = 13;
+  optional string updated_at = 14;
+}
 message OrderInfo { string order_id = 1; string order_number = 2; string table_session_id = 3; string source = 4; string status = 5; string version = 6; optional string created_by = 7; string created_at = 8; optional string confirmed_by = 9; optional string confirmed_at = 10; string total_amount = 11; repeated OrderLineInfo items = 12; optional string channel = 13; string restaurant_id = 14;
   string pickup_name = 15; string pickup_phone = 16; reserved 17; reserved "pickup_at"; string pickup_code = 18;
   string payment_status = 19; string checkout_url = 20; string cancellation_reason = 21;
   bool cancellation_requested = 22; string ready_for_pickup_at = 23; string refunded_at = 24; string refund_reference = 25;
   string refund_evidence = 26; optional string customer_user_id = 27;
+  string fulfillment_type = 28; optional string delivery_address = 29; optional string delivery_latitude = 30;
+  optional string delivery_longitude = 31; optional string delivery_note = 32; string delivery_fee = 33;
+  optional OrderDeliveryInfo delivery = 34;
+  repeated string kitchen_station_ids = 35;
 }
 message CreateOrderReply { OrderInfo result = 1; bool created = 2; }
 message OrderListReply { repeated OrderInfo items = 1; }
@@ -92,6 +118,35 @@ message ServeOrderItemRequest { OrderingAccess access = 1; string order_id = 2; 
 message TakeawayCreateRequest {
   string restaurant_id = 1; string idempotency_key = 2; repeated SelectionInfo items = 3; // Legacy staff payload is rejected; online submission requires a cart.
   string cart_id = 4; string cart_version = 5; string pickup_name = 6; string pickup_phone = 7; reserved 8; reserved "pickup_at";
+  string fulfillment_type = 9; optional string delivery_address = 10; optional string delivery_latitude = 11;
+  optional string delivery_longitude = 12; optional string delivery_note = 13; optional string delivery_quotation_id = 14;
+}
+message TakeawayDeliveryQuoteRequest {
+  string restaurant_id = 1;
+  string delivery_address = 2;
+  string delivery_latitude = 3;
+  string delivery_longitude = 4;
+  optional string service_type = 5;
+}
+message TakeawayDeliveryQuoteReply {
+  string quotation_id = 1;
+  string service_type = 2;
+  string fee_amount = 3;
+  string currency = 4;
+  string expires_at = 5;
+  optional int32 distance_meters = 6;
+}
+message LalamoveWebhookRequest {
+  string raw_body = 1;
+  string request_path = 2;
+}
+message LalamoveWebhookReply {
+  bool received = 1;
+  optional string order_id = 2;
+  optional string restaurant_id = 3;
+  optional string customer_user_id = 4;
+  optional string order_status = 5;
+  optional string delivery_status = 6;
 }
 message TakeawayIdRequest {
   string restaurant_id = 1; string order_id = 2; string version = 3; string reason = 4;
@@ -102,6 +157,11 @@ message MyTakeawayOrdersRequest { int32 page = 1; int32 page_size = 2; optional 
 message MyTakeawayOrdersReply { repeated OrderInfo items = 1; int32 total_count = 2; }
 message TakeawayListRequest { string restaurant_id = 1; int32 page = 2; int32 page_size = 3; optional string status = 4; }
 service OrderGrpc {
+  rpc QuoteTakeawayDelivery(TakeawayDeliveryQuoteRequest) returns (TakeawayDeliveryQuoteReply);
+  rpc DispatchTakeawayDelivery(TakeawayIdRequest) returns (OrderInfo);
+  rpc SyncTakeawayDelivery(TakeawayIdRequest) returns (OrderInfo);
+  rpc CancelTakeawayDelivery(TakeawayIdRequest) returns (OrderInfo);
+  rpc ProcessLalamoveWebhook(LalamoveWebhookRequest) returns (LalamoveWebhookReply);
   rpc AcceptTakeaway(TakeawayIdRequest) returns (OrderInfo);
   rpc RejectTakeaway(TakeawayIdRequest) returns (OrderInfo);
   rpc GetRefundAccount(TakeawayIdRequest) returns (RefundAccountInfo);
@@ -297,6 +357,7 @@ message KitchenAssignmentPage {
 
 service CancellationRequestGrpc {
   rpc CancelByStaff(CancellationWriteRequest) returns (CancellationCreateReply);
+  rpc ReturnByStaff(CancellationWriteRequest) returns (CancellationCreateReply);
   rpc Create(CancellationWriteRequest) returns (CancellationCreateReply);
   rpc GetAll(CancellationListRequest) returns (CancellationPage);
   rpc GetAllForStaffActivity(CancellationListRequest) returns (CancellationPage);
@@ -312,6 +373,7 @@ message CancellationDecisionRequest { OrderingAccess access = 1; string id = 2; 
 message CancellationListRequest { OrderingAccess access = 1; string status = 2; int32 page = 3; int32 page_size = 4; }
 message CancellationInfo {
   string source = 15;
+  optional string restaurant_id = 16;
   string cancellation_request_id = 1; string table_session_id = 2; string order_id = 3; string order_number = 4;
   string order_item_id = 5; string item_name = 6; int32 quantity = 7; string reason = 8;
   string requested_by_ref = 9; optional string decided_by_ref = 10; string status = 11;

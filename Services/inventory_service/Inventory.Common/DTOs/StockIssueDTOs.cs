@@ -74,3 +74,32 @@ public sealed class CookingDeductionResultDTO
     public List<LowStockAlertDTO> LowStockAlerts { get; set; } = [];
     public Dictionary<Guid, decimal> TaskCosts { get; set; } = [];
 }
+
+public sealed class ReturnRestockItemDTO
+{
+    public Guid TaskId { get; set; }
+    public Guid OrderItemId { get; set; }
+    public string DishName { get; set; } = "";
+    public int OriginalTaskQuantity { get; set; }
+    public int ReturnQuantity { get; set; }
+}
+
+public sealed class ReturnRestockDTO
+{
+    public Guid ReturnEventId { get; set; }
+    public List<ReturnRestockItemDTO> Items { get; set; } = [];
+}
+
+public sealed class ReturnRestockResultDTO
+{
+    public bool Restocked { get; set; }
+    public Guid StockIssueId { get; set; }
+    public List<CookingMovementDTO> Movements { get; set; } = [];
+}
+
+public sealed class ReturnReversalResultDTO
+{
+    public bool Reversed { get; set; }
+    public Guid StockIssueId { get; set; }
+    public List<CookingMovementDTO> Movements { get; set; } = [];
+}

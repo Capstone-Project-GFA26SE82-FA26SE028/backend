@@ -35,6 +35,8 @@ public sealed class OnlineRestaurantController(RestaurantGrpc.RestaurantGrpcClie
                 item.Hotline,
                 item.LogoUrl,
                 item.TimeZone,
+                Latitude = item.HasLatitude ? decimal.Parse(item.Latitude, System.Globalization.CultureInfo.InvariantCulture) : (decimal?)null,
+                Longitude = item.HasLongitude ? decimal.Parse(item.Longitude, System.Globalization.CultureInfo.InvariantCulture) : (decimal?)null,
                 OpeningHours = item.OpeningHours.Select(hour => new
                 {
                     hour.DayOfWeek,

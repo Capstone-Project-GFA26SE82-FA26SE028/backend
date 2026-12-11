@@ -269,6 +269,110 @@ public sealed class CookingInventoryClient(
         return costs;
     }
 
+    public async Task<bool> RestockForReturnAsync(
+        Guid returnEventId,
+        IReadOnlyList<ReturnRestockTask> items,
+        CancellationToken ct)
+    {
+        if (returnEventId == Guid.Empty)
+        {
+            throw new OrderingException(400, "Mã sự kiện hoàn kho trả món không hợp lệ.");
+        }
+
+        if (items is null || items.Count == 0)
+        {
+            return false;
+        }
+
+        var request = new ReturnRestockRequest
+        {
+            ReturnEventId = returnEventId.ToString()
+        };
+        foreach (var item in items)
+        {
+            request.Items.Add(new ReturnRestockItem
+            {
+                TaskId = item.TaskId.ToString(),
+                OrderItemId = item.OrderItemId.ToString(),
+                DishName = item.DishName ?? string.Empty,
+                OriginalTaskQuantity = item.OriginalTaskQuantity,
+                ReturnQuantity = item.ReturnQuantity
+            });
+        }
+
+        try
+        {
+            var reply = await inventoryStockClient.RestockForReturnAsync(
+                request,
+                BuildHeaders(),
+                deadline: DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds),
+                cancellationToken: ct);
+            return reply.Restocked;
+        }
+        catch (RpcException ex) when (!ct.IsCancellationRequested)
+        {
+            throw MapRpcException(ex);
+        }
+    }
+
+    public async Task<bool> ReverseReturnAsync(Guid returnEventId, CancellationToken ct)
+    {
+        if (returnEventId == Guid.Empty)
+        {
+            throw new OrderingException(400, "Mã sự kiện hoàn tác trả món không hợp lệ.");
+        }
+
+        try
+        {
+            var reply = await inventoryStockClient.ReverseReturnAsync(
+                new ReturnReversalRequest
+                {
+                    ReturnEventId = returnEventId.ToString()
+                },
+                BuildHeaders(),
+                deadline: DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds),
+                cancellationToken: ct);
+            return reply.Reversed;
+        }
+        catch (RpcException ex) when (!ct.IsCancellationRequested)
+        {
+            throw MapRpcException(ex);
+        }
+    }
+
+    private Metadata BuildHeaders()
+    {
+        var headers = new Metadata();
+        var restaurantHeader = http.HttpContext?.Request.Headers["x-restaurant-id"].ToString();
+        if (!string.IsNullOrWhiteSpace(restaurantHeader))
+        {
+            headers.Add("x-restaurant-id", restaurantHeader);
+        }
+
+        var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
+        if (!string.IsNullOrEmpty(authorization))
+        {
+            headers.Add("authorization", authorization);
+        }
+
+        return headers;
+    }
+
+    private static OrderingException MapRpcException(RpcException ex)
+    {
+        var status = ex.StatusCode switch
+        {
+            StatusCode.Aborted or StatusCode.FailedPrecondition => 409,
+            StatusCode.InvalidArgument => 400,
+            StatusCode.NotFound => 404,
+            StatusCode.PermissionDenied => 403,
+            StatusCode.Unauthenticated => 401,
+            StatusCode.DeadlineExceeded => 504,
+            _ => 503
+        };
+        return new OrderingException(status, ex.Status.Detail);
+    }
+
     private static bool HasBaseQuantity(RecipeIngredientInfo ingredient)
     {
         return Guid.TryParse(ingredient.IngredientRef, out var id) && id != Guid.Empty

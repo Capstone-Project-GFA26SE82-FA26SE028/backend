@@ -12,6 +12,16 @@ public sealed class PaymentCollectionRepository(BillingDbContext db) : IPaymentC
         return Query().SingleOrDefaultAsync(value => value.PaymentCollectionId == id, ct);
     }
 
+    public Task<List<PaymentCollection>> GetByBillIdAsync(Guid restaurantId, Guid billId, CancellationToken ct)
+    {
+        return Query()
+            .Where(value => value.RestaurantId == restaurantId
+                && value.Status != "Cancelled"
+                && value.Bills.Any(bill => bill.BillId == billId))
+            .OrderBy(value => value.CreatedAt)
+            .ToListAsync(ct);
+    }
+
     public Task<PaymentCollection?> GetByKeyAsync(Guid restaurantId, string key, CancellationToken ct)
     {
         return Query().SingleOrDefaultAsync(value => value.RestaurantId == restaurantId && value.IdempotencyKey == key, ct);

@@ -28,8 +28,9 @@ public sealed class TakeawayPaymentClient(OnlinePaymentGrpc.OnlinePaymentGrpcCli
             headers.Add("authorization", bearer);
         }
 
-        var amount = order.OrderItems.Sum(item => item.Quantity * (item.UnitPriceSnapshot
+        var itemsTotal = order.OrderItems.Sum(item => item.Quantity * (item.UnitPriceSnapshot
             + item.OrderItemOptions.Sum(option => option.Quantity * option.ExtraPriceSnapshot)));
+        var amount = itemsTotal + order.DeliveryFee;
         var result = await client.ExecuteAsync(new OnlinePaymentRequest
         {
             OrderId = order.OrderId.ToString(),
@@ -40,16 +41,16 @@ public sealed class TakeawayPaymentClient(OnlinePaymentGrpc.OnlinePaymentGrpcCli
             Reason = reason,
             Reference = reference,
             Evidence = evidence,
-            // The current takeaway quote charges item/option totals only. Seal this actual policy at creation.
+            // Seal item subtotal and Lalamove delivery fee at creation for PayOS consistency.
             ReportSnapshot = action == "Create" ? JsonSerializer.Serialize(new
             {
                 Version = 1,
                 order.OrderId,
                 RestaurantId = order.RestaurantRef.Value,
-                SubTotal = amount,
+                SubTotal = itemsTotal,
                 DiscountAmount = 0m,
                 VatAmount = 0m,
-                ServiceAmount = 0m,
+                ServiceAmount = order.DeliveryFee,
                 TotalAmount = amount
             }) : string.Empty
         }, headers, deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct);

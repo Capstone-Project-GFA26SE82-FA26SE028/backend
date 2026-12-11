@@ -81,6 +81,53 @@ public sealed class StockIssueGrpcService(StockIssueService service) : StockIssu
         return reply;
     }
 
+    public override async Task<ReturnRestockReply> RestockForReturn(ReturnRestockRequest request, ServerCallContext context)
+    {
+        var dto = new ReturnRestockDTO
+        {
+            ReturnEventId = InventoryMapping.Id(request.ReturnEventId),
+            Items = request.Items.Select(item => new ReturnRestockItemDTO
+            {
+                TaskId = InventoryMapping.Id(item.TaskId),
+                OrderItemId = InventoryMapping.Id(item.OrderItemId),
+                DishName = item.DishName ?? string.Empty,
+                OriginalTaskQuantity = item.OriginalTaskQuantity,
+                ReturnQuantity = item.ReturnQuantity
+            }).ToList()
+        };
+
+        var result = await service.RestockForReturn(dto, context.CancellationToken);
+        var reply = new ReturnRestockReply
+        {
+            IsSuccess = true,
+            StatusCode = 200,
+            Message = result.Restocked
+                ? "Đã hoàn nhập kho cho món trả chưa dùng."
+                : "Không có bút toán xuất kho chế biến cần hoàn tác.",
+            Restocked = result.Restocked,
+            StockIssueId = result.StockIssueId == Guid.Empty ? string.Empty : result.StockIssueId.ToString()
+        };
+        reply.Movements.AddRange(result.Movements.Select(InventoryMapping.Map));
+        return reply;
+    }
+
+    public override async Task<ReturnReversalReply> ReverseReturn(ReturnReversalRequest request, ServerCallContext context)
+    {
+        var result = await service.ReverseReturn(InventoryMapping.Id(request.ReturnEventId), context.CancellationToken);
+        var reply = new ReturnReversalReply
+        {
+            IsSuccess = true,
+            StatusCode = 200,
+            Message = result.Reversed
+                ? "Đã hoàn tác bút toán hoàn kho trả món."
+                : "Không có bút toán hoàn kho nào cần hoàn tác.",
+            Reversed = result.Reversed,
+            StockIssueId = result.StockIssueId == Guid.Empty ? string.Empty : result.StockIssueId.ToString()
+        };
+        reply.Movements.AddRange(result.Movements.Select(InventoryMapping.Map));
+        return reply;
+    }
+
     private static StockIssueInfo Map(StockIssue issue, string? createdByName)
     {
         var reply = new StockIssueInfo

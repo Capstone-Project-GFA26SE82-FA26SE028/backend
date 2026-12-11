@@ -9,7 +9,7 @@ public partial class OrderingDbContext
 {
     protected override bool IsRestaurantEntity(Type type)
     {
-        return type != typeof(NotificationOutbox);
+        return type != typeof(NotificationOutbox) && type != typeof(DeliveryWebhook);
     }
 
     protected override async Task CaptureNotificationEventsAsync(CancellationToken ct)

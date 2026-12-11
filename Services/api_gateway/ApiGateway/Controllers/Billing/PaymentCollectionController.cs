@@ -29,7 +29,17 @@ public sealed class PaymentCollectionController(
     [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status201Created)]
     public Task<IActionResult> Create(Guid restaurantId, [FromBody] CollectionRequest request, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.CreateAsync(Body(restaurantId, request), options)), ct, 201);
+        return Execute(async options =>
+        {
+            var reply = await client.CreateAsync(Body(restaurantId, request), options);
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "billing",
+                "collection_created",
+                ct,
+                billId: TargetBillId(reply));
+            return Map(reply);
+        }, ct, 201);
     }
 
     [HttpGet("{id:guid}")]
@@ -39,11 +49,44 @@ public sealed class PaymentCollectionController(
         return Execute(async options => Map(await client.GetByIdAsync(Id(restaurantId, id), options)), ct);
     }
 
+    [HttpGet("bills/{billId:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public Task<IActionResult> GetByBill(Guid restaurantId, Guid billId, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var reply = await client.GetByBillAsync(new BillCollectionListRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                BillId = billId.ToString()
+            }, options);
+            return (object)new
+            {
+                Collections = reply.Collections.Select(Map).ToArray(),
+                Allocations = reply.Allocations.Select(item => new
+                {
+                    BillLineId = Guid.Parse(item.BillLineId),
+                    AllocatedQuantity = Number(item.AllocatedQuantity)
+                }).ToArray()
+            };
+        }, ct);
+    }
+
     [HttpPost("{id:guid}/cancel")]
     [ProducesResponseType(typeof(ResponseDTO<PaymentCollectionDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> Cancel(Guid restaurantId, Guid id, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.CancelAsync(Id(restaurantId, id), options)), ct);
+        return Execute(async options =>
+        {
+            var reply = await client.CancelAsync(Id(restaurantId, id), options);
+            await staffRealtimePublisher.PublishCashierAsync(
+                restaurantId.ToString(),
+                "billing",
+                "collection_cancelled",
+                ct,
+                billId: TargetBillId(reply));
+            return Map(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/payments/cash")]
@@ -58,7 +101,7 @@ public sealed class PaymentCollectionController(
                 "billing",
                 "collection_cash_paid",
                 ct,
-                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+                billId: TargetBillId(reply));
             return Map(reply);
         }, ct);
     }
@@ -75,7 +118,7 @@ public sealed class PaymentCollectionController(
                 "billing",
                 "collection_payos_created",
                 ct,
-                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+                billId: TargetBillId(reply));
             return Map(reply);
         }, ct);
     }
@@ -92,7 +135,7 @@ public sealed class PaymentCollectionController(
                 "billing",
                 "collection_reconciled",
                 ct,
-                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+                billId: TargetBillId(reply));
             return Map(reply);
         }, ct);
     }
@@ -109,9 +152,19 @@ public sealed class PaymentCollectionController(
                 "billing",
                 "collection_payos_cancelled",
                 ct,
-                billId: reply.Preview?.HasPayerBillId == true ? CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId) : null);
+                billId: TargetBillId(reply));
             return Map(reply);
         }, ct);
+    }
+
+    private static Guid? TargetBillId(CollectionInfo reply)
+    {
+        if (reply.Preview?.HasPayerBillId == true)
+        {
+            return CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview.PayerBillId);
+        }
+
+        return CashierRealtimeExtensions.ParseGuidOrNull(reply.Preview?.Bills.FirstOrDefault()?.BillId);
     }
 
     private CollectionPaymentCommand PaymentBody(Guid restaurantId, Guid id, CollectionPaymentDTO value)

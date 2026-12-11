@@ -5,6 +5,7 @@ namespace Billing.DAL.Interfaces;
 public interface IPaymentCollectionRepository
 {
     Task<PaymentCollection?> GetByIdAsync(Guid id, CancellationToken ct);
+    Task<List<PaymentCollection>> GetByBillIdAsync(Guid restaurantId, Guid billId, CancellationToken ct);
     Task<PaymentCollection?> GetByKeyAsync(Guid restaurantId, string key, CancellationToken ct);
     Task<List<PaymentCollectionBill>> GetAllocationsAsync(Guid[] billIds, CancellationToken ct);
     Task<List<SponsoredItem>> GetSponsoredItemsAsync(Guid[] lineIds, CancellationToken ct);

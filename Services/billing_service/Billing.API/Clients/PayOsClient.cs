@@ -260,7 +260,8 @@ public sealed class PayOsClient(HttpClient http, IOptions<PayOsSettings> options
                 throw new JsonException();
             }
 
-            return new PayOsProviderResult(order, amount, status, id, paid, remaining, list);
+            return new PayOsProviderResult(order, amount, status, id, paid, remaining, list,
+                OptionalText(data, "checkoutUrl"), OptionalText(data, "qrCode"));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

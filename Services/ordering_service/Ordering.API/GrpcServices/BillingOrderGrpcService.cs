@@ -12,7 +12,10 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
 {
     public override async Task<BillingOrderSnapshot> GetBySession(BillingOrderRequest request, ServerCallContext context)
     {
-        return Map(await service.GetBySession(ParseSessionId(request.TableSessionId), context.CancellationToken));
+        return Map(await service.GetBySession(
+            ParseSessionId(request.TableSessionId),
+            ParseOptionalJointBillId(request),
+            context.CancellationToken));
     }
 
     public override async Task<BillingOrderSnapshot> GetForPaymentReview(BillingOrderRequest request, ServerCallContext context)
@@ -21,7 +24,11 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
         await access.RequireAsync(id, null, string.Empty, context.CancellationToken);
         var restaurantId = scope.RestaurantId
             ?? throw new RpcException(new Status(StatusCode.PermissionDenied, "Không xác định được phạm vi nhà hàng."));
-        return Map(await service.GetForRestaurant(id, restaurantId, context.CancellationToken));
+        return Map(await service.GetForRestaurant(
+            id,
+            restaurantId,
+            ParseOptionalJointBillId(request),
+            context.CancellationToken));
     }
 
     public override async Task<OrderReportChannelsReply> GetReportChannels(OrderReportChannelsRequest request, ServerCallContext context)
@@ -125,6 +132,21 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
         return id;
     }
 
+    private static Guid? ParseOptionalJointBillId(BillingOrderRequest request)
+    {
+        if (!request.HasJointBillId || string.IsNullOrWhiteSpace(request.JointBillId))
+        {
+            return null;
+        }
+
+        if (!Guid.TryParse(request.JointBillId, out var id) || id == Guid.Empty)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã hóa đơn tạm/gộp không hợp lệ."));
+        }
+
+        return id;
+    }
+
     private static BillingOrderSnapshot Map(BillingOrderSnapshotDTO source)
     {
         var reply = new BillingOrderSnapshot
@@ -154,7 +176,10 @@ public sealed class BillingOrderGrpcService(IBillingOrderService service, IOrder
             Name = line.Name,
             Quantity = line.Quantity,
             UnitPrice = line.UnitPrice.ToString(CultureInfo.InvariantCulture),
-            Status = line.Status
+            Status = line.Status,
+            IsReturnable = line.IsReturnable,
+            PendingCancellationQuantity = line.PendingCancellationQuantity,
+            CommittedReturnQuantity = line.CommittedReturnQuantity
         };
         if (line.ComboGroupId.HasValue)
         {

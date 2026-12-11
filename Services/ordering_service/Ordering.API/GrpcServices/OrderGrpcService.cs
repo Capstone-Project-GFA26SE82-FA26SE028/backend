@@ -1,7 +1,9 @@
+using System.Globalization;
 using Backend.Contracts.Ordering;
 using Grpc.Core;
 using Ordering.BLL.Interfaces;
 using Ordering.Common.DTOs;
+using Ordering.Common.Exceptions;
 
 namespace Ordering.API.GrpcServices;
 
@@ -40,6 +42,28 @@ public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrp
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Vui lòng gửi giỏ hàng của khách hàng thay vì danh sách món do nhân viên nhập."));
         }
 
+        decimal? deliveryLatitude = null;
+        if (request.HasDeliveryLatitude)
+        {
+            if (!decimal.TryParse(request.DeliveryLatitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedLat))
+            {
+                throw new OrderingException(400, "Vĩ độ giao hàng không hợp lệ.");
+            }
+
+            deliveryLatitude = parsedLat;
+        }
+
+        decimal? deliveryLongitude = null;
+        if (request.HasDeliveryLongitude)
+        {
+            if (!decimal.TryParse(request.DeliveryLongitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedLng))
+            {
+                throw new OrderingException(400, "Kinh độ giao hàng không hợp lệ.");
+            }
+
+            deliveryLongitude = parsedLng;
+        }
+
         var (order, created) = await service.CreateTakeaway(Guid.Parse(request.RestaurantId),
             request.IdempotencyKey, new SubmitTakeawayDTO
             {
@@ -47,12 +71,115 @@ public sealed class OrderGrpcService(IOrderService service) : OrderGrpc.OrderGrp
                 CartVersion = request.CartVersion,
                 PickupName = request.PickupName,
                 PickupPhone = request.PickupPhone,
+                FulfillmentType = string.IsNullOrWhiteSpace(request.FulfillmentType) ? "Pickup" : request.FulfillmentType,
+                DeliveryAddress = request.HasDeliveryAddress ? request.DeliveryAddress : null,
+                DeliveryLatitude = deliveryLatitude,
+                DeliveryLongitude = deliveryLongitude,
+                DeliveryNote = request.HasDeliveryNote ? request.DeliveryNote : null,
+                DeliveryQuotationId = request.HasDeliveryQuotationId ? request.DeliveryQuotationId : null
             }, context.CancellationToken);
         return new CreateOrderReply
         {
             Result = OrderingMapping.Map(order),
             Created = created
         };
+    }
+
+    public override async Task<TakeawayDeliveryQuoteReply> QuoteTakeawayDelivery(
+        TakeawayDeliveryQuoteRequest request, ServerCallContext context)
+    {
+        if (!decimal.TryParse(request.DeliveryLatitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var latitude)
+            || !decimal.TryParse(request.DeliveryLongitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var longitude))
+        {
+            throw new OrderingException(400, "Tọa độ giao hàng không hợp lệ.");
+        }
+
+        var quote = await service.QuoteTakeawayDelivery(
+            Guid.Parse(request.RestaurantId),
+            new TakeawayDeliveryQuoteRequestDTO
+            {
+                DeliveryAddress = request.DeliveryAddress,
+                DeliveryLatitude = latitude,
+                DeliveryLongitude = longitude,
+                ServiceType = request.HasServiceType ? request.ServiceType : null
+            },
+            context.CancellationToken);
+        var reply = new TakeawayDeliveryQuoteReply
+        {
+            QuotationId = quote.QuotationId,
+            ServiceType = quote.ServiceType,
+            FeeAmount = quote.FeeAmount.ToString(CultureInfo.InvariantCulture),
+            Currency = quote.Currency,
+            ExpiresAt = quote.ExpiresAt.ToString("O", CultureInfo.InvariantCulture)
+        };
+        if (quote.DistanceMeters.HasValue)
+        {
+            reply.DistanceMeters = quote.DistanceMeters.Value;
+        }
+
+        return reply;
+    }
+
+    public override async Task<OrderInfo> DispatchTakeawayDelivery(TakeawayIdRequest request, ServerCallContext context)
+    {
+        return OrderingMapping.Map(await service.DispatchTakeawayDelivery(
+            Guid.Parse(request.RestaurantId),
+            Guid.Parse(request.OrderId),
+            request.Version,
+            context.CancellationToken));
+    }
+
+    public override async Task<OrderInfo> SyncTakeawayDelivery(TakeawayIdRequest request, ServerCallContext context)
+    {
+        return OrderingMapping.Map(await service.SyncTakeawayDelivery(
+            Guid.Parse(request.RestaurantId),
+            Guid.Parse(request.OrderId),
+            context.CancellationToken));
+    }
+
+    public override async Task<OrderInfo> CancelTakeawayDelivery(TakeawayIdRequest request, ServerCallContext context)
+    {
+        return OrderingMapping.Map(await service.CancelTakeawayDelivery(
+            Guid.Parse(request.RestaurantId),
+            Guid.Parse(request.OrderId),
+            request.Version,
+            context.CancellationToken));
+    }
+
+    public override async Task<LalamoveWebhookReply> ProcessLalamoveWebhook(
+        LalamoveWebhookRequest request, ServerCallContext context)
+    {
+        var result = await service.ProcessLalamoveWebhook(request.RawBody, request.RequestPath, context.CancellationToken);
+        var reply = new LalamoveWebhookReply
+        {
+            Received = result.Received
+        };
+        if (result.OrderId.HasValue)
+        {
+            reply.OrderId = result.OrderId.Value.ToString();
+        }
+
+        if (result.RestaurantId.HasValue)
+        {
+            reply.RestaurantId = result.RestaurantId.Value.ToString();
+        }
+
+        if (result.CustomerUserId.HasValue)
+        {
+            reply.CustomerUserId = result.CustomerUserId.Value.ToString();
+        }
+
+        if (!string.IsNullOrEmpty(result.OrderStatus))
+        {
+            reply.OrderStatus = result.OrderStatus;
+        }
+
+        if (!string.IsNullOrEmpty(result.DeliveryStatus))
+        {
+            reply.DeliveryStatus = result.DeliveryStatus;
+        }
+
+        return reply;
     }
 
     public override async Task<OrderInfo> GetTakeawayById(TakeawayIdRequest request, ServerCallContext context)

@@ -147,7 +147,13 @@ CREATE TABLE dbo.[Order]
     [RefundBankName] nvarchar(100) NULL,
     [RefundAccountNumber] nvarchar(34) NULL,
     [RefundAccountHolder] nvarchar(150) NULL,
-    [RefundReference] nvarchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NULL
+    [RefundReference] nvarchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NULL,
+    [FulfillmentType] varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL CONSTRAINT [DF_Order_FulfillmentType] DEFAULT ('Pickup'),
+    [DeliveryAddress] nvarchar(500) NULL,
+    [DeliveryLatitude] decimal(9, 6) NULL,
+    [DeliveryLongitude] decimal(9, 6) NULL,
+    [DeliveryNote] nvarchar(500) NULL,
+    [DeliveryFee] decimal(18, 2) NOT NULL CONSTRAINT [DF_Order_DeliveryFee] DEFAULT ((0))
 );
 GO
 
@@ -230,7 +236,7 @@ GO
 
 CREATE NONCLUSTERED INDEX [IX_KitchenAssignment_RestaurantIsolation] ON dbo.[KitchenAssignment] ([RestaurantId] ASC);
 GO
-ALTER TABLE dbo.[KitchenAssignment] ADD CONSTRAINT [PK_KitchenAssignment] PRIMARY KEY CLUSTERED ([KitchenStationId] ASC);
+ALTER TABLE dbo.[KitchenAssignment] ADD CONSTRAINT [PK_KitchenAssignment] PRIMARY KEY CLUSTERED ([KitchenStationId] ASC, [UserRef] ASC);
 GO
 
 CREATE NONCLUSTERED INDEX [IX_KitchenStation_RestaurantIsolation] ON dbo.[KitchenStation] ([RestaurantId] ASC);
@@ -320,4 +326,88 @@ CREATE TABLE [dbo].[TableTransfer] (
 GO
 CREATE INDEX IX_TableTransfer_Source ON [dbo].[TableTransfer] ([SourceSessionId], [Status]);
 CREATE INDEX IX_TableTransfer_Target ON [dbo].[TableTransfer] ([TargetSessionId], [Status]);
+GO
+
+CREATE TABLE dbo.[OrderDelivery]
+(
+    [OrderDeliveryId] uniqueidentifier NOT NULL,
+    [OrderId] uniqueidentifier NOT NULL,
+    [RestaurantId] uniqueidentifier NOT NULL,
+    [Provider] varchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [ServiceType] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [QuotationId] nvarchar(100) NULL,
+    [PickupStopId] nvarchar(100) NULL,
+    [DropoffStopId] nvarchar(100) NULL,
+    [ExternalOrderId] nvarchar(100) NULL,
+    [Status] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [FeeAmount] decimal(18, 2) NOT NULL CONSTRAINT [DF_OrderDelivery_FeeAmount] DEFAULT ((0)),
+    [Currency] varchar(10) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL CONSTRAINT [DF_OrderDelivery_Currency] DEFAULT ('VND'),
+    [ShareLink] nvarchar(2048) NULL,
+    [DriverId] nvarchar(100) NULL,
+    [DriverName] nvarchar(150) NULL,
+    [DriverPhone] nvarchar(30) NULL,
+    [DriverPlate] nvarchar(50) NULL,
+    [LastError] nvarchar(1000) NULL,
+    [LastEventTimestamp] bigint NULL,
+    [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_OrderDelivery_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [UpdatedAt] datetime2 NOT NULL CONSTRAINT [DF_OrderDelivery_UpdatedAt] DEFAULT (SYSUTCDATETIME()),
+    CONSTRAINT [PK_OrderDelivery] PRIMARY KEY CLUSTERED ([OrderDeliveryId] ASC)
+);
+GO
+CREATE UNIQUE NONCLUSTERED INDEX [UX_OrderDelivery_OrderId] ON dbo.[OrderDelivery] ([OrderId] ASC);
+GO
+CREATE NONCLUSTERED INDEX [IX_OrderDelivery_ExternalOrderId] ON dbo.[OrderDelivery] ([ExternalOrderId] ASC) WHERE ([ExternalOrderId] IS NOT NULL);
+GO
+CREATE NONCLUSTERED INDEX [IX_OrderDelivery_RestaurantIsolation] ON dbo.[OrderDelivery] ([RestaurantId] ASC);
+GO
+ALTER TABLE dbo.[OrderDelivery] WITH CHECK ADD CONSTRAINT [FK_OrderDelivery_Order] FOREIGN KEY ([OrderId]) REFERENCES dbo.[Order] ([OrderId]);
+GO
+
+CREATE TABLE dbo.[DeliveryWebhook]
+(
+    [DeliveryWebhookId] uniqueidentifier NOT NULL,
+    [Provider] varchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [EventId] nvarchar(150) NOT NULL,
+    [EventType] varchar(100) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [ExternalOrderId] nvarchar(100) NULL,
+    [EventTimestamp] bigint NULL,
+    [Payload] nvarchar(max) NOT NULL,
+    [ProcessedAt] datetime2 NOT NULL CONSTRAINT [DF_DeliveryWebhook_ProcessedAt] DEFAULT (SYSUTCDATETIME()),
+    CONSTRAINT [PK_DeliveryWebhook] PRIMARY KEY CLUSTERED ([DeliveryWebhookId] ASC)
+);
+GO
+CREATE UNIQUE NONCLUSTERED INDEX [UX_DeliveryWebhook_Provider_EventId] ON dbo.[DeliveryWebhook] ([Provider] ASC, [EventId] ASC);
+GO
+
+CREATE TABLE dbo.[OrderItemReturn]
+(
+    [OrderItemReturnId] uniqueidentifier NOT NULL,
+    [JointBillId] uniqueidentifier NOT NULL,
+    [CheckoutId] uniqueidentifier NOT NULL,
+    [OrderItemId] uniqueidentifier NOT NULL,
+    [TableSessionRef] uniqueidentifier NOT NULL,
+    [Quantity] int NOT NULL,
+    [Reason] nvarchar(1000) NOT NULL,
+    [Status] varchar(30) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
+    [InventoryRestockId] uniqueidentifier NULL,
+    [InventoryRestocked] bit NOT NULL CONSTRAINT [DF_OrderItemReturn_InventoryRestocked] DEFAULT ((0)),
+    [SnapshotJson] nvarchar(max) NOT NULL,
+    [CreatedByRef] uniqueidentifier NOT NULL,
+    [CreatedAt] datetime2(7) NOT NULL,
+    [ReversedByRef] uniqueidentifier NULL,
+    [ReversedAt] datetime2(7) NULL,
+    [RestaurantId] uniqueidentifier NULL,
+    CONSTRAINT [PK_OrderItemReturn] PRIMARY KEY CLUSTERED ([OrderItemReturnId] ASC),
+    CONSTRAINT [CK_OrderItemReturn_Quantity] CHECK ([Quantity] > (0)),
+    CONSTRAINT [CK_OrderItemReturn_Status] CHECK ([Status] IN ('Committed', 'Reversed')),
+    CONSTRAINT [CK_OrderItemReturn_SnapshotJson] CHECK (ISJSON([SnapshotJson]) = (1))
+);
+GO
+CREATE UNIQUE NONCLUSTERED INDEX [UX_OrderItemReturn_Bill_Item] ON dbo.[OrderItemReturn] ([JointBillId] ASC, [OrderItemId] ASC);
+GO
+CREATE NONCLUSTERED INDEX [IX_OrderItemReturn_OrderItemId] ON dbo.[OrderItemReturn] ([OrderItemId] ASC);
+GO
+CREATE NONCLUSTERED INDEX [IX_OrderItemReturn_RestaurantIsolation] ON dbo.[OrderItemReturn] ([RestaurantId] ASC);
+GO
+ALTER TABLE dbo.[OrderItemReturn] WITH CHECK ADD CONSTRAINT [FK_OrderItemReturn_OrderItem] FOREIGN KEY ([OrderItemId]) REFERENCES dbo.[OrderItem] ([OrderItemId]);
 GO

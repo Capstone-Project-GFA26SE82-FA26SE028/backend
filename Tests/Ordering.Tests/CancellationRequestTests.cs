@@ -410,10 +410,45 @@ public sealed class CancellationRequestTests
     private static CancellationRequestService Service(OrderingFlowTests.Fixture f)
     {
         return new CancellationRequestService(new CancellationRequestRepository(f.Db), new CheckoutLockRepository(f.Db),
-            Transaction(f), f, new StaffAccess(), TimeProvider.System);
+            Transaction(f), f, new StaffAccess(() => f.User), TimeProvider.System);
     }
 
-    private sealed class StaffAccess : ICancellationRequestStaffAccess
+    [Fact]
+    public async Task ReturnByStaffAllowsServedItemsAndPreservesBillingTotals()
+    {
+        using var f = new OrderingFlowTests.Fixture();
+        var order = await StaffOrder(f);
+        var item = await f.Db.OrderItems.Include(x => x.KitchenTasks).Include(x => x.Order).SingleAsync();
+        item.Status = "Served";
+        item.Order.Status = "Served";
+        var task = Assert.Single(item.KitchenTasks);
+        task.Status = "Served";
+        task.CookingAt = DateTime.UtcNow.AddMinutes(-5);
+        task.CookingCostSnapshot = 20000m;
+        await f.Db.SaveChangesAsync();
+
+        var service = Service(f);
+        var id = Guid.NewGuid();
+        var returned = await service.ReturnByStaff(f.Session, id, item.OrderItemId, 1, "Khách trả lại nước chưa khui", default);
+        Assert.True(returned.Created);
+        Assert.Equal("Return", returned.Result.Source);
+        Assert.Equal("Approved", returned.Result.Status);
+        Assert.False((await service.ReturnByStaff(f.Session, id, item.OrderItemId, 1, "Khách trả lại nước chưa khui", default)).Created);
+
+        f.Db.ChangeTracker.Clear();
+        var updatedItem = await f.Db.OrderItems.Include(x => x.KitchenTasks).Include(x => x.Order).SingleAsync();
+        Assert.Equal(1, updatedItem.CancelledQuantity);
+        Assert.Equal("Served", updatedItem.Status);
+        Assert.Equal(1, Assert.Single(updatedItem.KitchenTasks).Quantity);
+        Assert.Equal(10000m, Assert.Single(updatedItem.KitchenTasks).CookingCostSnapshot);
+
+        var billing = await new BillingOrderService(new OrderRepository(f.Db), new BillingSession(), new AllowOrderReportAccess())
+            .GetForRestaurant(f.Session, f.Restaurant, default);
+        Assert.Equal(1, Assert.Single(billing.Items).Quantity);
+        Assert.Equal(10000m, Assert.Single(billing.Items).CogsSnapshot);
+    }
+
+    private sealed class StaffAccess(Func<Guid> getUser) : ICancellationRequestStaffAccess
     {
         public Task RequireAsync(CancellationToken ct)
         {
@@ -423,6 +458,11 @@ public sealed class CancellationRequestTests
         public Task RequireActivityReadAsync(CancellationToken ct)
         {
             return Task.CompletedTask;
+        }
+
+        public Task<Guid> RequireReturnStaffAsync(Guid sessionId, CancellationToken ct)
+        {
+            return Task.FromResult(getUser());
         }
     }
 

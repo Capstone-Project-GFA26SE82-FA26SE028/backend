@@ -15,6 +15,7 @@ public sealed partial class JointBillService
         await RequireCashier(restaurantId, request.CashShiftId, ct);
         var ids = request.TableSessionIds.Prepend(request.PrimarySessionId).Distinct().ToArray();
         var display = await displays.GetByIdsAsync(restaurantId, ids, ct);
+        var shift = await shifts.GetDetailsAsync(request.CashShiftId, ct);
         var plan = new JointBillPlan
         {
             Request = request,
@@ -23,6 +24,7 @@ public sealed partial class JointBillService
                 RestaurantId = restaurantId
             }
         };
+        var loadedSessions = new List<(Guid SessionId, IReadOnlyList<BillingTableDisplayDTO> Tables, BillSourceDTO Snapshot)>(ids.Length);
         foreach (var sessionId in ids)
         {
             if (!display.TryGetValue(sessionId, out var info) || info.RestaurantId != restaurantId)
@@ -31,13 +33,16 @@ public sealed partial class JointBillService
             }
 
             var active = await checkouts.GetActiveAsync(sessionId, ct);
-            if ((active is not null && active.JointBillId != operationId)
+            var isBareSubmitted = !operationId.HasValue
+                && active is { Status: "Submitted", JointBillId: null, BillId: null, PreparedAt: null }
+                && (!active.CashRegisterId.HasValue || (shift is not null && active.CashRegisterId == shift.CashRegisterId));
+            if ((active is not null && active.JointBillId != operationId && !isBareSubmitted)
                 || (!operationId.HasValue && await bills.SessionHasBillAsync(sessionId, ct)))
             {
                 throw new BillingException(409, "Phiên đã thuộc hóa đơn hoặc yêu cầu thanh toán khác.", "SessionReserved");
             }
 
-            var snapshot = await source.GetBySessionAsync(sessionId, ct);
+            var snapshot = await source.GetBySessionAsync(sessionId, operationId, ct);
             BillService.ValidateSource(snapshot, sessionId, requireItems: false);
             if (snapshot.RestaurantId != restaurantId)
             {
@@ -46,12 +51,7 @@ public sealed partial class JointBillService
 
             plan.Sources.Add(snapshot);
             plan.Hashes.Add(sessionId, BillService.Fingerprint(snapshot));
-            plan.Preview.Sessions.Add(new JointBillSessionPreview(sessionId, info.Tables, snapshot.CustomerRef,
-                snapshot.Items.Sum(line => BillService.UnitPrice(line.Item) * line.Quantity), snapshot.Items)
-            {
-                PendingOrderCount = snapshot.PendingOrderCount,
-                PendingItems = snapshot.PendingItems
-            });
+            loadedSessions.Add((sessionId, info.Tables, snapshot));
             plan.Preview.PendingOrderCount += snapshot.PendingOrderCount;
         }
 
@@ -59,6 +59,83 @@ public sealed partial class JointBillService
             != plan.Sources.Sum(value => value.Items.Count))
         {
             throw new BillingException(409, "Nguồn món bị trùng giữa các phiên.", "InvalidOrderSnapshot");
+        }
+
+        var returnByItemId = (request.Returns ?? [])
+            .ToDictionary(item => item.OrderItemId);
+        var itemsById = plan.Sources
+            .SelectMany(src => src.Items)
+            .ToDictionary(item => item.OrderItemId);
+        var pendingById = plan.Sources
+            .SelectMany(src => src.PendingItems)
+            .ToDictionary(item => item.OrderItemId);
+
+        foreach (var (orderItemId, ret) in returnByItemId)
+        {
+            if (!itemsById.TryGetValue(orderItemId, out var target))
+            {
+                if (pendingById.ContainsKey(orderItemId))
+                {
+                    throw new BillingException(409, "Món đang chờ xác nhận, không thể trả chưa dùng.", "ReturnNotAllowed");
+                }
+
+                throw new BillingException(409, "Không tìm thấy món cần trả trong phiên bàn.", "ReturnItemNotFound");
+            }
+
+            if (target.OrderStatus == "PendingConfirmation" || target.ComboGroupId.HasValue)
+            {
+                throw new BillingException(409, "Món thuộc combo hoặc chưa xác nhận không được trả chưa dùng.", "ReturnNotAllowed");
+            }
+
+            if (!target.IsReturnable)
+            {
+                throw new BillingException(409, "Món ăn này không thuộc danh mục cho phép trả chưa dùng.", "ItemNotReturnable");
+            }
+
+            var maxReturn = Math.Max(0, target.Quantity - target.PendingCancellationQuantity);
+            if (ret.Quantity > maxReturn)
+            {
+                throw new BillingException(409, $"Số lượng trả vượt quá số lượng còn có thể trả ({maxReturn}).", "ReturnQuantityExceeded");
+            }
+        }
+
+        foreach (var (sessionId, tables, snapshot) in loadedSessions)
+        {
+            foreach (var line in snapshot.Items)
+            {
+                var returnedQty = returnByItemId.TryGetValue(line.OrderItemId, out var ret) ? ret.Quantity : 0;
+                line.ReturnedQuantity = returnedQty;
+                line.Item.ReturnedQuantity = returnedQty;
+            }
+
+            var postReturnSource = new BillSourceDTO
+            {
+                TableSessionId = snapshot.TableSessionId,
+                RestaurantId = snapshot.RestaurantId,
+                CustomerRef = snapshot.CustomerRef,
+                PendingOrderCount = snapshot.PendingOrderCount,
+                Items = snapshot.Items
+                    .Where(line => line.Quantity - line.ReturnedQuantity > 0)
+                    .Select(line => new BillSourceLineDTO
+                    {
+                        OrderStatus = line.OrderStatus,
+                        OrderItemId = line.OrderItemId,
+                        OriginalTableId = line.OriginalTableId,
+                        ComboGroupId = line.ComboGroupId,
+                        Quantity = line.Quantity - line.ReturnedQuantity,
+                        Item = line.Item
+                    })
+                    .ToList()
+            };
+            plan.PostReturnHashes[sessionId] = BillService.Fingerprint(postReturnSource);
+
+            plan.Preview.Sessions.Add(new JointBillSessionPreview(sessionId, tables, snapshot.CustomerRef,
+                snapshot.Items.Sum(line => BillService.UnitPrice(line.Item) * Math.Max(0, line.Quantity - line.ReturnedQuantity)),
+                snapshot.Items)
+            {
+                PendingOrderCount = snapshot.PendingOrderCount,
+                PendingItems = snapshot.PendingItems
+            });
         }
 
         var customerIds = plan.Sources.Where(value => value.CustomerRef.HasValue)
@@ -189,12 +266,24 @@ public sealed partial class JointBillService
                     Items = value.PendingItems
                 }),
                 SourceHash = plan.Hashes[value.TableSessionId],
+                ReturnMeta = value.Items.OrderBy(item => item.OrderItemId).Select(item => new
+                {
+                    item.OrderItemId,
+                    item.IsReturnable,
+                    item.PendingCancellationQuantity
+                }),
                 Tables = plan.Preview.Sessions.Single(row => row.TableSessionId == value.TableSessionId)
                     .Tables.OrderBy(table => table.TableId).Select(table => new
                     {
                         table.TableId,
                         table.TableCode
                     })
+            }),
+            Returns = (request.Returns ?? []).OrderBy(item => item.OrderItemId).Select(item => new
+            {
+                item.OrderItemId,
+                item.Quantity,
+                Reason = item.Reason?.Trim() ?? string.Empty
             }),
             customerId,
             draft.VatRateSnapshot,
@@ -217,9 +306,31 @@ public sealed partial class JointBillService
     {
         foreach (var snapshot in plan.Sources)
         {
+            var fingerprint = plan.PostReturnHashes.GetValueOrDefault(snapshot.TableSessionId)
+                ?? plan.Hashes[snapshot.TableSessionId];
             foreach (var item in snapshot.Items)
             {
-                item.Item.SourceFingerprint = plan.Hashes[snapshot.TableSessionId];
+                var billableQty = Math.Max(0, item.Quantity - item.ReturnedQuantity);
+                item.Item.ReturnedQuantity = item.ReturnedQuantity;
+                item.Item.SourceFingerprint = fingerprint;
+                if (billableQty == 0)
+                {
+                    continue;
+                }
+
+                decimal? cogsSnapshot;
+                if (item.CommittedReturnQuantity > 0 || !item.CogsSnapshot.HasValue || item.Quantity <= 0)
+                {
+                    cogsSnapshot = item.CogsSnapshot;
+                }
+                else
+                {
+                    cogsSnapshot = decimal.Round(
+                        item.CogsSnapshot.Value * billableQty / item.Quantity,
+                        2,
+                        MidpointRounding.AwayFromZero);
+                }
+
                 var price = BillService.UnitPrice(item.Item);
                 bill.BillLines.Add(new BillLine
                 {
@@ -229,12 +340,12 @@ public sealed partial class JointBillService
                     OriginalTableRef = item.OriginalTableId,
                     OrderItemRef = item.OrderItemId,
                     ComboGroupRef = item.ComboGroupId,
-                    Quantity = item.Quantity,
+                    Quantity = billableQty,
                     UnitPriceSnapshot = price,
-                    CogsSnapshot = item.CogsSnapshot,
+                    CogsSnapshot = cogsSnapshot,
                     ItemSnapshot = JsonSerializer.Serialize(item.Item)
                 });
-                bill.SubTotal += price * item.Quantity;
+                bill.SubTotal += price * billableQty;
             }
         }
     }
@@ -251,6 +362,41 @@ public sealed partial class JointBillService
             || request.TableSessionIds.Any(id => id == Guid.Empty) || request.VoucherCode?.Length > 50)
         {
             throw new BillingException(400, "Cần phiên chính, từ 1 đến 20 phiên và ca thu ngân hợp lệ.", "InvalidJointBillRequest");
+        }
+
+        if (request.Returns is null)
+        {
+            return;
+        }
+
+        var seen = new HashSet<Guid>();
+        foreach (var item in request.Returns)
+        {
+            if (item is null || item.OrderItemId == Guid.Empty)
+            {
+                throw new BillingException(400, "Dòng món trả lại không hợp lệ.", "InvalidReturnRequest");
+            }
+
+            if (item.Quantity <= 0)
+            {
+                throw new BillingException(400, "Số lượng trả phải lớn hơn 0.", "InvalidReturnQuantity");
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.Kind)
+                && !string.Equals(item.Kind.Trim(), "Unused", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new BillingException(400, "Loại trả món không hợp lệ.", "InvalidReturnRequest");
+            }
+
+            if ((item.Reason?.Trim().Length ?? 0) > 1000)
+            {
+                throw new BillingException(400, "Lý do trả món không được vượt quá 1000 ký tự.", "InvalidReturnRequest");
+            }
+
+            if (!seen.Add(item.OrderItemId))
+            {
+                throw new BillingException(400, "Không được trùng món trong danh sách trả lại.", "InvalidReturnRequest");
+            }
         }
     }
 }

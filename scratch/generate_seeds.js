@@ -132,6 +132,11 @@ const U_C1    = '10000000-0000-0000-0000-000000000004';
 const U_C2    = '10000000-0000-0000-0000-000000000014';
 const U_K1    = '10000000-0000-0000-0000-000000000005';
 const U_K2    = '10000000-0000-0000-0000-000000000015';
+const U_K3    = '10000000-0000-0000-0000-000000000016';
+const U_K4    = '10000000-0000-0000-0000-000000000017';
+const U_K5    = '10000000-0000-0000-0000-000000000018';
+const U_K6    = '10000000-0000-0000-0000-000000000019';
+const U_K7    = '10000000-0000-0000-0000-000000000020';
 const U_INV   = '10000000-0000-0000-0000-000000000006';
 const U_PLT   = '10000000-0000-0000-0000-000000000007';
 
@@ -245,21 +250,31 @@ const CAT_DESSERT   = '20000000-0000-0000-0000-000000000043';
 const CAT_DRINK     = '20000000-0000-0000-0000-000000000044';
 
 // Catalog Items (note: ing unit matches ING[x].unit!)
+const DISH_IMAGES = {
+  APPETIZER: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd',
+  FRIED:     'https://images.unsplash.com/photo-1467003909585-2f8a72700288',
+  NOODLE:    'https://images.unsplash.com/photo-1546069901-ba9599a7e63c',
+  RICE_BEEF: 'https://images.unsplash.com/photo-1432139555190-58524dae6a55',
+  HOTPOT:    'https://images.unsplash.com/photo-1540420773420-3366772f4999',
+  DESSERT:   'https://images.unsplash.com/photo-1488477181946-6428a0291777',
+  DRINK:     'https://images.unsplash.com/photo-1613478223719-2ab802602423',
+};
+
 const ITEMS = [
-  { id: '20000000-0000-0000-0000-000000000051', cat: CAT_APPETIZER, code: 'APP-01', name: 'Gỏi cuốn tôm thịt (3 cuốn)', price: 45000, ks: KS_COLD, chef: U_K1, prep: 10, ings: [{ ing: ING[4].id, qty: 60 }, { ing: ING[2].id, qty: 50 }, { ing: ING[6].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-000000000052', cat: CAT_APPETIZER, code: 'APP-02', name: 'Nem rán Hà Nội giòn rụm', price: 55000, ks: KS_HOT, chef: U_K1, prep: 15, ings: [{ ing: ING[2].id, qty: 80 }, { ing: ING[6].id, qty: 40 }] },
-  { id: '20000000-0000-0000-0000-000000000053', cat: CAT_MAIN,      code: 'PHO-01', name: 'Phở bò tái lăn đặc biệt', price: 65000, ks: KS_HOT, chef: U_K1, prep: 12, ings: [{ ing: ING[1].id, qty: 120 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 30 }] },
-  { id: '20000000-0000-0000-0000-000000000054', cat: CAT_MAIN,      code: 'BUN-01', name: 'Bún chả nướng than hoa', price: 60000, ks: KS_HOT, chef: U_K1, prep: 15, ings: [{ ing: ING[2].id, qty: 130 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-000000000055', cat: CAT_MAIN,      code: 'COM-01', name: 'Cơm sườn nướng mật ong', price: 55000, ks: KS_HOT, chef: U_K1, prep: 12, ings: [{ ing: ING[0].id, qty: 150 }, { ing: ING[2].id, qty: 140 }] },
-  { id: '20000000-0000-0000-0000-000000000056', cat: CAT_MAIN,      code: 'BO-01',  name: 'Bò lúc lắc khoai tây', price: 85000, ks: KS_HOT, chef: U_K1, prep: 15, ings: [{ ing: ING[1].id, qty: 150 }, { ing: ING[6].id, qty: 80 }] },
-  { id: '20000000-0000-0000-0000-000000000057', cat: CAT_HOTPOT,    code: 'LAU-01', name: 'Lẩu Thái hải sản chua cay', price: 299000, ks: KS_HOT, chef: U_K1, prep: 20, ings: [{ ing: ING[4].id, qty: 250 }, { ing: ING[1].id, qty: 150 }, { ing: ING[7].id, qty: 100 }, { ing: ING[5].id, qty: 250 }] },
-  { id: '20000000-0000-0000-0000-000000000058', cat: CAT_HOTPOT,    code: 'LAU-02', name: 'Lẩu gà lá é Tao Ngộ', price: 259000, ks: KS_HOT, chef: U_K1, prep: 20, ings: [{ ing: ING[3].id, qty: 500 }, { ing: ING[6].id, qty: 150 }, { ing: ING[5].id, qty: 250 }] },
-  { id: '20000000-0000-0000-0000-000000000059', cat: CAT_DESSERT,   code: 'DES-01', name: 'Chè hạt sen long nhãn', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[8].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-00000000005A', cat: CAT_DESSERT,   code: 'DES-02', name: 'Kem dừa Côn Đảo', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[10].id, qty: 80 }] },
-  { id: '20000000-0000-0000-0000-00000000005B', cat: CAT_DRINK,     code: 'DRK-01', name: 'Trà sen vàng kem cheese', price: 40000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[9].id, qty: 10 }, { ing: ING[8].id, qty: 20 }, { ing: ING[10].id, qty: 50 }] },
-  { id: '20000000-0000-0000-0000-00000000005C', cat: CAT_DRINK,     code: 'DRK-02', name: 'Trà đào cam sả thanh nhiệt', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[9].id, qty: 10 }] },
-  { id: '20000000-0000-0000-0000-00000000005D', cat: CAT_DRINK,     code: 'DRK-03', name: 'Cà phê sữa đá Sài Gòn', price: 28000, ks: KS_BAR, chef: U_K2, prep: 5, ings: [{ ing: ING[10].id, qty: 40 }] },
-  { id: '20000000-0000-0000-0000-00000000005E', cat: CAT_DRINK,     code: 'DRK-04', name: 'Nước ngọt Coca Cola lon', price: 18000, ks: KS_BAR, chef: U_K2, prep: 2, ings: [{ ing: ING[11].id, qty: 1 }] },
+  { id: '20000000-0000-0000-0000-000000000051', cat: CAT_APPETIZER, code: 'APP-01', name: 'Gỏi cuốn tôm thịt (3 cuốn)', price: 45000, ks: KS_COLD, chef: U_K1, prep: 10, image: DISH_IMAGES.APPETIZER, ings: [{ ing: ING[4].id, qty: 60 }, { ing: ING[2].id, qty: 50 }, { ing: ING[6].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-000000000052', cat: CAT_APPETIZER, code: 'APP-02', name: 'Nem rán Hà Nội giòn rụm', price: 55000, ks: KS_HOT, chef: U_K1, prep: 15, image: DISH_IMAGES.FRIED, ings: [{ ing: ING[2].id, qty: 80 }, { ing: ING[6].id, qty: 40 }] },
+  { id: '20000000-0000-0000-0000-000000000053', cat: CAT_MAIN,      code: 'PHO-01', name: 'Phở bò tái lăn đặc biệt', price: 65000, ks: KS_HOT, chef: U_K1, prep: 12, image: DISH_IMAGES.NOODLE, ings: [{ ing: ING[1].id, qty: 120 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 30 }] },
+  { id: '20000000-0000-0000-0000-000000000054', cat: CAT_MAIN,      code: 'BUN-01', name: 'Bún chả nướng than hoa', price: 60000, ks: KS_HOT, chef: U_K1, prep: 15, image: DISH_IMAGES.NOODLE, ings: [{ ing: ING[2].id, qty: 130 }, { ing: ING[5].id, qty: 180 }, { ing: ING[6].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-000000000055', cat: CAT_MAIN,      code: 'COM-01', name: 'Cơm sườn nướng mật ong', price: 55000, ks: KS_HOT, chef: U_K1, prep: 12, image: DISH_IMAGES.RICE_BEEF, ings: [{ ing: ING[0].id, qty: 150 }, { ing: ING[2].id, qty: 140 }] },
+  { id: '20000000-0000-0000-0000-000000000056', cat: CAT_MAIN,      code: 'BO-01',  name: 'Bò lúc lắc khoai tây', price: 85000, ks: KS_HOT, chef: U_K1, prep: 15, image: DISH_IMAGES.RICE_BEEF, ings: [{ ing: ING[1].id, qty: 150 }, { ing: ING[6].id, qty: 80 }] },
+  { id: '20000000-0000-0000-0000-000000000057', cat: CAT_HOTPOT,    code: 'LAU-01', name: 'Lẩu Thái hải sản chua cay', price: 299000, ks: KS_HOT, chef: U_K1, prep: 20, image: DISH_IMAGES.HOTPOT, ings: [{ ing: ING[4].id, qty: 250 }, { ing: ING[1].id, qty: 150 }, { ing: ING[7].id, qty: 100 }, { ing: ING[5].id, qty: 250 }] },
+  { id: '20000000-0000-0000-0000-000000000058', cat: CAT_HOTPOT,    code: 'LAU-02', name: 'Lẩu gà lá é Tao Ngộ', price: 259000, ks: KS_HOT, chef: U_K1, prep: 20, image: DISH_IMAGES.HOTPOT, ings: [{ ing: ING[3].id, qty: 500 }, { ing: ING[6].id, qty: 150 }, { ing: ING[5].id, qty: 250 }] },
+  { id: '20000000-0000-0000-0000-000000000059', cat: CAT_DESSERT,   code: 'DES-01', name: 'Chè hạt sen long nhãn', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, image: DISH_IMAGES.DESSERT, ings: [{ ing: ING[8].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-00000000005A', cat: CAT_DESSERT,   code: 'DES-02', name: 'Kem dừa Côn Đảo', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, image: DISH_IMAGES.DESSERT, ings: [{ ing: ING[10].id, qty: 80 }] },
+  { id: '20000000-0000-0000-0000-00000000005B', cat: CAT_DRINK,     code: 'DRK-01', name: 'Trà sen vàng kem cheese', price: 40000, ks: KS_BAR, chef: U_K2, prep: 5, image: DISH_IMAGES.DRINK, ings: [{ ing: ING[9].id, qty: 10 }, { ing: ING[8].id, qty: 20 }, { ing: ING[10].id, qty: 50 }] },
+  { id: '20000000-0000-0000-0000-00000000005C', cat: CAT_DRINK,     code: 'DRK-02', name: 'Trà đào cam sả thanh nhiệt', price: 35000, ks: KS_BAR, chef: U_K2, prep: 5, image: DISH_IMAGES.DRINK, ings: [{ ing: ING[9].id, qty: 10 }] },
+  { id: '20000000-0000-0000-0000-00000000005D', cat: CAT_DRINK,     code: 'DRK-03', name: 'Cà phê sữa đá Sài Gòn', price: 28000, ks: KS_BAR, chef: U_K2, prep: 5, image: DISH_IMAGES.DRINK, ings: [{ ing: ING[10].id, qty: 40 }] },
+  { id: '20000000-0000-0000-0000-00000000005E', cat: CAT_DRINK,     code: 'DRK-04', name: 'Nước ngọt Coca Cola lon', price: 18000, ks: KS_BAR, chef: U_K2, prep: 2, image: DISH_IMAGES.DRINK, ings: [{ ing: ING[11].id, qty: 1 }] },
 ];
 
 // Option Groups & Options
@@ -348,14 +363,19 @@ const db_billing = {
 ].forEach(r => db_identity.Role.push(r));
 
 [
-  { UserId: U_ADMIN, RoleId: 'admin', UserName: 'admin', Email: 'admin@sen-viet.test', PhoneNumber: '0900000001', FullName: 'Nguyễn Văn Minh (Admin)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_MGR,   RoleId: 'manager', UserName: 'manager', Email: 'manager@sen-viet.test', PhoneNumber: '0900000002', FullName: 'Trần Thị Thu (Quản lý)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_ADMIN, RoleId: 'admin', UserName: 'admin', Email: 'admin@sen-viet.test', PhoneNumber: '0900000001', FullName: 'Nguyễn Văn Minh (Admin)', AvatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb', PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_MGR,   RoleId: 'manager', UserName: 'manager', Email: 'manager@sen-viet.test', PhoneNumber: '0900000002', FullName: 'Trần Thị Thu (Quản lý)', AvatarUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2', PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_W1,    RoleId: 'waiter', UserName: 'waiter1', Email: 'waiter1@sen-viet.test', PhoneNumber: '0900000003', FullName: 'Lê Hoàng Long (Phục vụ 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_W2,    RoleId: 'waiter', UserName: 'waiter2', Email: 'waiter2@sen-viet.test', PhoneNumber: '0900000013', FullName: 'Vũ Quốc Bảo (Phục vụ 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_C1,    RoleId: 'cashier', UserName: 'cashier1', Email: 'cashier1@sen-viet.test', PhoneNumber: '0900000004', FullName: 'Nguyễn Mai Anh (Thu ngân 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_C2,    RoleId: 'cashier', UserName: 'cashier2', Email: 'cashier2@sen-viet.test', PhoneNumber: '0900000014', FullName: 'Đặng Thùy Linh (Thu ngân 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_K1,    RoleId: 'kitchen', UserName: 'kitchen_hot', Email: 'kitchen1@sen-viet.test', PhoneNumber: '0900000005', FullName: 'Phạm Đức Thành (Bếp trưởng)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
-  { UserId: U_K2,    RoleId: 'kitchen', UserName: 'kitchen_bar', Email: 'kitchen2@sen-viet.test', PhoneNumber: '0900000015', FullName: 'Hoàng Kim Ngân (Pha chế)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K1,    RoleId: 'kitchen', UserName: 'kitchen_hot', Email: 'kitchen1@sen-viet.test', PhoneNumber: '0900000005', FullName: 'Phạm Đức Thành (Bếp nóng 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K3,    RoleId: 'kitchen', UserName: 'kitchen_hot2', Email: 'kitchen3@sen-viet.test', PhoneNumber: '0900000016', FullName: 'Nguyễn Minh Tuấn (Bếp nóng 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K4,    RoleId: 'kitchen', UserName: 'kitchen_hot3', Email: 'kitchen4@sen-viet.test', PhoneNumber: '0900000017', FullName: 'Trần Quốc Việt (Bếp nóng 3)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K2,    RoleId: 'kitchen', UserName: 'kitchen_bar', Email: 'kitchen2@sen-viet.test', PhoneNumber: '0900000015', FullName: 'Hoàng Kim Ngân (Pha chế 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K5,    RoleId: 'kitchen', UserName: 'kitchen_bar2', Email: 'kitchen5@sen-viet.test', PhoneNumber: '0900000018', FullName: 'Lê Bảo Ngọc (Pha chế 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K6,    RoleId: 'kitchen', UserName: 'kitchen_cold1', Email: 'kitchen6@sen-viet.test', PhoneNumber: '0900000019', FullName: 'Vũ Hải Yến (Bếp nguội 1)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
+  { UserId: U_K7,    RoleId: 'kitchen', UserName: 'kitchen_cold2', Email: 'kitchen7@sen-viet.test', PhoneNumber: '0900000020', FullName: 'Đỗ Anh Khoa (Bếp nguội 2)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_INV,   RoleId: 'inventory', UserName: 'inventory', Email: 'inventory@sen-viet.test', PhoneNumber: '0900000006', FullName: 'Bùi Tuấn Kiệt (Thủ kho)', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: R1_ID, ProvisioningPending: false },
   { UserId: U_PLT,   RoleId: 'platform_admin', UserName: 'platform-admin', Email: 'platform-admin@sen-viet.test', PhoneNumber: '0900000007', FullName: 'Quản trị Nền tảng Sen Việt', AvatarUrl: null, PasswordHash: PWD_HASH, IsActive: true, CreatedAt: '2026-01-01 00:00:00', UpdatedAt: null, RestaurantId: null, ProvisioningPending: false }
 ].forEach(u => db_identity.User.push(u));
@@ -384,7 +404,7 @@ U_CUST.forEach((c, idx) => {
 
 // Restaurants
 db_restaurant.Restaurant.push(
-  { RestaurantId: R1_ID, RestaurantName: 'Sen Việt', TaxCode: '0109876543', Address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', Hotline: '02439876543', LogoUrl: null, TimeZone: 'Asia/Ho_Chi_Minh' },
+  { RestaurantId: R1_ID, RestaurantName: 'Sen Việt', TaxCode: '0109876543', Address: 'Số 18 Tràng Tiền, Quận Hoàn Kiếm, Hà Nội', Hotline: '02439876543', LogoUrl: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4', TimeZone: 'Asia/Ho_Chi_Minh', Latitude: 21.0245, Longitude: 105.8542 },
 );
 
 db_restaurant.Area.push(
@@ -415,7 +435,7 @@ TABLES.forEach((t, index) => {
   });
 });
 
-[U_ADMIN, U_MGR, U_W1, U_W2, U_C1, U_C2, U_K1, U_K2, U_INV].forEach(uid => {
+[U_ADMIN, U_MGR, U_W1, U_W2, U_C1, U_C2, U_K1, U_K2, U_K3, U_K4, U_K5, U_K6, U_K7, U_INV].forEach(uid => {
   db_restaurant.RestaurantStaff.push({ RestaurantId: R1_ID, UserIdRef: uid, IsActive: true });
 });
 
@@ -447,7 +467,7 @@ ITEMS.forEach((it, idx) => {
     ItemCode: it.code,
     ItemName: it.name,
     Description: `Món ngon tinh hoa ẩm thực Sen Việt - ${it.name}`,
-    ImageUrl: null,
+    ImageUrl: it.image,
     Availability: 'Available',
     KitchenStationRef: it.ks,
     PreparationTimeMinutes: it.prep,
@@ -492,7 +512,14 @@ ITEMS.forEach((it, idx) => {
     });
   });
 
-
+  db_catalog.RecipeMedia.push({
+    RecipeMediaId: uuid('20000000-0000-0000-0006-', idx + 1),
+    RecipeVersionId: recipeVerId,
+    MediaType: 'image',
+    Url: it.image,
+    DisplayOrder: 1,
+    RestaurantId: R1_ID
+  });
 });
 
 db_catalog.OptionGroup.push(
@@ -578,8 +605,12 @@ db_ordering.KitchenStation.push(
 );
 db_ordering.KitchenAssignment.push(
   { KitchenStationId: KS_HOT,  UserRef: U_K1, RestaurantId: R1_ID },
+  { KitchenStationId: KS_HOT,  UserRef: U_K3, RestaurantId: R1_ID },
+  { KitchenStationId: KS_HOT,  UserRef: U_K4, RestaurantId: R1_ID },
   { KitchenStationId: KS_BAR,  UserRef: U_K2, RestaurantId: R1_ID },
-  { KitchenStationId: KS_COLD, UserRef: U_K1, RestaurantId: R1_ID }
+  { KitchenStationId: KS_BAR,  UserRef: U_K5, RestaurantId: R1_ID },
+  { KitchenStationId: KS_COLD, UserRef: U_K6, RestaurantId: R1_ID },
+  { KitchenStationId: KS_COLD, UserRef: U_K7, RestaurantId: R1_ID }
 );
 
 // Customer Master (Customers pushed AFTER calculating spend & assigning matching Tiers!)
@@ -2090,15 +2121,9 @@ const databases = {
 for (const tables of Object.values(databases)) {
   for (const [table, rows] of Object.entries(tables)) {
     tables[table] = rows;
-    for (const row of tables[table]) {
-      for (const field of ['AvatarUrl', 'LogoUrl', 'ImageUrl']) {
-        if (field in row) row[field] = null;
-      }
-    }
   }
 }
 db_restaurant.Restaurant[0].RestaurantName = 'Sen Việt';
-db_catalog.RecipeMedia = [];
 db_billing.PaymentProviderConfig = []; // Real PayOS credentials must be configured by the admin.
 db_billing.ElectronicInvoice = []; // No fake fiscal authority submissions.
 db_identity.UserSession = []; // Login must issue real tokens.

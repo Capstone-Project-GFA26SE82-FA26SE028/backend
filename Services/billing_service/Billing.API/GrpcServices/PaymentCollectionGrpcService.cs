@@ -27,6 +27,19 @@ public sealed class PaymentCollectionGrpcService(IPaymentCollectionService servi
         return Map(await service.GetById(Id(request.RestaurantId), Id(request.CollectionId), context.CancellationToken));
     }
 
+    public override async Task<BillCollectionsReply> GetByBill(BillCollectionListRequest request, ServerCallContext context)
+    {
+        var result = await service.GetByBill(Id(request.RestaurantId), Id(request.BillId), context.CancellationToken);
+        var reply = new BillCollectionsReply();
+        reply.Collections.AddRange(result.Collections.Select(Map));
+        reply.Allocations.AddRange(result.Allocations.Select(item => new SponsoredLineAllocationInfo
+        {
+            BillLineId = item.BillLineId.ToString(),
+            AllocatedQuantity = Money(item.AllocatedQuantity)
+        }));
+        return reply;
+    }
+
     public override async Task<CollectionInfo> Cancel(CollectionIdRequest request, ServerCallContext context)
     {
         return Map(await service.Cancel(Id(request.RestaurantId), Id(request.CollectionId), context.CancellationToken));

@@ -27,14 +27,40 @@ public sealed partial class OrderService
             throw new OrderingException(400, "Vui lòng cung cấp mã chống trùng yêu cầu, phiên bản giỏ hàng, tên và số điện thoại người nhận hợp lệ.");
         }
 
+        var fulfillmentType = NormalizeFulfillmentType(request.FulfillmentType);
+        var normalizedAddress = string.IsNullOrWhiteSpace(request.DeliveryAddress) ? null : request.DeliveryAddress.Trim();
+        var normalizedNote = string.IsNullOrWhiteSpace(request.DeliveryNote) ? null : request.DeliveryNote.Trim();
+        if (fulfillmentType == "Delivery")
+        {
+            ValidateDeliveryAddress(normalizedAddress, request.DeliveryLatitude, request.DeliveryLongitude, normalizedNote);
+        }
+
         var scopedKey = $"online:{actor.UserId:N}:{restaurantId:N}:{OrderingRules.Hash(key)}";
         var hash = OrderingRules.Hash(new
         {
             request.CartId,
             request.CartVersion,
             Name = request.PickupName.Trim(),
-            request.PickupPhone
+            request.PickupPhone,
+            FulfillmentType = fulfillmentType,
+            DeliveryAddress = normalizedAddress,
+            request.DeliveryLatitude,
+            request.DeliveryLongitude,
+            DeliveryNote = normalizedNote
         });
+
+        LalamoveQuotationResult? deliveryQuote = null;
+        if (fulfillmentType == "Delivery")
+        {
+            deliveryQuote = await QuoteDeliveryStopAsync(
+                restaurantId,
+                normalizedAddress!,
+                request.DeliveryLatitude!.Value,
+                request.DeliveryLongitude!.Value,
+                null,
+                ct);
+        }
+
         var result = await transaction.ExecuteAsync(async () =>
         {
             var existing = await orders.GetByKeyAsync(scopedKey, ct);
@@ -64,8 +90,12 @@ public sealed partial class OrderService
             var lines = OrderingRules.Selections(cart);
             OrderingRules.ValidateLines(lines, false);
             var quote = await QuoteTakeaway(restaurantId, actor.UserId, lines, ct);
-            var total = quote.Items.Sum(item => item.Quantity * (item.UnitPrice
+            var itemsTotal = quote.Items.Sum(item => item.Quantity * (item.UnitPrice
                 + item.Options.Sum(option => option.Quantity * option.ExtraPrice)));
+            var deliveryFee = deliveryQuote is null
+                ? 0m
+                : decimal.Round(deliveryQuote.FeeAmount, 0, MidpointRounding.AwayFromZero);
+            var total = itemsTotal + deliveryFee;
             if (total <= 0 || total > 1000000000 || decimal.Truncate(total) != total)
             {
                 throw new OrderingException(409, "Tổng tiền thanh toán trực tuyến phải là số nguyên dương theo VND và không vượt quá 1 tỷ đồng.");
@@ -84,9 +114,34 @@ public sealed partial class OrderService
                 RequestHash = hash,
                 PickupName = request.PickupName.Trim(),
                 PickupPhone = request.PickupPhone,
-                PickupCode = RandomNumberGenerator.GetInt32(1000, 10000).ToString()
+                PickupCode = RandomNumberGenerator.GetInt32(1000, 10000).ToString(),
+                FulfillmentType = fulfillmentType,
+                DeliveryAddress = fulfillmentType == "Delivery" ? normalizedAddress : null,
+                DeliveryLatitude = fulfillmentType == "Delivery" ? request.DeliveryLatitude : null,
+                DeliveryLongitude = fulfillmentType == "Delivery" ? request.DeliveryLongitude : null,
+                DeliveryNote = fulfillmentType == "Delivery" ? normalizedNote : null,
+                DeliveryFee = deliveryFee
             };
             order.OrderNumber = $"TA-{order.OrderId.ToString("N")[..6].ToUpperInvariant()}";
+            if (deliveryQuote is not null)
+            {
+                order.OrderDelivery = new OrderDelivery
+                {
+                    OrderDeliveryId = Guid.NewGuid(),
+                    OrderId = order.OrderId,
+                    RestaurantId = restaurantId,
+                    Provider = "Lalamove",
+                    ServiceType = deliveryQuote.ServiceType,
+                    QuotationId = deliveryQuote.QuotationId,
+                    PickupStopId = deliveryQuote.PickupStopId,
+                    DropoffStopId = deliveryQuote.DropoffStopId,
+                    Status = "PendingDispatch",
+                    FeeAmount = deliveryFee,
+                    Currency = deliveryQuote.Currency,
+                    CreatedAt = now.UtcDateTime,
+                    UpdatedAt = now.UtcDateTime
+                };
+            }
             for (var index = 0; index < quote.Items.Count; index++)
             {
                 var snapshot = quote.Items[index];
@@ -292,29 +347,34 @@ public sealed partial class OrderService
             }
 
             var now = clock.GetUtcNow().UtcDateTime;
-            foreach (var item in found.OrderItems)
-            {
-                item.Status = "Served";
-                foreach (var task in item.KitchenTasks.Where(task => task.Status == "Ready"))
-                {
-                    task.Status = "Served";
-                    task.Events.Add(new Event
-                    {
-                        EventId = Guid.NewGuid(),
-                        KitchenTaskId = task.KitchenTaskId,
-                        FromStatus = "Ready",
-                        ToStatus = "Served",
-                        ActorUserRef = actor.UserId,
-                        OccurredAt = now
-                    });
-                }
-            }
-
-            found.Status = "Completed";
-            found.CompletedAt = now;
+            CompleteReadyTakeawayOrder(found, actor.UserId, now);
             return found;
         }, ct);
         return MapTakeaway(order, actor);
+    }
+
+    private static void CompleteReadyTakeawayOrder(Order found, Guid? actorUserId, DateTime now)
+    {
+        foreach (var item in found.OrderItems)
+        {
+            item.Status = "Served";
+            foreach (var task in item.KitchenTasks.Where(task => task.Status == "Ready"))
+            {
+                task.Status = "Served";
+                task.Events.Add(new Event
+                {
+                    EventId = Guid.NewGuid(),
+                    KitchenTaskId = task.KitchenTaskId,
+                    FromStatus = "Ready",
+                    ToStatus = "Served",
+                    ActorUserRef = actorUserId,
+                    OccurredAt = now
+                });
+            }
+        }
+
+        found.Status = "Completed";
+        found.CompletedAt = now;
     }
 
     public async Task<OrderDTO> VerifyTakeawayRefund(Guid restaurantId, Guid id, byte[] receiptImage, string? reference, CancellationToken ct)
@@ -381,19 +441,46 @@ public sealed partial class OrderService
 
     public async Task ReconcileTakeaway(CancellationToken ct)
     {
+        await ReconcileTakeawayWithUpdates(ct);
+    }
+
+    public async Task<IReadOnlyList<TakeawayRealtimeUpdateDTO>> ReconcileTakeawayWithUpdates(CancellationToken ct)
+    {
         var pending = await orders.GetOnlinePendingAsync(ct);
+        var updates = new List<TakeawayRealtimeUpdateDTO>();
         foreach (var order in pending)
         {
+            if (!order.RestaurantRef.HasValue || !order.CustomerUserRef.HasValue)
+            {
+                continue;
+            }
+
             try
             {
-                await SynchronizeTakeaway(order.RestaurantRef!.Value, order.OrderId,
-                    new TakeawayActor(order.CustomerUserRef!.Value, true, "customer"), "Refresh", ct);
+                var previousStatus = order.Status;
+                var previousPaymentStatus = order.PaymentStatus;
+                var (synced, _) = await SynchronizeTakeaway(order.RestaurantRef.Value, order.OrderId,
+                    new TakeawayActor(order.CustomerUserRef.Value, true, "customer"), "Refresh", ct);
+                if (!string.Equals(synced.Status, previousStatus, StringComparison.Ordinal)
+                    || !string.Equals(synced.PaymentStatus, previousPaymentStatus, StringComparison.Ordinal))
+                {
+                    updates.Add(new TakeawayRealtimeUpdateDTO(
+                        synced.OrderId,
+                        order.RestaurantRef.Value,
+                        synced.CustomerUserRef,
+                        "payment_reconciled",
+                        synced.Status,
+                        synced.PaymentStatus,
+                        synced.OrderDelivery?.Status));
+                }
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
                 // Each order remains pending and is retried; no unverified settlement is promoted.
             }
         }
+
+        return updates;
     }
 
     private async Task<(Order Order, string? RefundEvidence)> SynchronizeTakeaway(Guid restaurantId, Guid id, TakeawayActor actor, string action, CancellationToken ct)
@@ -417,7 +504,7 @@ public sealed partial class OrderService
                     order.OrderItems.OrderBy(item => item.OrderItemId).Select(Selection).ToList(), ct);
                 var quotedTotal = quote.Items.Sum(item => item.Quantity * (item.UnitPrice
                     + item.Options.Sum(option => option.Quantity * option.ExtraPrice)));
-                if (quotedTotal != Map(order).TotalAmount)
+                if (quotedTotal + order.DeliveryFee != Map(order).TotalAmount)
                 {
                     throw new OrderingException(409, "Giá đã thay đổi trước khi tạo thanh toán. Vui lòng hủy và gửi giỏ hàng mới.");
                 }

@@ -59,7 +59,18 @@ public sealed class KitchenAssignmentService(IKitchenAssignmentRepository reposi
         ValidateIds(stationId, userId);
         return await transaction.ExecuteAsync(async () =>
         {
-            await repository.LockUserAsync(userId, ct);
+            if (expectedUserId.HasValue && expectedUserId.Value != userId)
+            {
+                var firstLock = expectedUserId.Value.CompareTo(userId) <= 0 ? expectedUserId.Value : userId;
+                var secondLock = firstLock == userId ? expectedUserId.Value : userId;
+                await repository.LockUserAsync(firstLock, ct);
+                await repository.LockUserAsync(secondLock, ct);
+            }
+            else
+            {
+                await repository.LockUserAsync(userId, ct);
+            }
+
             var station = await repository.LockStationAsync(stationId, ct)
                 ?? throw new OrderingException(404, "Không tìm thấy trạm bếp trong nhà hàng hiện tại.");
             if (!station.IsActive)
@@ -67,42 +78,56 @@ public sealed class KitchenAssignmentService(IKitchenAssignmentRepository reposi
                 throw new OrderingException(409, "Không thể phân công vào trạm bếp đã ngừng hoạt động.");
             }
 
-            var assignment = await repository.GetByIdAsync(stationId, ct);
+            KitchenAssignment? existing = null;
             if (expectedUserId.HasValue)
             {
-                if (assignment is null || assignment.UserRef != expectedUserId.Value)
+                existing = await repository.GetByStationAndUserAsync(stationId, expectedUserId.Value, ct)
+                    ?? throw new OrderingException(409, "Phân công đã thay đổi. Vui lòng tải lại trước khi tiếp tục.");
+
+                if (existing.UserRef != userId)
                 {
-                    throw new OrderingException(409, "Phân công đã thay đổi. Vui lòng tải lại trước khi tiếp tục.");
+                    if (await repository.GetByStationAndUserAsync(stationId, userId, ct) is not null)
+                    {
+                        throw new OrderingException(409, "Nhân viên này đã được phân công vào trạm bếp này rồi.");
+                    }
+
+                    if (await repository.CountForStationAsync(stationId, ct) <= 1
+                        && await repository.HasCookingTasksAsync(stationId, ct))
+                    {
+                        throw new OrderingException(409, "Trạm bếp còn món đang chế biến; cần hoàn tất trước khi đổi người phụ trách.");
+                    }
                 }
             }
-            else if (assignment is not null)
+            else if (await repository.GetByStationAndUserAsync(stationId, userId, ct) is not null)
             {
-                throw new OrderingException(409, "Trạm bếp đã có người phụ trách; hãy dùng thao tác đổi phân công.");
-            }
-
-            if (assignment is not null && assignment.UserRef != userId && await repository.HasCookingTasksAsync(stationId, ct))
-            {
-                throw new OrderingException(409, "Trạm bếp còn món đang chế biến; cần hoàn tất trước khi đổi người phụ trách.");
+                throw new OrderingException(409, "Nhân viên này đã được phân công vào trạm bếp này rồi.");
             }
 
             await access.RequireManager(ct);
             await access.RequireEmployee(userId, ct);
-            if (assignment is null)
+
+            KitchenAssignment target;
+            if (existing is not null && existing.UserRef == userId)
             {
-                assignment = new KitchenAssignment
+                target = existing;
+            }
+            else
+            {
+                if (existing is not null)
+                {
+                    repository.Delete(existing);
+                }
+
+                target = new KitchenAssignment
                 {
                     KitchenStationId = stationId,
                     KitchenStation = station,
                     UserRef = userId
                 };
-                repository.Create(assignment);
-            }
-            else
-            {
-                assignment.UserRef = userId;
+                repository.Create(target);
             }
 
-            return Map(assignment, await access.GetEmployees(ct));
+            return Map(target, await access.GetEmployees(ct));
         }, ct);
     }
 
@@ -118,15 +143,21 @@ public sealed class KitchenAssignmentService(IKitchenAssignmentRepository reposi
                 throw new OrderingException(404, "Không tìm thấy trạm bếp trong nhà hàng hiện tại.");
             }
 
-            var assignment = await Find(stationId, ct);
-            if (assignment.UserRef != expectedUserId)
+            var assignment = await repository.GetByStationAndUserAsync(stationId, expectedUserId, ct);
+            if (assignment is null)
             {
+                if (await repository.CountForStationAsync(stationId, ct) == 0)
+                {
+                    throw new OrderingException(404, "Trạm bếp chưa được phân công hoặc không thuộc nhà hàng hiện tại.");
+                }
+
                 throw new OrderingException(409, "Phân công đã thay đổi. Vui lòng tải lại trước khi gỡ.");
             }
 
-            if (await repository.HasCookingTasksAsync(stationId, ct) || await repository.HasPendingTasksAsync(stationId, ct))
+            if (await repository.CountForStationAsync(stationId, ct) <= 1
+                && (await repository.HasCookingTasksAsync(stationId, ct) || await repository.HasPendingTasksAsync(stationId, ct)))
             {
-                throw new OrderingException(409, "Trạm còn món chờ hoặc đang chế biến; hãy xử lý hết hoặc đổi người phụ trách.");
+                throw new OrderingException(409, "Trạm chỉ còn một người phụ trách và còn món chờ hoặc đang chế biến; hãy xử lý hết hoặc thêm người phụ trách trước khi gỡ.");
             }
 
             await access.RequireManager(ct);

@@ -14,5 +14,16 @@ public interface IBillingOrderService
     Task<IReadOnlyList<OrderReportChannelDTO>> GetReportChannels(Guid restaurantId, Guid[] orderIds, CancellationToken ct);
 
     Task<BillingOrderSnapshotDTO> GetBySession(Guid sessionId, CancellationToken ct);
+
+    Task<BillingOrderSnapshotDTO> GetBySession(Guid sessionId, Guid? jointBillId, CancellationToken ct)
+    {
+        return GetBySession(sessionId, ct);
+    }
+
     Task<BillingOrderSnapshotDTO> GetForRestaurant(Guid sessionId, Guid restaurantId, CancellationToken ct);
+
+    Task<BillingOrderSnapshotDTO> GetForRestaurant(Guid sessionId, Guid restaurantId, Guid? jointBillId, CancellationToken ct)
+    {
+        return GetForRestaurant(sessionId, restaurantId, ct);
+    }
 }

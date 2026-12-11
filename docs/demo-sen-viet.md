@@ -31,7 +31,9 @@ Mật khẩu demo của tất cả tài khoản: `123`.
 | Thu ngân chính | `cashier1@sen-viet.test` |
 | Thu ngân thứ hai | `cashier2@sen-viet.test` |
 | Phục vụ | `waiter1@sen-viet.test`, `waiter2@sen-viet.test` |
-| Bếp | `kitchen1@sen-viet.test`, `kitchen2@sen-viet.test` |
+| Bếp nóng (`HOT`) | `kitchen1@sen-viet.test`, `kitchen3@sen-viet.test`, `kitchen4@sen-viet.test` |
+| Quầy pha chế (`BAR`) | `kitchen2@sen-viet.test`, `kitchen5@sen-viet.test` |
+| Bếp nguội (`COLD`) | `kitchen6@sen-viet.test`, `kitchen7@sen-viet.test` |
 | Kho | `inventory@sen-viet.test` |
 | Admin nền tảng | `platform-admin@sen-viet.test` |
 

@@ -141,7 +141,35 @@ internal static class OrderingMapping
             ConfirmedBy = value.HasConfirmedBy ? Guid.Parse(value.ConfirmedBy) : null,
             ConfirmedAt = value.HasConfirmedAt ? DateTimeOffset.Parse(value.ConfirmedAt, CultureInfo.InvariantCulture) : null,
             TotalAmount = decimal.Parse(value.TotalAmount, CultureInfo.InvariantCulture),
+            FulfillmentType = string.IsNullOrEmpty(value.FulfillmentType) ? "Pickup" : value.FulfillmentType,
+            DeliveryAddress = value.HasDeliveryAddress ? value.DeliveryAddress : null,
+            DeliveryLatitude = value.HasDeliveryLatitude && decimal.TryParse(value.DeliveryLatitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var dLat) ? dLat : null,
+            DeliveryLongitude = value.HasDeliveryLongitude && decimal.TryParse(value.DeliveryLongitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var dLng) ? dLng : null,
+            DeliveryNote = value.HasDeliveryNote ? value.DeliveryNote : null,
+            DeliveryFee = string.IsNullOrEmpty(value.DeliveryFee) ? 0m : decimal.Parse(value.DeliveryFee, CultureInfo.InvariantCulture),
+            Delivery = value.Delivery is null ? null : MapDelivery(value.Delivery),
             Items = value.Items.Select(Map).ToList()
+        };
+    }
+
+    public static OrderDeliveryDTO MapDelivery(OrderDeliveryInfo value)
+    {
+        return new OrderDeliveryDTO
+        {
+            Provider = value.Provider,
+            QuotationId = value.HasQuotationId ? value.QuotationId : null,
+            ExternalOrderId = value.HasExternalOrderId ? value.ExternalOrderId : null,
+            ServiceType = value.ServiceType,
+            Status = value.Status,
+            FeeAmount = string.IsNullOrEmpty(value.FeeAmount) ? 0m : decimal.Parse(value.FeeAmount, CultureInfo.InvariantCulture),
+            Currency = value.Currency,
+            ShareLink = value.HasShareLink ? value.ShareLink : null,
+            DriverId = value.HasDriverId ? value.DriverId : null,
+            DriverName = value.HasDriverName ? value.DriverName : null,
+            DriverPhone = value.HasDriverPhone ? value.DriverPhone : null,
+            DriverPlate = value.HasDriverPlate ? value.DriverPlate : null,
+            LastError = value.HasLastError ? value.LastError : null,
+            UpdatedAt = value.HasUpdatedAt && DateTimeOffset.TryParse(value.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var updatedAt) ? updatedAt : null
         };
     }
 
