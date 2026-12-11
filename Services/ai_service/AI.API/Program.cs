@@ -39,7 +39,7 @@ var app = builder.Build();
 app.MapGrpcService<ChatGrpcService>();
 app.MapGrpcService<RecommendationGrpcService>();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
-app.MapGet("/health/ready", async (GeminiModelClient model, CancellationToken ct) =>
+app.MapGet("/health/ready", async (IModelStatusProvider model, CancellationToken ct) =>
 {
     var status = await model.GetStatusAsync(ct);
     return Results.Json(status, statusCode: status.Ready ? 200 : 503);

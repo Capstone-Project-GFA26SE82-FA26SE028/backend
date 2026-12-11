@@ -17,7 +17,7 @@ public sealed class GeminiModelClient(
     ModelCapacity capacity,
     IOptions<GeminiSettings> settings,
     IOptions<AISettings> limits,
-    ILogger<GeminiModelClient> logger) : IAssistantModelClient
+    ILogger<GeminiModelClient> logger) : IAssistantModelClient, IModelStatusProvider
 {
     private const string ApiKeyHeader = "x-goog-api-key";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)

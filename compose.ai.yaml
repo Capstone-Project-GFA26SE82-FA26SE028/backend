@@ -6,7 +6,15 @@ services:
       dockerfile: Services/ai_service/AI.API/Dockerfile
     environment:
       ASPNETCORE_ENVIRONMENT: Docker
+      AI__Provider: ${AI_PROVIDER:-Gemini}
+      AI__NaturalReply: ${AI_NATURAL_REPLY:-false}
+      AI__MaximumConcurrentInferences: ${AI_MAX_CONCURRENT_INFERENCES:-1}
+      AI__ModelCandidateCount: ${AI_MODEL_CANDIDATE_COUNT:-8}
       Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      Ollama__Endpoint: ${OLLAMA_ENDPOINT:-http://ollama:11434}
+      Ollama__Model: ${OLLAMA_MODEL:-qwen2.5:7b}
+      Ollama__Temperature: ${OLLAMA_TEMPERATURE:-0.5}
+      Ollama__KeepAlive: ${OLLAMA_KEEP_ALIVE:-30m}
       AI__ChatKeyDirectory: /app/chat-keys
     volumes:
       - ai-chat-keys:/app/chat-keys
