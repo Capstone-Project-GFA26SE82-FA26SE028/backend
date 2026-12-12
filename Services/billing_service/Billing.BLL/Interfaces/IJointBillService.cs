@@ -5,6 +5,8 @@ namespace Billing.BLL.Interfaces;
 
 public interface IJointBillService
 {
+    Task<JointBillResult> CreateItemCollection(Guid restaurantId, Guid id, JointBillRequest request, CancellationToken ct);
+    Task<JointBillResult> CancelItemCollection(Guid restaurantId, Guid id, JointBillRequest request, CancellationToken ct);
     Task<JointBillResult> Preview(Guid restaurantId, JointBillRequest request, CancellationToken ct);
     Task<JointBillResult> Create(Guid restaurantId, Guid id, JointBillRequest request, CancellationToken ct);
     Task<JointBillResult> GetById(Guid restaurantId, Guid id, CancellationToken ct);

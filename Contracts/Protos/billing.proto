@@ -766,7 +766,13 @@ message WaiterPayOsPage {
   int32 page_size = 4;
 }
 
+message SplitBalanceReply {
+  map<string,int32> paid = 1;
+  map<string,int32> reserved = 2;
+}
+
 service TableTransferBillingGrpc {
+  rpc SplitBalance(TableTransferBillingRequest) returns (SplitBalanceReply);
   rpc Check(TableTransferBillingRequest) returns (TableTransferBillingReply);
 }
 message TableTransferBillingRequest { string source_session_id = 1; string target_session_id = 2; }
@@ -1139,6 +1145,8 @@ message GuestReceiptInfo {
 }
 
 service JointBillGrpc {
+  rpc CreateItemCollection(JointBillCommand) returns (JointBillPayload);
+  rpc CancelItemCollection(JointBillCommand) returns (JointBillPayload);
   rpc Preview(JointBillCommand) returns (JointBillPayload);
   rpc Create(JointBillCommand) returns (JointBillPayload);
   rpc GetById(JointBillCommand) returns (JointBillPayload);

@@ -8,8 +8,26 @@ namespace Ordering.API.Clients;
 
 public sealed class TableTransferSessionClient(TableTransferSessionGrpc.TableTransferSessionGrpcClient client,
     Backend.Contracts.Billing.TableTransferBillingGrpc.TableTransferBillingGrpcClient billing,
-    IHttpContextAccessor http, IConfiguration configuration) : ITableTransferSessionClient
+    IHttpContextAccessor http, IConfiguration configuration) : ITableTransferSessionClient, ISplitBalanceClient
 {
+    public async Task<Dictionary<Guid, int>> GetAsync(Guid sessionId, bool includeReserved, CancellationToken ct)
+    {
+        var reply = await billing.SplitBalanceAsync(new Backend.Contracts.Billing.TableTransferBillingRequest
+        {
+            SourceSessionId = sessionId.ToString()
+        }, Headers(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: ct);
+        var quantities = reply.Paid.ToDictionary(entry => Guid.Parse(entry.Key), entry => entry.Value);
+        if (includeReserved)
+        {
+            foreach (var entry in reply.Reserved)
+            {
+                var id = Guid.Parse(entry.Key);
+                quantities[id] = checked(quantities.GetValueOrDefault(id) + entry.Value);
+            }
+        }
+        return quantities;
+    }
+
     public async Task<bool> CanTransferAsync(Guid source, Guid target, CancellationToken ct)
     {
         var reply = await billing.CheckAsync(new Backend.Contracts.Billing.TableTransferBillingRequest

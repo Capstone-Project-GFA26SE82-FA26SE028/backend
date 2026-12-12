@@ -32,6 +32,12 @@ public sealed partial class BillCheckoutService
                 throw new BillingException(403, "Thu ngân cần đứng ca tại quầy để chốt hóa đơn.");
             }
 
+            if (collections is not null &&
+                await collections.GetActiveSessionDraftAsync(snapshot.RestaurantId, sessionId, ct) is not null)
+            {
+                throw new BillingException(409, "Hãy xử lý phiếu tách trước khi lập hóa đơn.", "ItemCollectionReserved");
+            }
+
             var existing = await checkouts.GetActiveAsync(sessionId, ct);
             if (existing?.JointBillId is not null)
             {

@@ -134,6 +134,10 @@ public sealed class PaymentCollectionService(IPaymentCollectionRepository reposi
                     "PendingReconciliation");
             }
 
+            if (value.Code.StartsWith("SPL-", StringComparison.Ordinal))
+            {
+                throw new BillingException(409, "Hãy hủy phiếu tách tại phiên bàn.");
+            }
             value.Status = "Cancelled";
             return Map(value);
         }, ct);

@@ -9,7 +9,7 @@ namespace Billing.BLL.Implements;
 
 public sealed partial class JointBillService
 {
-    private async Task<JointBillPlan> Build(Guid restaurantId, JointBillRequest request, Guid? operationId, CancellationToken ct)
+    private async Task<JointBillPlan> Build(Guid restaurantId, JointBillRequest request, Guid? operationId, CancellationToken ct, Action<Bill>? onPriced = null)
     {
         Validate(request);
         await RequireCashier(restaurantId, request.CashShiftId, ct);
@@ -250,6 +250,12 @@ public sealed partial class JointBillService
         }
 
         BillService.CalculateTotals(draft, draft.ServiceRateSnapshot, draft.VatRateSnapshot);
+        if (request.CollectionPreviewItems is not null)
+        {
+            plan.Preview.ItemCollection = PreviewItemCollection(draft, plan);
+        }
+
+        onPriced?.Invoke(draft);
         plan.Preview.Bill = BillService.Map(draft);
         Enrich(plan.Preview);
         plan.Preview.PreviewToken = Hash(new
@@ -299,6 +305,35 @@ public sealed partial class JointBillService
                 value.RuleSnapshot
             })
         });
+        if (plan.Preview.ItemCollection is { } quote)
+        {
+            var reserved = collections is null ? null
+                : await collections.GetActiveSessionDraftAsync(restaurantId, request.PrimarySessionId, ct);
+            var activeDraft = reserved is null ? null : MapDraft(reserved);
+            var previous = collections is null ? [] : await collections.ListSessionSplitsAsync(request.PrimarySessionId, ct);
+            var paid = previous.Where(row => row.PaidAt.HasValue && row.RestaurantId == restaurantId)
+                .SelectMany(row => MapDraft(row).Items).GroupBy(item => item.OrderItemRef)
+                .ToDictionary(group => group.Key, group => group.Sum(item => item.Quantity));
+            var held = activeDraft?.Items.ToDictionary(item => item.OrderItemRef, item => item.Quantity) ?? [];
+            plan.Preview.ItemCollection = quote with
+            {
+                PreviewToken = Hash(new
+                {
+                    plan.Preview.PreviewToken,
+                    Items = request.CollectionPreviewItems!.OrderBy(item => item.OrderItemRef),
+                    quote.ToCollect
+                }),
+                ActiveDraft = activeDraft,
+                Items = quote.Items.Select(item => item with
+                {
+                    Quantity = item.Quantity + paid.GetValueOrDefault(item.OrderItemRef),
+                    PaidQuantity = paid.GetValueOrDefault(item.OrderItemRef),
+                    ReservedQuantity = held.GetValueOrDefault(item.OrderItemRef),
+                    AvailableQuantity = Math.Max(0, item.AvailableQuantity - held.GetValueOrDefault(item.OrderItemRef))
+                }).ToArray()
+            };
+        }
+
         return plan;
     }
 
@@ -334,7 +369,7 @@ public sealed partial class JointBillService
                 var price = BillService.UnitPrice(item.Item);
                 bill.BillLines.Add(new BillLine
                 {
-                    BillLineId = Guid.NewGuid(),
+                    BillLineId = plan.Request.CollectionPreviewItems is null ? Guid.NewGuid() : item.OrderItemId,
                     BillId = bill.BillId,
                     TableSessionRef = snapshot.TableSessionId,
                     OriginalTableRef = item.OriginalTableId,

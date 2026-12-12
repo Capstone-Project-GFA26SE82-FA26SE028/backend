@@ -25,23 +25,23 @@ public sealed class BillCheckoutRepository(BillingDbContext db) : IBillCheckoutR
 
     public Task<Guid?> GetBillIdAsync(Guid sessionId, CancellationToken ct)
     {
-        return db.BillLines.Where(line => line.TableSessionRef == sessionId && line.Bill.Status != "Cancelled")
+        return db.BillLines.Where(line => line.TableSessionRef == sessionId && line.Bill.Status != "Cancelled" && !line.Bill.BillNumber.StartsWith("SPL-"))
             .Select(line => (Guid?)line.BillId).Distinct().SingleOrDefaultAsync(ct);
     }
 
     public async Task<bool> HasPaymentOrFinalBillAsync(Guid sessionId, CancellationToken ct, Expression<Func<Payment, bool>>? blocking = null)
     {
-        return await db.Bills.AnyAsync(bill => bill.BillLines.Any(line => line.TableSessionRef == sessionId)
+        return await db.Bills.AnyAsync(bill => !bill.BillNumber.StartsWith("SPL-") && bill.BillLines.Any(line => line.TableSessionRef == sessionId)
             && ((bill.Status != "Unpaid" && bill.Status != "Cancelled") || bill.PaidAt.HasValue), ct)
             || await db.Payments.Where(blocking ?? (value => true))
-                .AnyAsync(value => value.Bill.BillLines.Any(line => line.TableSessionRef == sessionId), ct);
+                .AnyAsync(value => !value.Bill.BillNumber.StartsWith("SPL-") && value.Bill.BillLines.Any(line => line.TableSessionRef == sessionId), ct);
     }
 
     public async Task<IReadOnlyList<PaymentSubmissionDTO>> GetIncomingCandidatesAsync(Guid restaurantId,
         Guid cashRegisterId, CancellationToken ct)
     {
         var unpaid = db.Bills.AsNoTracking().Where(bill => bill.RestaurantId == restaurantId
-            && bill.PrimarySessionRef == null && bill.Status == "Unpaid" && bill.PaidAt == null);
+            && !bill.BillNumber.StartsWith("SPL-") && bill.PrimarySessionRef == null && bill.Status == "Unpaid" && bill.PaidAt == null);
         var active = db.BillCheckouts.AsNoTracking().Where(checkout => checkout.ReleasedAt == null
             && checkout.Status != "Paid" && checkout.Status != "ReleasePending");
         var routed = active.Where(checkout => checkout.CashRegisterId == cashRegisterId

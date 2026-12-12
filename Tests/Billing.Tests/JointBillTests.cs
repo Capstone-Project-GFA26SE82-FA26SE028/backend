@@ -37,6 +37,157 @@ public sealed class JointBillTests
     }
 
     [Fact]
+    public async Task ItemCollectionPreviewQuotesPartWithoutCreatingInvoiceOrReservation()
+    {
+        await using var f = await Fixture.Create();
+        f.Request.TableSessionIds.Clear();
+        var item = f.Sources[f.Request.PrimarySessionId].Items[0];
+        item.Quantity = 5;
+        f.Request.CollectionPreviewItems = [new SessionCollectionPreviewItem(item.OrderItemId, 1)];
+
+        var result = await f.Preview();
+        var quote = Assert.IsType<SessionCollectionPreview>(result.Preview.ItemCollection);
+        Assert.True(quote.ToCollect.TotalAmount > 0);
+        Assert.Equal(result.Preview.Bill.TotalAmount, quote.ToCollect.TotalAmount + quote.RemainingAfter.TotalAmount);
+        var line = Assert.Single(quote.Items);
+        Assert.Equal(5m, line.RemainingQuantity);
+        Assert.Equal(0m, line.ReservedQuantity);
+        Assert.Empty(await f.Db.Bills.ToListAsync());
+        Assert.Empty(await f.Db.BillCheckouts.ToListAsync());
+        Assert.Empty(await f.Db.Set<PaymentCollection>().ToListAsync());
+        Assert.Equal(0, f.Remote.Freezes);
+        await Assert.ThrowsAsync<BillingException>(() => f.Service.Create(f.Restaurant, f.Id, f.Request, default));
+    }
+
+    [Fact]
+    public async Task ItemCollectionDraftReservesOnceAndCancelReleasesSplitBill()
+    {
+        await using var f = await Fixture.Create();
+        f.Request.TableSessionIds.Clear();
+        var item = f.Sources[f.Request.PrimarySessionId].Items[0];
+        item.Quantity = 5;
+        f.Request.CollectionPreviewItems = [new SessionCollectionPreviewItem(item.OrderItemId, 1)];
+        var preview = await f.Preview();
+        f.Request.PreviewToken = preview.Preview.ItemCollection!.PreviewToken;
+
+        var created = await f.Service.CreateItemCollection(f.Restaurant, f.Id, f.Request, default);
+        var replay = await f.Service.CreateItemCollection(f.Restaurant, f.Id, f.Request, default);
+        Assert.Equal(created.ItemCollectionDraft!.CollectionId, replay.ItemCollectionDraft!.CollectionId);
+        await Assert.ThrowsAsync<BillingException>(() =>
+            f.Service.CreateItemCollection(f.Restaurant, Guid.NewGuid(), f.Request, default));
+        f.Request.CollectionPreviewItems.Clear();
+        var held = await f.Preview();
+        var heldLine = Assert.Single(held.Preview.ItemCollection!.Items);
+        Assert.Equal(1m, heldLine.ReservedQuantity);
+        Assert.Equal(5m, heldLine.RemainingQuantity);
+        Assert.Equal(4m, heldLine.AvailableQuantity);
+        f.Request.CollectionPreviewItems = null;
+        var counterPreview = await f.Preview();
+        Assert.False(counterPreview.CanCreate);
+        Assert.False(counterPreview.CanEditReturns);
+        Assert.Equal(f.Id, counterPreview.ItemCollectionDraft!.CollectionId);
+        f.Request.CollectionPreviewItems = [];
+
+
+        var cancelled = await f.Service.CancelItemCollection(f.Restaurant, f.Id, f.Request, default);
+        Assert.Equal("Cancelled", cancelled.Status);
+        var released = await f.Preview();
+        Assert.Equal(5m, Assert.Single(released.Preview.ItemCollection!.Items).RemainingQuantity);
+        Assert.Equal("Cancelled", (await f.Db.Bills.SingleAsync()).Status);
+        Assert.Empty(await f.Db.BillCheckouts.ToListAsync());
+        Assert.Equal(0, f.Remote.Freezes);
+    }
+
+    [Fact]
+    public async Task ItemCollectionCashSettlesOnlySelectedQuantityOnce()
+    {
+        await using var f = await Fixture.Create();
+        f.Request.TableSessionIds.Clear();
+        var item = f.Sources[f.Request.PrimarySessionId].Items[0];
+        item.Quantity = 5;
+        f.Request.CollectionPreviewItems = [new SessionCollectionPreviewItem(item.OrderItemId, 1)];
+        var quote = (await f.Preview()).Preview.ItemCollection!;
+        f.Request.PreviewToken = quote.PreviewToken;
+        await f.Service.CreateItemCollection(f.Restaurant, f.Id, f.Request, default);
+        var request = new CollectionPaymentRequest
+        {
+            CashShiftId = f.Request.CashShiftId, CashReceived = decimal.Ceiling(quote.ToCollect.TotalAmount)
+        };
+        var key = Guid.NewGuid().ToString();
+        var checkouts = new BillCheckoutRepository(f.Db);
+        Assert.Null(await checkouts.GetBillIdAsync(f.Request.PrimarySessionId, default));
+        var result = await f.SplitPayments.PayCash(f.Restaurant, f.Id, key, request, default);
+        Assert.Equal("Paid", result.Status);
+        await f.SplitPayments.PayCash(f.Restaurant, f.Id, key, request, default);
+        Assert.Equal(quote.ToCollect.TotalAmount, (await f.Db.Payments.SingleAsync()).Amount);
+        Assert.Equal(1m, (await f.Db.BillLines.SingleAsync()).Quantity);
+        Assert.NotNull((await f.Db.Set<SessionItemCollectionDraft>().SingleAsync()).PaidAt);
+        Assert.False(await checkouts.HasPaymentOrFinalBillAsync(f.Request.PrimarySessionId, default));
+        Assert.False(await new BillRepository(f.Db).SessionHasBillAsync(f.Request.PrimarySessionId, default));
+        Assert.Empty(await f.Db.BillCheckouts.ToListAsync());
+        await Assert.ThrowsAsync<BillingException>(() => f.Service.CancelItemCollection(f.Restaurant, f.Id, f.Request, default));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ItemCollectionQrRequiresProviderConfirmation(bool paid)
+    {
+        await using var f = await Fixture.Create();
+        f.Request.TableSessionIds.Clear();
+        var item = f.Sources[f.Request.PrimarySessionId].Items[0];
+        item.Quantity = 5;
+        f.Request.CollectionPreviewItems = [new SessionCollectionPreviewItem(item.OrderItemId, 1)];
+        var quote = (await f.Preview()).Preview.ItemCollection!;
+        f.Request.PreviewToken = quote.PreviewToken;
+        await f.Service.CreateItemCollection(f.Restaurant, f.Id, f.Request, default);
+        var result = await f.SplitPayments.CreatePayOs(f.Restaurant, f.Id, Guid.NewGuid().ToString(),
+            new CollectionPaymentRequest { CashShiftId = f.Request.CashShiftId }, default);
+        Assert.Equal("Pending", Assert.Single(result.Attempts).Status);
+        await Assert.ThrowsAsync<BillingException>(() => f.Service.CancelItemCollection(f.Restaurant, f.Id, f.Request, default));
+        if (paid)
+        {
+            f.Provider.Settle((long)quote.ToCollect.TotalAmount);
+        }
+        var final = await f.SplitPayments.Reconcile(f.Restaurant, f.Id, !paid, default);
+        if (paid)
+        {
+            Assert.Equal("Paid", final.Status);
+            await f.SplitPayments.Reconcile(f.Restaurant, f.Id, false, default);
+            Assert.Equal(quote.ToCollect.TotalAmount, (await f.Db.Payments.SingleAsync()).Amount);
+        }
+        else
+        {
+            Assert.Equal("Cancelled", Assert.Single(final.Attempts).Status);
+            await f.Service.CancelItemCollection(f.Restaurant, f.Id, f.Request, default);
+            Assert.Empty(await f.Db.Payments.ToListAsync());
+        }
+        Assert.Empty(await f.Db.BillCheckouts.ToListAsync());
+    }
+
+    [Fact]
+    public async Task ItemCollectionRejectsStaleQuoteBeforeHoldingAnyItem()
+    {
+        await using var f = await Fixture.Create();
+        f.Request.TableSessionIds.Clear();
+        var item = f.Sources[f.Request.PrimarySessionId].Items[0];
+        item.Quantity = 5;
+        f.Request.CollectionPreviewItems = [new SessionCollectionPreviewItem(item.OrderItemId, 1)];
+        var first = await f.Preview();
+        f.Request.PreviewToken = first.Preview.ItemCollection!.PreviewToken;
+        item.Quantity = 4;
+
+        var changed = await f.Service.CreateItemCollection(f.Restaurant, f.Id, f.Request, default);
+
+        Assert.Equal(409, changed.HttpStatus);
+        Assert.Equal("PreviewChanged", changed.Code);
+        Assert.NotEqual(f.Request.PreviewToken, changed.Preview.ItemCollection!.PreviewToken);
+        Assert.Empty(await f.Db.Set<SessionItemCollectionDraft>().ToListAsync());
+        Assert.Empty(await f.Db.Bills.ToListAsync());
+        Assert.Equal(0, f.Remote.Freezes);
+    }
+
+    [Fact]
     public async Task ChangedPreviewReturnsNewNumbersBeforeCreatingAnyReservation()
     {
         await using var f = await Fixture.Create();
@@ -429,6 +580,7 @@ public sealed class JointBillTests
         public BillService BillService { get; private set; } = null!;
         public VoucherService Vouchers { get; private set; } = null!;
         public PayOsPaymentService PayOs { get; private set; } = null!;
+        public PaymentCollectionPaymentService SplitPayments { get; private set; } = null!;
         public PaymentService Cash { get; private set; } = null!;
 
         private Fixture(BillServiceTests.BillFixture core)
@@ -512,9 +664,14 @@ public sealed class JointBillTests
                     MethodCode = "Cash"
                 }), TimeProvider.System,
                 payOs: f.PayOs, methods: new PaymentMethodRepository(f.Db), closure: f.Closure);
+            f.SplitPayments = new PaymentCollectionPaymentService(new PaymentCollectionRepository(f.Db), bills,
+                payments, checks, shifts, registers, new PaymentMethodRepository(f.Db), new CashMovementRepository(f.Db),
+                work, f.core.Actor, f.BillService, f.Provider, Options.Create(new CashPaymentSettings { MethodCode = "Cash" }),
+                Options.Create(new PayOsSettings { Enabled = true }), TimeProvider.System, closure: f.Closure);
             f.Service = new JointBillService(groups, bills, checks, payments, shifts,
                 new TaxFeePolicyRepository(f.Db), new VoucherRepository(f.Db), work, f.core.Actor,
-                f, f, f.core.Customers, f.Remote, f.PayOs, roles, Options.Create(f.core.Settings), TimeProvider.System);
+                f, f, f.core.Customers, f.Remote, f.PayOs, roles, Options.Create(f.core.Settings), TimeProvider.System,
+                new PaymentCollectionRepository(f.Db));
             return f;
         }
 

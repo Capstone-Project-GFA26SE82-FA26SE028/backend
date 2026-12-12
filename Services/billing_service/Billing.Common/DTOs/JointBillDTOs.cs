@@ -22,7 +22,23 @@ public sealed class JointBillRequest
     public string? VoucherCode { get; set; }
     public string? PreviewToken { get; set; }
     public List<JointBillReturnItem> Returns { get; set; } = [];
+    public List<SessionCollectionPreviewItem>? CollectionPreviewItems { get; set; }
 }
+
+public sealed record SessionCollectionPreviewItem(Guid OrderItemRef, int Quantity);
+
+public sealed record SessionCollectionPreview(
+    CollectionAmount ToCollect, CollectionAmount RemainingAfter, IReadOnlyList<SessionCollectionPreviewLine> Items)
+{
+    public string PreviewToken { get; init; } = string.Empty;
+    public SessionItemCollectionDraftDTO? ActiveDraft { get; init; }
+}
+
+public sealed record SessionItemCollectionDraftDTO(Guid CollectionId, string Status,
+    CollectionAmount Amount, IReadOnlyList<SessionCollectionPreviewItem> Items);
+
+public sealed record SessionCollectionPreviewLine(
+    Guid OrderItemRef, decimal Quantity, decimal PaidQuantity, decimal ReservedQuantity, decimal RemainingQuantity, decimal AvailableQuantity);
 
 public sealed class JointBillPreview
 {
@@ -35,6 +51,7 @@ public sealed class JointBillPreview
     public List<JointBillPreviewLine> Items { get; set; } = [];
     public List<JointBillSessionPreview> Sessions { get; set; } = [];
     public BillDTO Bill { get; set; } = new();
+    public SessionCollectionPreview? ItemCollection { get; set; }
 }
 
 public sealed record JointBillSessionPreview(Guid TableSessionId,
@@ -59,6 +76,7 @@ public sealed class JointBillResult
     public string Status { get; set; } = "Preview";
     public string ReturnStatus { get; set; } = "None";
     public JointBillPreview Preview { get; set; } = new();
+    public SessionItemCollectionDraftDTO? ItemCollectionDraft { get; set; }
     public bool CanCreate { get; set; }
     public bool CanEditReturns { get; set; }
     public bool CanPrint { get; set; }

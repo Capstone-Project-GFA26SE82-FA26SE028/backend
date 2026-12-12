@@ -16,7 +16,7 @@ public sealed class JointCheckoutService(
     ICheckoutReleaseAuthorization releaseAuthorization,
     TimeProvider clock,
     IOrderItemReturnRepository? itemReturns = null,
-    ICookingInventoryClient? inventory = null) : IJointCheckoutService
+    ICookingInventoryClient? inventory = null, ISplitBalanceClient? splits = null) : IJointCheckoutService
 {
     public async Task Execute(JointCheckoutCommand command, string operation, CancellationToken ct)
     {
@@ -118,9 +118,17 @@ public sealed class JointCheckoutService(
         CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
+        var paid = new Dictionary<Guid, int>();
         var memberSources = new Dictionary<Guid, List<Order>>();
         foreach (var member in command.Members)
         {
+            if (splits is not null)
+            {
+                foreach (var entry in await splits.GetAsync(member.TableSessionId, false, ct))
+                {
+                    paid.Add(entry.Key, entry.Value);
+                }
+            }
             memberSources[member.TableSessionId] = await orders.GetForBillingTrackingAsync(member.TableSessionId, ct);
         }
 
@@ -145,8 +153,8 @@ public sealed class JointCheckoutService(
                     var committedForSession = existingReturns
                         .Where(ret => ret.TableSessionRef == member.TableSessionId)
                         .ToDictionary(ret => ret.OrderItemId, ret => ret.Quantity);
-                    return memberLock.SourceHash == CheckoutLockService.Hash(memberSource)
-                        && CheckoutLockService.HashWithCommittedReturns(memberSource, committedForSession) == member.SourceHash;
+                    return memberLock.SourceHash == CheckoutLockService.Hash(memberSource, paid)
+                        && CheckoutLockService.HashWithCommittedReturns(memberSource, committedForSession, paid) == member.SourceHash;
                 });
 
                 if (hashesMatch)
@@ -168,7 +176,7 @@ public sealed class JointCheckoutService(
 
             var source = memberSources[member.TableSessionId];
             if (source.Any(order => order.Status == "PendingConfirmation")
-                || CheckoutLockService.Hash(source) != member.SourceHash)
+                || CheckoutLockService.Hash(source, paid) != member.SourceHash)
             {
                 throw new OrderingException(409, "Tạm tính đã thay đổi. Vui lòng xem lại trước khi lập hóa đơn.");
             }
@@ -176,14 +184,14 @@ public sealed class JointCheckoutService(
 
         if (returnsList.Count > 0)
         {
-            await ApplyFreezeReturnsAsync(command, returnsList, actorId, now, memberSources, ct);
+            await ApplyFreezeReturnsAsync(command, returnsList, actorId, now, memberSources, paid, ct);
         }
 
         foreach (var member in command.Members)
         {
             var value = lockStates[member.TableSessionId].Lock;
             var finalHash = returnsList.Count > 0
-                ? CheckoutLockService.Hash(memberSources[member.TableSessionId])
+                ? CheckoutLockService.Hash(memberSources[member.TableSessionId], paid)
                 : member.SourceHash;
 
             if (value is null)
@@ -212,6 +220,7 @@ public sealed class JointCheckoutService(
         Guid actorId,
         DateTime now,
         Dictionary<Guid, List<Order>> memberSources,
+        Dictionary<Guid, int> paid,
         CancellationToken ct)
     {
         var itemsById = new Dictionary<Guid, (OrderItem Item, Guid SessionId, Guid CheckoutId)>();
@@ -245,7 +254,7 @@ public sealed class JointCheckoutService(
             var pendingCancellation = item.CancellationRequests
                 .Where(req => req.Status == "Pending")
                 .Sum(req => req.Quantity);
-            var maxReturn = item.Quantity - item.CancelledQuantity - pendingCancellation;
+            var maxReturn = item.Quantity - item.CancelledQuantity - pendingCancellation - paid.GetValueOrDefault(item.OrderItemId);
             if (ret.Quantity > maxReturn)
             {
                 throw new OrderingException(409, "Số lượng trả vượt quá số lượng còn có thể trả.");

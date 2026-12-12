@@ -39,7 +39,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
 
     public Task<bool> SessionHasBillAsync(Guid sessionId, CancellationToken ct)
     {
-        return _context.BillLines.AnyAsync(line => line.TableSessionRef == sessionId && line.Bill.Status != "Cancelled", ct);
+        return _context.BillLines.AnyAsync(line => line.TableSessionRef == sessionId && line.Bill.Status != "Cancelled" && !line.Bill.BillNumber.StartsWith("SPL-"), ct);
     }
 
     public Task<BillCheckout?> GetActiveCheckoutAsync(Guid sessionId, CancellationToken ct)
@@ -87,7 +87,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
     public Task<Bill?> GetBySessionForReceiptAsync(Guid sessionId, CancellationToken ct)
     {
         return _context.Bills.AsNoTrackingWithIdentityResolution()
-            .Where(bill => bill.Status != "Cancelled" && bill.BillLines.Any(line => line.TableSessionRef == sessionId))
+            .Where(bill => bill.Status != "Cancelled" && !bill.BillNumber.StartsWith("SPL-") && bill.BillLines.Any(line => line.TableSessionRef == sessionId))
             .Include(bill => bill.BillLines)
             .Include(bill => bill.Payments).ThenInclude(value => value.CashMovements)
             .Include(bill => bill.Payments).ThenInclude(value => value.Refunds)
@@ -105,7 +105,7 @@ public sealed class BillRepository(BillingDbContext db) : GenericRepository<Bill
 
     public async Task<PagedResult<Bill>> GetPageAsync(BillQueryDTO query, IReadOnlyList<Guid>? restaurantIds, CancellationToken ct)
     {
-        var source = _context.Bills.AsNoTracking();
+        var source = _context.Bills.AsNoTracking().Where(bill => bill.Status == "Paid" || !bill.BillNumber.StartsWith("SPL-"));
         if (restaurantIds is not null)
         {
             source = source.Where(bill => restaurantIds.Contains(bill.RestaurantId));

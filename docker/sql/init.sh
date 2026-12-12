@@ -43,7 +43,7 @@ echo "Applying IdentityDb upgrade: IdentityStaffTransfer.sql"
 # Do not infer required restaurant mappings or payment configuration from old rows.
 for upgrade in BillingCashRegisterRestaurant.sql BillingBillRestaurant.sql BillingPayOs.sql \
     BillingCashMethod.sql BillingCheckoutTables.sql BillingCheckoutSubmission.sql BillingCheckoutPreparation.sql \
-    BillingCashHandoverRestaurantIsolation.sql BillingProviderConfiguration.sql BillingCreatedAt.sql BillingPaymentCollections.sql BillingCollectionPayments.sql BillingOnlineReportSnapshot.sql BillingLoyaltySettlementOutbox.sql BillingJointBill.sql NotificationOutbox.sql; do
+    BillingCashHandoverRestaurantIsolation.sql BillingProviderConfiguration.sql BillingCreatedAt.sql BillingPaymentCollections.sql BillingCollectionPayments.sql BillingSessionItemCollectionDraft.sql BillingOnlineReportSnapshot.sql BillingLoyaltySettlementOutbox.sql BillingJointBill.sql NotificationOutbox.sql; do
     echo "Applying BillingDb upgrade: $upgrade"
     "${sqlcmd[@]}" -d BillingDb -i "/init/upgrades/$upgrade"
 done

@@ -15,7 +15,8 @@ namespace Billing.BLL.Implements;
 public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository policies,
     IUnitOfWork unitOfWork, IBillingAccess access, IBillSourceClient source,
     IOptions<CashRegisterAccessSettings> roles, IOptions<BillSettings> settings, TimeProvider clock,
-    ICustomerLoyaltyClient? customers = null, IBillAdjustmentRepository? adjustments = null, IJointBillEditAccess? jointAccess = null) : IBillService
+    ICustomerLoyaltyClient? customers = null, IBillAdjustmentRepository? adjustments = null, IJointBillEditAccess? jointAccess = null,
+    IPaymentCollectionRepository? splits = null) : IBillService
 {
     public const string TierAdjustmentType = "LoyaltyTier";
     public const string PointsAdjustmentType = "LoyaltyPoints";
@@ -27,6 +28,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             {
                 if (!await bills.LockSessionAsync(id, ct)
                     || await bills.SessionHasBillAsync(id, ct)
+                    || (splits is not null && (await splits.ListSessionSplitsAsync(id, ct)).Count > 0)
                     || await bills.GetActiveCheckoutAsync(id, ct) is not null)
                 {
                     return false;
@@ -70,7 +72,7 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
             }
 
             await RequireCheckout(tableSessionId, checkoutId, ct);
-            if (await bills.SessionHasBillAsync(tableSessionId, ct))
+            if (await bills.SessionHasBillAsync(tableSessionId, ct) || (splits is not null && await splits.HasActiveSessionDraftAsync(tableSessionId, ct)))
             {
                 throw new BillingException(409, "Phiên này đã có hóa đơn. Vui lòng kiểm tra tính cập nhật trước khi tiếp tục.");
             }
@@ -419,6 +421,11 @@ public sealed class BillService(IBillRepository bills, ITaxFeePolicyRepository p
         var bill = await bills.GetDetailsAsync(id, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
         RequireBranch(actor, bill.RestaurantId);
         var result = Map(bill);
+        if (bill.Status == "Paid" && bill.BillNumber.StartsWith("SPL-", StringComparison.Ordinal))
+        {
+            result.SourceStatus = "Current";
+            return result;
+        }
         var sessions = bill.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
         if ((!bill.PrimarySessionRef.HasValue && sessions.Length != 1) || sessions.Length == 0 || result.Items.Any(line => string.IsNullOrEmpty(line.Item.SourceFingerprint)))
         {
