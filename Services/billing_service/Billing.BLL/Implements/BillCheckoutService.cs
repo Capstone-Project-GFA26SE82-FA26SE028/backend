@@ -39,6 +39,11 @@ public sealed partial class BillCheckoutService(IBillCheckoutRepository checkout
                 return existing;
             }
 
+            if (collections is not null && await collections.HasActiveSessionDraftAsync(sessionId, ct))
+            {
+                throw new BillingException(409, "Bàn đang có phiếu tách chờ xử lý.", "ItemCollectionReserved");
+            }
+
             if (await checkouts.GetActiveAsync(sessionId, ct) is not null)
             {
                 throw new BillingException(409, "Phiên này đã có yêu cầu thanh toán. Vui lòng lấy lại và tiếp tục thanh toán hiện tại.");

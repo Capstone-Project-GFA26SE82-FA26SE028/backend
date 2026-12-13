@@ -23,6 +23,50 @@ public sealed class JointBillController(JointBillGrpc.JointBillGrpcClient client
         return Call(restaurantId, Guid.Empty, request, client.PreviewAsync, ct);
     }
 
+    [HttpPost("~/api/restaurants/{restaurantId:guid}/table-sessions/{tableSessionId:guid}/item-collections/preview")]
+    public Task<IActionResult> PreviewItemCollection(Guid restaurantId, Guid tableSessionId,
+        [FromBody] SessionCollectionPreviewRequestDTO request, CancellationToken ct)
+    {
+        return Call(restaurantId, Guid.Empty, new
+        {
+            PrimarySessionId = tableSessionId,
+            request.CashShiftId,
+            request.PhoneNumber,
+            request.ConfirmLoyaltyCustomer,
+            request.VoucherCode,
+            request.Returns,
+            CollectionPreviewItems = request.Items
+        }, client.PreviewAsync, ct);
+    }
+
+    [HttpPost("~/api/restaurants/{restaurantId:guid}/table-sessions/{tableSessionId:guid}/item-collections")]
+    public Task<IActionResult> CreateItemCollection(Guid restaurantId, Guid tableSessionId,
+        [FromHeader(Name = "Idempotency-Key")] Guid key, [FromBody] SessionCollectionPreviewRequestDTO request, CancellationToken ct)
+    {
+        return Call(restaurantId, key, new
+        {
+            PrimarySessionId = tableSessionId,
+            request.CashShiftId,
+            request.PhoneNumber,
+            request.ConfirmLoyaltyCustomer,
+            request.VoucherCode,
+            request.Returns,
+            request.PreviewToken,
+            CollectionPreviewItems = request.Items
+        }, client.CreateItemCollectionAsync, ct);
+    }
+
+    [HttpPost("~/api/restaurants/{restaurantId:guid}/table-sessions/{tableSessionId:guid}/item-collections/{id:guid}/cancel")]
+    public Task<IActionResult> CancelItemCollection(Guid restaurantId, Guid tableSessionId, Guid id,
+        [FromBody] SessionCollectionPreviewRequestDTO request, CancellationToken ct)
+    {
+        return Call(restaurantId, id, new
+        {
+            PrimarySessionId = tableSessionId,
+            request.CashShiftId
+        }, client.CancelItemCollectionAsync, ct);
+    }
+
     [HttpPost]
     public Task<IActionResult> Create(Guid restaurantId, [FromHeader(Name = "Idempotency-Key")] Guid key,
         [FromBody] JointBillRequestDTO request, CancellationToken ct)
@@ -54,7 +98,7 @@ public sealed class JointBillController(JointBillGrpc.JointBillGrpcClient client
         return Call(restaurantId, id, null, client.CancelAsync, ct);
     }
 
-    private Task<IActionResult> Call(Guid restaurantId, Guid id, JointBillRequestDTO? request,
+    private Task<IActionResult> Call(Guid restaurantId, Guid id, object? request,
         Func<JointBillCommand, CallOptions, AsyncUnaryCall<JointBillPayload>> call, CancellationToken ct)
     {
         return ExecuteWithStatus(async options =>

@@ -62,6 +62,35 @@ public sealed class PaymentCollectionRepository(BillingDbContext db) : IPaymentC
         db.Set<PaymentCollectionAttempt>().Add(attempt);
     }
 
+    public Task<SessionItemCollectionDraft?> GetSessionDraftAsync(Guid id, CancellationToken ct)
+    {
+        return db.Set<SessionItemCollectionDraft>().SingleOrDefaultAsync(value => value.Id == id, ct);
+    }
+
+    public Task<SessionItemCollectionDraft?> GetActiveSessionDraftAsync(Guid restaurantId, Guid tableSessionId, CancellationToken ct)
+    {
+        return db.Set<SessionItemCollectionDraft>().SingleOrDefaultAsync(value =>
+            value.RestaurantId == restaurantId && value.TableSessionId == tableSessionId
+            && value.CancelledAt == null && value.PaidAt == null, ct);
+    }
+
+    public Task<bool> HasActiveSessionDraftAsync(Guid tableSessionId, CancellationToken ct)
+    {
+        return db.Set<SessionItemCollectionDraft>().IgnoreQueryFilters().AnyAsync(value =>
+            value.TableSessionId == tableSessionId && value.CancelledAt == null && value.PaidAt == null, ct);
+    }
+
+    public Task<List<SessionItemCollectionDraft>> ListSessionSplitsAsync(Guid sessionId, CancellationToken ct)
+    {
+        return db.Set<SessionItemCollectionDraft>().IgnoreQueryFilters().AsNoTracking()
+            .Where(row => row.TableSessionId == sessionId && row.CancelledAt == null).ToListAsync(ct);
+    }
+
+    public void AddSessionDraft(SessionItemCollectionDraft draft)
+    {
+        db.Set<SessionItemCollectionDraft>().Add(draft);
+    }
+
     public void ResetTracking()
     {
         db.ChangeTracker.Clear();

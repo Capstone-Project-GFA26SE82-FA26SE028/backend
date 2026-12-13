@@ -87,6 +87,29 @@ public sealed class BillingOrderReadTests
         Assert.Equal(0, repository.Writes);
     }
 
+    private sealed class PaidSplit(Guid itemId) : ISplitBalanceClient
+    {
+        public Task<Dictionary<Guid, int>> GetAsync(Guid sessionId, bool includeReserved, CancellationToken ct)
+        {
+            return Task.FromResult(new Dictionary<Guid, int> { [itemId] = 1 });
+        }
+    }
+
+    [Fact]
+    public async Task PaidSplitLeavesFourOfFiveWithoutChangingKitchenOrder()
+    {
+        var orders = new Orders();
+        var order = Order("Confirmed", "Served", 5, 0);
+        orders.Values.Add(order);
+        var item = order.OrderItems.Single();
+        var splits = new PaidSplit(item.OrderItemId);
+        var service = new BillingOrderService(orders, new Session(), new AllowOrderReportAccess(), splits: splits);
+        var snapshot = await service.GetBySession(Guid.NewGuid(), default);
+        Assert.Equal(4, Assert.Single(snapshot.Items).Quantity);
+        Assert.Equal(5, item.Quantity);
+        Assert.Equal(0, orders.Writes);
+    }
+
     [Fact]
     public async Task BillingSnapshotUsesTheClosedSessionReadPath()
     {

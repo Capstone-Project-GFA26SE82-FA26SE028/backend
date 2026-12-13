@@ -26,15 +26,24 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
     public async Task<JointBillResult> Preview(Guid restaurantId, JointBillRequest request, CancellationToken ct)
     {
         var plan = await Build(restaurantId, request, null, ct);
+        var activeDraft = plan.Preview.ItemCollection?.ActiveDraft;
+        if (request.CollectionPreviewItems is null && collections is not null && plan.Sources.Count == 1)
+        {
+            var stored = await collections.GetActiveSessionDraftAsync(restaurantId, request.PrimarySessionId, ct);
+            activeDraft = stored is null ? null : MapDraft(stored);
+        }
+
         return new JointBillResult
         {
             Preview = plan.Preview,
+            ItemCollectionDraft = activeDraft,
             Status = "Preview",
             ReturnStatus = (plan.Request.Returns?.Count ?? 0) > 0 ? "Draft" : "None",
-            CanEditReturns = true,
-            CanCreate = plan.Preview.PendingOrderCount == 0 && plan.Preview.Bill.Items.Count > 0
+            CanEditReturns = activeDraft is null,
+            CanCreate = activeDraft is null && plan.Preview.PendingOrderCount == 0 && plan.Preview.Bill.Items.Count > 0
                 && !plan.Preview.RequiresCustomerConfirmation,
-            Code = plan.Preview.PendingOrderCount > 0 ? "PendingOrders"
+            Code = activeDraft is not null ? "ItemCollectionReserved"
+                : plan.Preview.PendingOrderCount > 0 ? "PendingOrders"
                 : plan.Preview.Bill.Items.Count == 0 ? "NoBillableItems"
                 : plan.Preview.RequiresCustomerConfirmation ? "LoyaltyConfirmationRequired" : null
         };
@@ -43,6 +52,11 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
     public async Task<JointBillResult> Create(Guid restaurantId, Guid id, JointBillRequest request, CancellationToken ct)
     {
         Validate(request);
+        if (request.CollectionPreviewItems is not null)
+        {
+            throw new BillingException(400, "Dữ liệu xem trước phần thu riêng chỉ dùng ở bước tạm tính.");
+        }
+
         if (id == Guid.Empty || request.PreviewToken?.Length != 64)
         {
             throw new BillingException(400, "Cần Idempotency-Key UUID và previewToken từ lần xem tạm tính.");
@@ -90,6 +104,17 @@ public sealed partial class JointBillService(IJointBillRepository repository, IB
                 if (!await bills.LockSessionAsync(sessionId, ct))
                 {
                     throw new BillingException(409, "Phiên đang được xử lý.", "SessionBusy");
+                }
+            }
+
+            if (collections is not null)
+            {
+                foreach (var sessionId in request.TableSessionIds.Append(request.PrimarySessionId).Distinct())
+                {
+                    if (await collections.GetActiveSessionDraftAsync(restaurantId, sessionId, ct) is not null)
+                    {
+                        throw new BillingException(409, "Hãy xử lý phiếu tách trước khi lập hóa đơn.", "ItemCollectionReserved");
+                    }
                 }
             }
 

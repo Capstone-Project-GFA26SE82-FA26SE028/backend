@@ -25,6 +25,7 @@ builder.Services.AddScoped<Ordering.BLL.Interfaces.IStaffTransferGuardService, O
 
 builder.Services.AddScoped<Ordering.DAL.Interfaces.ITableTransferRepository, Ordering.DAL.Implements.TableTransferRepository>();
 builder.Services.AddScoped<Ordering.BLL.Interfaces.ITableTransferService, Ordering.BLL.Implements.TableTransferService>();
+builder.Services.AddScoped<Ordering.BLL.Interfaces.ISplitBalanceClient, Ordering.API.Clients.TableTransferSessionClient>();
 builder.Services.AddScoped<Ordering.BLL.Interfaces.ITableTransferSessionClient, Ordering.API.Clients.TableTransferSessionClient>();
 builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.TableTransferSessionGrpc.TableTransferSessionGrpcClient>(options =>
 {

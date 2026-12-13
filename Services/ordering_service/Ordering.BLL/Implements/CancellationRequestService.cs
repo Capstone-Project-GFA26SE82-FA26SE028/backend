@@ -9,7 +9,7 @@ namespace Ordering.BLL.Implements;
 
 public sealed class CancellationRequestService(ICancellationRequestRepository repository,
     ICheckoutLockRepository checkouts, IOrderingTransaction transaction, IOrderingAccess access,
-    ICancellationRequestStaffAccess staffAccess, TimeProvider clock) : ICancellationRequestService
+    ICancellationRequestStaffAccess staffAccess, TimeProvider clock, ISplitBalanceClient? splits = null) : ICancellationRequestService
 {
     public async Task<(CancellationRequestDTO Result, bool Created)> Create(Guid sessionId, Guid id, Guid itemId,
         int quantity, string reason, string guestToken, CancellationToken ct)
@@ -48,6 +48,7 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
                 throw new OrderingException(409, "Món này đã có yêu cầu hủy đang chờ xử lý.");
             }
 
+            await RequireUnpaid(item, quantity, ct);
             RequireCancellable(item, quantity);
             await access.RequireAsync(sessionId, null, guestToken, ct);
             var request = new CancellationRequest
@@ -104,6 +105,7 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
                 throw new OrderingException(409, "Món đang có yêu cầu hủy của khách. Vui lòng duyệt hoặc từ chối yêu cầu đó trước.");
             }
 
+            await RequireUnpaid(item, quantity, ct);
             RequireCancellable(item, quantity);
             await access.RequireAsync(sessionId, null, "", ct);
             ApplyCancellation(item, quantity, actor.UserId.Value);
@@ -161,6 +163,7 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
                 throw new OrderingException(409, "Món đang có yêu cầu hủy của khách. Vui lòng xử lý yêu cầu đó trước.");
             }
 
+            await RequireUnpaid(item, quantity, ct);
             RequireReturnable(item, quantity);
             await staffAccess.RequireReturnStaffAsync(sessionId, ct);
             ApplyReturn(item, quantity, actorId);
@@ -266,6 +269,7 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
             {
                 await RequireUnfrozen(sessionId, ct);
                 var item = await FindItem(sessionId, request.OrderItemId, ct);
+                await RequireUnpaid(item, request.Quantity, ct);
                 RequireCancellable(item, request.Quantity);
                 ApplyCancellation(item, request.Quantity, actor.UserId.Value);
             }
@@ -458,6 +462,18 @@ public sealed class CancellationRequestService(ICancellationRequestRepository re
         }
 
         return item;
+    }
+
+    private async Task RequireUnpaid(OrderItem item, int quantity, CancellationToken ct)
+    {
+        if (splits is not null && item.Order.TableSessionRef is Guid sessionId)
+        {
+            var protectedItems = await splits.GetAsync(sessionId, true, ct);
+            if (quantity > item.Quantity - item.CancelledQuantity - protectedItems.GetValueOrDefault(item.OrderItemId))
+            {
+                throw new OrderingException(409, "Món đã được thanh toán hoặc đang giữ trong hóa đơn tách.");
+            }
+        }
     }
 
     private static void RequireCancellable(OrderItem item, int quantity)

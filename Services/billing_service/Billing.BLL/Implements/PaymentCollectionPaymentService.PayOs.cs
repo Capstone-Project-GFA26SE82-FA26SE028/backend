@@ -39,7 +39,7 @@ public sealed partial class PaymentCollectionPaymentService
             await Cashier(restaurantId, request.CashShiftId, ct, true);
             var locked = await LockBills(value, ct);
             await RequireMethod(PayOsStates.Method, ct);
-            foreach (var bill in locked.Values)
+            foreach (var bill in locked.Values.Where(bill => !IsSplit(bill)))
             {
                 await Checkout(bill, request.CashShiftId, ct);
             }
@@ -287,7 +287,7 @@ public sealed partial class PaymentCollectionPaymentService
                 }
 
                 locked = await LockBills(value, ct, verifySource: false);
-                foreach (var bill in locked.Values)
+                foreach (var bill in locked.Values.Where(bill => !IsSplit(bill)))
                 {
                     await Checkout(bill, attempt.CashShiftId.Value, ct);
                 }
@@ -300,7 +300,7 @@ public sealed partial class PaymentCollectionPaymentService
             }
 
             settledLoyalty = await Settle(value, attempt, locked, ct);
-            paidBills = locked.Values.Where(b => b.Status == "Paid" && b.PaidAt.HasValue).ToList();
+            paidBills = locked.Values.Where(b => !IsSplit(b) && b.Status == "Paid" && b.PaidAt.HasValue).ToList();
             return PaymentCollectionService.Map(value);
         }, ct);
 

@@ -10,6 +10,11 @@ public interface IPaymentCollectionRepository
     Task<List<PaymentCollectionBill>> GetAllocationsAsync(Guid[] billIds, CancellationToken ct);
     Task<List<SponsoredItem>> GetSponsoredItemsAsync(Guid[] lineIds, CancellationToken ct);
     Task AddAsync(PaymentCollection collection, CancellationToken ct);
+    Task<SessionItemCollectionDraft?> GetSessionDraftAsync(Guid id, CancellationToken ct);
+    Task<SessionItemCollectionDraft?> GetActiveSessionDraftAsync(Guid restaurantId, Guid tableSessionId, CancellationToken ct);
+    Task<bool> HasActiveSessionDraftAsync(Guid tableSessionId, CancellationToken ct);
+    Task<List<SessionItemCollectionDraft>> ListSessionSplitsAsync(Guid sessionId, CancellationToken ct);
+    void AddSessionDraft(SessionItemCollectionDraft draft);
     void ResetTracking();
     void AddAttempt(PaymentCollectionAttempt attempt);
     Task<List<Guid>> GetUnresolvedAttemptIdsAsync(Guid shiftId, CancellationToken ct);

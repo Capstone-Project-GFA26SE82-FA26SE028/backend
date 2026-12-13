@@ -41,6 +41,16 @@ public sealed class JointBillGrpcService(IJointBillService service) : JointBillG
         return Map(await service.Cancel(Id(request.RestaurantId), Id(request.JointBillId), context.CancellationToken));
     }
 
+    public override async Task<JointBillPayload> CreateItemCollection(JointBillCommand request, ServerCallContext context)
+    {
+        return Map(await service.CreateItemCollection(Id(request.RestaurantId), Id(request.JointBillId), Body(request), context.CancellationToken));
+    }
+
+    public override async Task<JointBillPayload> CancelItemCollection(JointBillCommand request, ServerCallContext context)
+    {
+        return Map(await service.CancelItemCollection(Id(request.RestaurantId), Id(request.JointBillId), Body(request), context.CancellationToken));
+    }
+
     private static JointBillRequest Body(JointBillCommand request)
     {
         try

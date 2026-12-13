@@ -8,6 +8,23 @@ public partial class BillingDbContext
 {
     private async Task CaptureCashierRealtime(CancellationToken ct)
     {
+        foreach (var entry in ChangeTracker.Entries<SessionItemCollectionDraft>().Where(value =>
+            value.State == EntityState.Modified && value.Property(draft => draft.PaidAt).IsModified
+            && value.Entity.PaidAt.HasValue).ToArray())
+        {
+            var draft = entry.Entity;
+            CashierRealtimeOutbox.Enqueue(this, new CashierStateEvent
+            {
+                RestaurantId = draft.RestaurantId,
+                Scope = "billing",
+                Action = "split_bill_paid",
+                BillId = draft.Id,
+                TableSessionId = draft.TableSessionId,
+                TableSessionIds = [draft.TableSessionId],
+                Status = "Paid"
+            });
+        }
+
         foreach (var entry in ChangeTracker.Entries<BillCheckout>().Where(value => value.State == EntityState.Modified
             && value.Entity.JointBillId == null && value.Entity.BillId.HasValue
             && value.Property(nameof(BillCheckout.Status)).IsModified

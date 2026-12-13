@@ -11,7 +11,7 @@ public sealed class BillingOrderService(
     IOrderRepository orders,
     IBillingSessionClient sessions,
     IOrderReportAccess reportAccess,
-    IOrderItemReturnRepository? itemReturns = null) : IBillingOrderService
+    IOrderItemReturnRepository? itemReturns = null, ISplitBalanceClient? splits = null) : IBillingOrderService
 {
     public async Task<IReadOnlyList<OrderReportSnapshotDTO>> GetReportItemsByLines(Guid restaurantId, Guid[] lineIds, CancellationToken ct)
     {
@@ -68,6 +68,7 @@ public sealed class BillingOrderService(
     public async Task<BillingOrderSnapshotDTO> GetForRestaurant(Guid sessionId, Guid restaurantId, Guid? jointBillId, CancellationToken ct)
     {
         var source = await orders.GetForBillingAsync(sessionId, ct);
+        var paid = splits is null ? new Dictionary<Guid, int>() : await splits.GetAsync(sessionId, false, ct);
         Dictionary<Guid, OrderItemReturn> committedByItemId = [];
         if (jointBillId.HasValue && jointBillId.Value != Guid.Empty && itemReturns is not null)
         {
@@ -102,7 +103,12 @@ public sealed class BillingOrderService(
 
                 committedByItemId.TryGetValue(item.OrderItemId, out var committedReturn);
                 var committedReturnQty = committedReturn?.Quantity ?? 0;
-                var remainingQty = item.Quantity - item.CancelledQuantity + committedReturnQty;
+                var beforeSplit = item.Quantity - item.CancelledQuantity + committedReturnQty;
+                var remainingQty = beforeSplit - paid.GetValueOrDefault(item.OrderItemId);
+                if (remainingQty < 0)
+                {
+                    throw new OrderingException(409, "Số lượng đã thanh toán vượt số lượng món.");
+                }
 
                 if ((item.Status == "Cancelled" && committedReturnQty == 0) || remainingQty <= 0)
                 {
@@ -134,7 +140,7 @@ public sealed class BillingOrderService(
                     Name = item.NameSnapshot,
                     Quantity = remainingQty,
                     UnitPrice = item.UnitPriceSnapshot,
-                    CogsSnapshot = item.GetCookingCost(),
+                    CogsSnapshot = item.GetCookingCost() is decimal cost ? decimal.Round(cost * remainingQty / beforeSplit, 2, MidpointRounding.AwayFromZero) : null,
                     Status = lineStatus,
                     IsReturnable = !item.ComboGroupId.HasValue && order.Status != "PendingConfirmation",
                     PendingCancellationQuantity = pendingCancellation,

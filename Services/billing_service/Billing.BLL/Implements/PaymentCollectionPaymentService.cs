@@ -18,7 +18,7 @@ public sealed partial class PaymentCollectionPaymentService(
     IBillingAccess access, IBillService billService, IPayOsClient provider,
     IOptions<CashPaymentSettings> cash, IOptions<PayOsSettings> payOs, TimeProvider clock,
     ICustomerLoyaltyClient? loyalty = null, IVoucherRedemptionRepository? voucherRedemptions = null,
-    IPaidSessionClosureClient? closure = null) : IPaymentCollectionPaymentService
+    IPaidSessionClosureClient? closure = null, IBillSourceClient? splitSource = null) : IPaymentCollectionPaymentService
 {
     public async Task<PaymentCollectionResult> PayCash(Guid restaurantId, Guid id, string key,
         CollectionPaymentRequest request, CancellationToken ct)
@@ -58,6 +58,10 @@ public sealed partial class PaymentCollectionPaymentService(
 
             foreach (var bill in locked.Values)
             {
+                if (IsSplit(bill))
+                {
+                    continue;
+                }
                 var checkout = await Checkout(bill, request.CashShiftId, ct);
                 if (!PayOsPaymentRules.HasPresentedBill(checkout) || checkout.Status != "Presented")
                 {
@@ -69,7 +73,7 @@ public sealed partial class PaymentCollectionPaymentService(
             attempt.CashReceived = received;
             attempt.ChangeAmount = received - amount;
             settledLoyalty = await Settle(value, attempt, locked, ct);
-            paidBills = locked.Values.Where(b => b.Status == "Paid" && b.PaidAt.HasValue).ToList();
+            paidBills = locked.Values.Where(b => !IsSplit(b) && b.Status == "Paid" && b.PaidAt.HasValue).ToList();
             return PaymentCollectionService.Map(value);
         }, ct);
 
@@ -204,7 +208,28 @@ public sealed partial class PaymentCollectionPaymentService(
                 throw new BillingException(409, "Số dư hóa đơn đã thay đổi. Không được thu bằng phiếu cũ.");
             }
 
-            if (verifySource && (await billService.GetById(bill.BillId, ct)).SourceStatus != "Current")
+            if (IsSplit(bill))
+            {
+                var draft = await collections.GetSessionDraftAsync(bill.BillId, ct);
+                if (draft is null || draft.RestaurantId != value.RestaurantId || draft.Id != value.PaymentCollectionId
+                    || draft.TableSessionId != sessions[0] || draft.PaidAt.HasValue || draft.CancelledAt.HasValue)
+                {
+                    throw new BillingException(409, "Phiếu tách không còn hiệu lực.");
+                }
+                if (verifySource && splitSource is not null)
+                {
+                    var source = await splitSource.GetBySessionAsync(sessions[0], ct);
+                    var items = source.Items.ToDictionary(item => item.OrderItemId);
+                    if (source.RestaurantId != value.RestaurantId || bill.BillLines.Any(line =>
+                        !items.TryGetValue(line.OrderItemRef, out var item)
+                        || item.Quantity - item.PendingCancellationQuantity < line.Quantity
+                        || BillService.UnitPrice(item.Item) != line.UnitPriceSnapshot))
+                    {
+                        throw new BillingException(409, "Món đã thay đổi. Hãy hủy phiếu tách và chọn lại.");
+                    }
+                }
+            }
+            else if (verifySource && (await billService.GetById(bill.BillId, ct)).SourceStatus != "Current")
             {
                 throw new BillingException(409, "Nguồn món đã thay đổi hoặc chưa xác minh được. Chưa thể thu tiền.");
             }
@@ -219,6 +244,8 @@ public sealed partial class PaymentCollectionPaymentService(
 
         return result;
     }
+
+    private static bool IsSplit(Bill bill) => bill.BillNumber.StartsWith("SPL-", StringComparison.Ordinal);
 
     private async Task<BillCheckout> Checkout(Bill bill, Guid shiftId, CancellationToken ct)
     {
@@ -302,12 +329,12 @@ public sealed partial class PaymentCollectionPaymentService(
         foreach (var allocation in value.Bills)
         {
             var bill = locked[allocation.BillId];
-            var checkout = await Checkout(bill, attempt.CashShiftId!.Value, ct);
+            var checkout = IsSplit(bill) ? null : await Checkout(bill, attempt.CashShiftId!.Value, ct);
             var payment = new Payment
             {
                 PaymentId = Guid.NewGuid(),
                 BillId = bill.BillId,
-                CashShiftId = attempt.CashShiftId.Value,
+                CashShiftId = attempt.CashShiftId!.Value,
                 MethodCode = attempt.MethodCode,
                 Status = "Paid",
                 Amount = allocation.TotalAmount,
@@ -342,7 +369,16 @@ public sealed partial class PaymentCollectionPaymentService(
             {
                 bill.Status = "Paid";
                 bill.PaidAt = at;
-                checkout.Status = "Paid";
+                if (checkout is null)
+                {
+                    var draft = await collections.GetSessionDraftAsync(bill.BillId, ct)
+                        ?? throw new BillingException(409, "Thiếu phiếu tách.");
+                    draft.PaidAt = at;
+                }
+                else
+                {
+                    checkout.Status = "Paid";
+                }
                 if (voucherRedemptions is not null)
                 {
                     var redemptions = await voucherRedemptions.GetByBillIdAsync(bill.BillId, ct);

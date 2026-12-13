@@ -6,6 +6,16 @@ public partial class BillingDbContext
 {
     private static void ConfigureCollections(ModelBuilder builder)
     {
+        builder.Entity<SessionItemCollectionDraft>(entity =>
+        {
+            entity.ToTable("SessionItemCollectionDraft");
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).ValueGeneratedNever();
+            entity.Property(value => value.RequestHash).HasMaxLength(64).IsRequired();
+            entity.Property(value => value.Snapshot).IsRequired();
+            entity.HasIndex(value => new { value.RestaurantId, value.TableSessionId })
+                .IsUnique().HasFilter("[CancelledAt] IS NULL AND [PaidAt] IS NULL");
+        });
         builder.Entity<PaymentCollection>(entity =>
         {
             entity.ToTable("PaymentCollection");
