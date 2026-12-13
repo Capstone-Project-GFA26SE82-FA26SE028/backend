@@ -34,9 +34,17 @@ public sealed partial class OrderService(
         int days,
         CancellationToken ct)
     {
-        var actor = await access.RequireAsync(sessionId, null, guestToken, ct);
-        var restaurantId = scopedRestaurantId ?? actor.RestaurantId
-            ?? throw new OrderingException(403, "Không xác định được phạm vi nhà hàng.");
+        Guid restaurantId;
+        if (sessionId == Guid.Empty && scopedRestaurantId.HasValue && scopedRestaurantId.Value != Guid.Empty)
+        {
+            restaurantId = scopedRestaurantId.Value;
+        }
+        else
+        {
+            var actor = await access.RequireAsync(sessionId, null, guestToken, ct);
+            restaurantId = scopedRestaurantId ?? actor.RestaurantId
+                ?? throw new OrderingException(403, "Không xác định được phạm vi nhà hàng.");
+        }
         var safeLimit = Math.Clamp(limit <= 0 ? 10 : limit, 1, 20);
         var safeDays = Math.Clamp(days <= 0 ? 30 : days, 1, 365);
         var nowUtc = clock.GetUtcNow().UtcDateTime;

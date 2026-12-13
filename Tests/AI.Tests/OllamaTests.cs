@@ -347,6 +347,128 @@ public sealed class OllamaTests
         Assert.Contains("Phở bò", plan.Reply);
     }
 
+    [Fact]
+    public async Task SmartCartRecommendationPrioritizesMissingMainAndDessertOverExtraDrinks()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Menu.Clear();
+        var teaInCart = CreateDish("Trà đào cam sả thanh nhiệt", "Đồ uống", 35000);
+        var nemInCart = CreateDish("Nem rán Hà Nội giòn rụm", "Khai vị", 55000);
+        var goiInCart = CreateDish("Gỏi cuốn tôm thịt", "Khai vị", 45000);
+        var coffee = CreateDish("Cà phê sữa đá Sài Gòn", "Đồ uống", 30000);
+        var cola = CreateDish("Nước ngọt Coca Cola lon", "Đồ uống", 20000);
+        var lotusTea = CreateDish("Trà sen vàng kem cheese", "Đồ uống", 45000);
+        var pho = CreateDish("Phở bò tái lăn đặc biệt", "Món chính", 65000);
+        var bunCha = CreateDish("Bún chả nướng than hoa", "Món chính", 60000);
+        var che = CreateDish("Chè hạt sen long nhãn", "Tráng miệng", 35000);
+
+        context.Menu.AddRange([teaInCart, nemInCart, goiInCart, coffee, cola, lotusTea, pho, bunCha, che]);
+        context.Cart = context.Cart with
+        {
+            Items =
+            [
+                new CartLineDTO(teaInCart.ItemId, 1),
+                new CartLineDTO(nemInCart.ItemId, 1),
+                new CartLineDTO(goiInCart.ItemId, 1)
+            ]
+        };
+
+        var popularClient = new StubPopularMenuClient(new PopularMenuContextDTO(
+            [new PopularMenuItemDTO(pho.ItemId, 50, 35)],
+            [],
+            false,
+            null));
+
+        var options = Options.Create(context.Settings);
+        var service = new AI.BLL.Implements.RecommendationService(
+            context,
+            context,
+            new AI.BLL.Implements.MenuContextReader(context, options),
+            context,
+            options,
+            TimeProvider.System,
+            popularClient);
+
+        context.ForcedSuggestions =
+        [
+            new ModelSuggestionDTO { Key = "m0", Reason = "Món chính bán chạy nhất quán để bữa ăn no tròn vị." },
+            new ModelSuggestionDTO { Key = "m1", Reason = "Món chính đặc trưng Hà Nội rất hợp ăn kèm nem rán." },
+            new ModelSuggestionDTO { Key = "m2", Reason = "Tráng miệng thanh mát cân bằng sau các món chiên rán." }
+        ];
+
+        var result = await service.Recommend(context.Request(3), default);
+
+        Assert.NotNull(context.ModelRequest);
+        Assert.Contains("Món chính", context.ModelRequest!.MissingCourses);
+        Assert.Contains("Tráng miệng", context.ModelRequest.MissingCourses);
+        Assert.DoesNotContain("Đồ uống", context.ModelRequest.MissingCourses);
+        Assert.DoesNotContain(context.ModelRequest.Candidates, item => item.Category == "Đồ uống");
+        Assert.Equal(3, result.Items.Count);
+        Assert.All(result.Items, item => Assert.NotEqual("Đồ uống", item.Item.CategoryName));
+        Assert.Contains(result.Items, item => item.Item.ItemId == pho.ItemId);
+        Assert.Contains(result.Items, item => item.Item.ItemId == che.ItemId);
+    }
+
+    [Fact]
+    public async Task OllamaNaturalRecommendUsesNaturalReasonAndMissingCoursesPayload()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.Provider = "Ollama";
+        context.Settings.NaturalReply = true;
+        using var capacity = new ModelCapacity(Options.Create(context.Settings));
+        using var http = CreateHttp(async (request, ct) =>
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            using var json = JsonDocument.Parse(body);
+            var userContent = json.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!;
+            using var payload = JsonDocument.Parse(userContent);
+            Assert.Equal("Món chính", payload.RootElement.GetProperty("missingCourses")[0].GetString());
+            Assert.Equal("Phở bò (50 phần)", payload.RootElement.GetProperty("topOrdered")[0].GetString());
+            return CreateOllamaChatResponse(new
+            {
+                suggestions = new[]
+                {
+                    new { key = "m0", reason = "Món chính bán chạy nhất giúp bữa ăn trọn vị hơn." }
+                }
+            });
+        });
+
+        var client = new OllamaModelClient(http, capacity, Options.Create(CreateOllamaSettings()), Options.Create(context.Settings), NullLogger<OllamaModelClient>.Instance);
+        var req = new RecommendationModelRequestDTO(
+            [new ModelCartLineDTO("Trà đào", "Đồ uống", 1)],
+            [new ModelItemDTO("m0", "Phở bò", "Món chính", "Nước dùng đậm đà", 65000, true) { OrderedQuantity = 50, IsTopOrdered = true }],
+            1)
+        {
+            PresentCourses = ["Đồ uống"],
+            MissingCourses = ["Món chính"],
+            TopOrdered = ["Phở bò (50 phần)"]
+        };
+
+        var result = await client.RecommendAsync(req, default);
+
+        var suggestion = Assert.Single(result);
+        Assert.Equal("m0", suggestion.Key);
+        Assert.Equal("Món chính bán chạy nhất giúp bữa ăn trọn vị hơn.", suggestion.Reason);
+    }
+
+    private static MenuItemDTO CreateDish(string name, string category, decimal price)
+    {
+        return new MenuItemDTO
+        {
+            ItemId = Guid.NewGuid(),
+            CategoryId = Guid.NewGuid(),
+            ItemName = name,
+            CategoryName = category,
+            Price = price,
+            PriceId = Guid.NewGuid(),
+            Availability = "Available",
+            CanOrder = true,
+            Channel = "DineIn",
+            EvaluatedAt = DateTimeOffset.UtcNow
+        };
+    }
+
     private sealed class StubPopularMenuClient(PopularMenuContextDTO insights) : IPopularMenuClient
     {
         public Task<PopularMenuContextDTO> GetMenuInsightsAsync(GuestContext guest, VerifiedGuest verifiedGuest, int limit, int days, CancellationToken ct)

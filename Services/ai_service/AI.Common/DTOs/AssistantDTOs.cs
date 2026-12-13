@@ -1,6 +1,11 @@
 namespace AI.Common.DTOs;
 
-public sealed record GuestContext(Guid TableSessionId, string Token);
+public sealed record GuestContext(Guid TableSessionId, string Token)
+{
+    public Guid? RestaurantId { get; init; }
+
+    public bool IsTakeaway => RestaurantId.HasValue && RestaurantId.Value != Guid.Empty && TableSessionId == Guid.Empty;
+}
 
 public sealed record VerifiedGuest(Guid TableSessionId, Guid GuestAccessId, Guid RestaurantId, DateTimeOffset ExpiresAt)
 {

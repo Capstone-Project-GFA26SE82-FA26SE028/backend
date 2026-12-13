@@ -5,6 +5,7 @@ package ai;
 message GuestAccess {
   string table_session_id = 1;
   string guest_token = 2;
+  optional string restaurant_id = 3;
 }
 message ConversationTurn { string role = 1; string content = 2; }
 message ChatRequest {

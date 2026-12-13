@@ -15,13 +15,22 @@ public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<A
     public async Task<MenuPageDTO> GetAllAsync(GuestContext guest, Guid restaurantId, string channel, int page, int pageSize, CancellationToken ct)
     {
         using var timing = new AssistantTiming(logger, "MenuRead");
-        var reply = await client.GetAllAsync(new MenuListRequest
+        var request = new MenuListRequest
         {
-            Access = Access(guest),
             Channel = channel,
             Page = page,
             PageSize = pageSize
-        }, headers: new Metadata
+        };
+        if (guest.IsTakeaway)
+        {
+            request.RestaurantId = restaurantId.ToString();
+        }
+        else
+        {
+            request.Access = Access(guest);
+        }
+
+        var reply = await client.GetAllAsync(request, headers: new Metadata
         {
             { "x-restaurant-id", restaurantId.ToString() }
         }, deadline: Deadline(), cancellationToken: ct);
@@ -31,6 +40,11 @@ public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<A
 
     public async Task<MenuItemDTO?> GetByIdAsync(GuestContext guest, Guid restaurantId, string channel, Guid itemId, CancellationToken ct)
     {
+        if (guest.IsTakeaway)
+        {
+            return await FindTakeawayItemAsync(guest, restaurantId, channel, itemId, ct);
+        }
+
         using var timing = new AssistantTiming(logger, "MenuRefresh");
         try
         {
@@ -66,6 +80,27 @@ public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<A
         {
             return null;
         }
+    }
+
+    private async Task<MenuItemDTO?> FindTakeawayItemAsync(GuestContext guest, Guid restaurantId, string channel, Guid itemId, CancellationToken ct)
+    {
+        var pageSize = Math.Clamp(settings.Value.MenuPageSize, 1, 100);
+        for (var page = 1; page <= 5; page++)
+        {
+            var result = await GetAllAsync(guest, restaurantId, channel, page, pageSize, ct);
+            var found = result.Items.FirstOrDefault(item => item.ItemId == itemId);
+            if (found is not null)
+            {
+                return found;
+            }
+
+            if (result.Items.Count == 0 || page * pageSize >= result.TotalCount)
+            {
+                break;
+            }
+        }
+
+        return null;
     }
 
     private DateTime Deadline()

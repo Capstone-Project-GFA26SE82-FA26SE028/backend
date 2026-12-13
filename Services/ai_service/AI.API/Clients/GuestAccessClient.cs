@@ -18,6 +18,11 @@ public sealed class GuestAccessClient(
 {
     public async Task<VerifiedGuest> VerifyAsync(GuestContext guest, CancellationToken ct)
     {
+        if (guest.IsTakeaway)
+        {
+            return new VerifiedGuest(Guid.Empty, Guid.Empty, guest.RestaurantId!.Value, clock.GetUtcNow().AddHours(2));
+        }
+
         using var timing = new AssistantTiming(logger, "GuestAccess");
         var deadline = DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds);
         var reply = await client.GetMeAsync(new GuestAccessRequest

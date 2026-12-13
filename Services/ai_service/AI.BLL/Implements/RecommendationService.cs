@@ -12,7 +12,8 @@ public sealed class RecommendationService(
     MenuContextReader menu,
     IAssistantModelClient model,
     IOptions<AISettings> options,
-    TimeProvider clock) : IRecommendationService
+    TimeProvider clock,
+    IPopularMenuClient? popularMenu = null) : IRecommendationService
 {
     public async Task<RecommendationResponseDTO> Recommend(RecommendationRequestDTO request, CancellationToken ct)
     {
@@ -52,7 +53,14 @@ public sealed class RecommendationService(
         }
 
         var eligible = source.Items.Where(item => AssistantRules.CanRecommend(item) && !excluded.Contains(item.ItemId)).ToArray();
-        var candidates = menu.Candidates(eligible, string.Join(" ", cartContext.Select(line => line.Category + " " + line.Name)));
+        var insights = settings.NaturalReply && popularMenu is not null
+            ? await popularMenu.GetMenuInsightsAsync(request.Guest, guest, 10, 30, ct)
+            : new PopularMenuContextDTO([], [], guest.CustomerId.HasValue, guest.CustomerName);
+
+        var candidates = settings.NaturalReply
+            ? MealCourseClassifier.SelectComplementaryCandidates(eligible, cartContext, insights, settings.ModelCandidateCount)
+            : menu.Candidates(eligible, string.Join(" ", cartContext.Select(line => line.Category + " " + line.Name)));
+
         var limited = source.TotalCount > source.Items.Count || eligible.Length > candidates.Count;
         if (candidates.Count == 0)
         {
@@ -60,9 +68,12 @@ public sealed class RecommendationService(
         }
 
         var keyed = AssistantRules.Keyed(candidates);
-        var suggestions = await model.RecommendAsync(new RecommendationModelRequestDTO(cartContext, AssistantRules.ModelItems(keyed), request.Limit), ct);
+        var modelRequest = BuildModelRequest(cartContext, keyed, eligible, insights, request.Limit, settings.NaturalReply);
+        var suggestions = await model.RecommendAsync(modelRequest, ct);
         if (suggestions is null || suggestions.Count > request.Limit || suggestions.Any(choice => choice is null
-                || string.IsNullOrWhiteSpace(choice.Key) || !keyed.ContainsKey(choice.Key) || !RecommendationReasons.Allowed.Contains(choice.Reason, StringComparer.Ordinal))
+                || string.IsNullOrWhiteSpace(choice.Key) || !keyed.ContainsKey(choice.Key)
+                || (!settings.NaturalReply && !RecommendationReasons.Allowed.Contains(choice.Reason, StringComparer.Ordinal))
+                || (settings.NaturalReply && !IsSafeNaturalReason(choice.Reason)))
             || suggestions.Select(choice => choice.Key).Distinct(StringComparer.Ordinal).Count() != suggestions.Count)
         {
             throw new AIException(502, "The model returned invalid or duplicate recommendations.");
@@ -83,13 +94,88 @@ public sealed class RecommendationService(
             if (item is not null && AssistantRules.CanRecommend(item) && !excluded.Contains(item.ItemId)
                 && selected.All(choice => choice.Item.ItemId != item.ItemId))
             {
-                selected.Add(new SuggestedItemDTO(item, suggestion.Reason));
+                selected.Add(new SuggestedItemDTO(item, suggestion.Reason.Trim()));
             }
         }
 
         return Result(refreshedCart, selected.Count == 0
             ? "Chưa có gợi ý phù hợp có thể đặt. Bạn vui lòng làm mới giỏ để xem lại."
             : "Bạn có thể thêm các món gợi ý vào giỏ. Hãy chọn đủ tùy chọn bắt buộc trước khi thêm.", selected, limited);
+    }
+
+    private static RecommendationModelRequestDTO BuildModelRequest(
+        IReadOnlyList<ModelCartLineDTO> cartContext,
+        IReadOnlyDictionary<string, MenuItemDTO> keyed,
+        IReadOnlyList<MenuItemDTO> eligible,
+        PopularMenuContextDTO insights,
+        int limit,
+        bool naturalReply)
+    {
+        if (!naturalReply)
+        {
+            return new RecommendationModelRequestDTO(cartContext, AssistantRules.ModelItems(keyed), limit);
+        }
+
+        var presentCourses = cartContext
+            .Select(line => MealCourseClassifier.Classify(line.Category, line.Name))
+            .Where(course => course != MealCourseClassifier.Other)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var availableCourses = eligible
+            .Select(item => MealCourseClassifier.Classify(item.CategoryName, item.ItemName))
+            .Where(course => course != MealCourseClassifier.Other)
+            .ToHashSet(StringComparer.Ordinal);
+        var missingCourses = MealCourseClassifier.MissingCourses(presentCourses, availableCourses);
+
+        var popularityById = insights.RestaurantPopular.ToDictionary(entry => entry.ItemId);
+        var favoriteById = insights.CustomerFavorites.ToDictionary(entry => entry.ItemId);
+        var topPopularIds = insights.RestaurantPopular.Where(entry => entry.TotalQuantity > 0).Take(3).Select(entry => entry.ItemId).ToHashSet();
+        var topFavoriteIds = insights.CustomerFavorites.Where(entry => entry.TotalQuantity > 0).Take(3).Select(entry => entry.ItemId).ToHashSet();
+
+        var items = keyed.Select(entry =>
+        {
+            var item = entry.Value;
+            return new ModelItemDTO(
+                entry.Key,
+                item.ItemName,
+                item.CategoryName,
+                item.Description,
+                item.Price,
+                item.CanOrder)
+            {
+                PreparationTimeMinutes = item.PreparationTimeMinutes,
+                OptionSummary = item.OptionSummary,
+                OrderedQuantity = popularityById.TryGetValue(item.ItemId, out var pop) ? pop.TotalQuantity : 0,
+                IsTopOrdered = topPopularIds.Contains(item.ItemId),
+                CustomerOrderedQuantity = favoriteById.TryGetValue(item.ItemId, out var fav) ? fav.TotalQuantity : 0,
+                IsCustomerFavorite = topFavoriteIds.Contains(item.ItemId)
+            };
+        }).ToArray();
+
+        var itemById = eligible.ToDictionary(item => item.ItemId);
+        var customerFavorites = insights.CustomerFavorites
+            .Where(entry => entry.TotalQuantity > 0 && itemById.ContainsKey(entry.ItemId))
+            .Take(5)
+            .Select(entry => $"{itemById[entry.ItemId].ItemName} ({entry.TotalQuantity} phần)")
+            .ToArray();
+        var topOrdered = insights.RestaurantPopular
+            .Where(entry => entry.TotalQuantity > 0 && itemById.ContainsKey(entry.ItemId))
+            .Take(5)
+            .Select(entry => $"{itemById[entry.ItemId].ItemName} ({entry.TotalQuantity} phần)")
+            .ToArray();
+
+        return new RecommendationModelRequestDTO(cartContext, items, limit)
+        {
+            PresentCourses = presentCourses,
+            MissingCourses = missingCourses,
+            CustomerFavorites = customerFavorites,
+            TopOrdered = topOrdered
+        };
+    }
+
+    private static bool IsSafeNaturalReason(string? reason)
+    {
+        return !string.IsNullOrWhiteSpace(reason) && reason.Trim().Length <= 160;
     }
 
     private static bool SameItems(IReadOnlyList<CartLineDTO> first, IReadOnlyList<CartLineDTO> second)
