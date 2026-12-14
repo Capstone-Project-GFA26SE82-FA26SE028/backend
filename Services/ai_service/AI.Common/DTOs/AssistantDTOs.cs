@@ -70,3 +70,63 @@ public sealed record RecommendationResponseDTO(
     IReadOnlyList<SuggestedItemDTO> Items,
     bool SearchLimited,
     DateTimeOffset EvaluatedAt);
+
+public sealed record MenuRecommendationRequestDTO(GuestContext Guest, int Limit);
+
+public sealed record PersonalizedMenuItemDTO(
+    MenuItemDTO Item,
+    string Reason,
+    string Badge,
+    string Source,
+    int OrderedQuantity);
+
+public sealed record MenuRecommendationResponseDTO(
+    string Headline,
+    string MealPeriod,
+    bool IsPersonalized,
+    string? CustomerName,
+    IReadOnlyList<PersonalizedMenuItemDTO> Items,
+    DateTimeOffset EvaluatedAt);
+
+public sealed record DishDescriptionRequestDTO(
+    string ItemName,
+    string CategoryName,
+    IReadOnlyList<string> Ingredients,
+    string? Notes = null);
+
+public sealed record DishDescriptionResponseDTO(
+    string Description,
+    string ShortTag,
+    bool GeneratedByAi,
+    DateTimeOffset EvaluatedAt);
+
+public sealed record HourlyTrafficMetricDTO(
+    int Hour,
+    string Label,
+    int PaidOrders,
+    decimal NetRevenue);
+
+public sealed record TopDishMetricDTO(
+    string ItemName,
+    decimal Quantity,
+    decimal NetSales,
+    decimal? GrossProfit);
+
+public sealed record ReportInsightsRequestDTO(
+    Guid RestaurantId,
+    string FromLocal,
+    string ToLocal,
+    decimal TotalRevenue,
+    int TotalOrders,
+    decimal DineInRevenue,
+    decimal TakeawayRevenue,
+    IReadOnlyList<HourlyTrafficMetricDTO> HourlyTraffic,
+    IReadOnlyList<TopDishMetricDTO> TopDishes);
+
+public sealed record ReportInsightsResponseDTO(
+    string Summary,
+    string PeakHoursSummary,
+    IReadOnlyList<string> Highlights,
+    IReadOnlyList<string> Recommendations,
+    bool GeneratedByAi,
+    DateTimeOffset EvaluatedAt);

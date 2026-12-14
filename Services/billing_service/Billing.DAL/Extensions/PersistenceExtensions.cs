@@ -30,6 +30,7 @@ public static class PersistenceExtensions
         services.AddScoped<IGenericRepository<PaymentCollectionBill>, GenericRepository<PaymentCollectionBill, BillingDbContext>>();
         services.AddScoped<IGenericRepository<SponsoredItem>, GenericRepository<SponsoredItem, BillingDbContext>>();
         services.AddScoped<IGenericRepository<PaymentCollectionAttempt>, GenericRepository<PaymentCollectionAttempt, BillingDbContext>>();
+        services.AddScoped<IGenericRepository<SessionItemCollectionDraft>, GenericRepository<SessionItemCollectionDraft, BillingDbContext>>();
         services.AddScoped<IShiftReportRepository, ShiftReportRepository>();
         services.AddScoped<ICashRegisterRepository, CashRegisterRepository>();
         services.AddScoped<IBillRepository, BillRepository>();

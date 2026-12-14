@@ -1,3 +1,7 @@
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+SET XACT_ABORT ON;
+GO
 IF OBJECT_ID(N'dbo.SessionItemCollectionDraft', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.SessionItemCollectionDraft

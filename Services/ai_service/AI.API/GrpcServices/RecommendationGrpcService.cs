@@ -26,4 +26,32 @@ public sealed class RecommendationGrpcService(IRecommendationService service) : 
         }));
         return reply;
     }
+
+    public override async Task<MenuRecommendationReply> RecommendMenu(MenuRecommendationRequest request, ServerCallContext context)
+    {
+        var result = await service.RecommendMenu(
+            new MenuRecommendationRequestDTO(AIGrpcMapping.Guest(request.Access), request.Limit),
+            AIInterceptor.Cancellation(context));
+        var reply = new MenuRecommendationReply
+        {
+            Headline = result.Headline,
+            MealPeriod = result.MealPeriod,
+            IsPersonalized = result.IsPersonalized,
+            EvaluatedAt = result.EvaluatedAt.ToString("O")
+        };
+        if (!string.IsNullOrWhiteSpace(result.CustomerName))
+        {
+            reply.CustomerName = result.CustomerName;
+        }
+
+        reply.Items.AddRange(result.Items.Select(item => new PersonalizedMenuItem
+        {
+            Item = AIGrpcMapping.Card(item.Item),
+            Reason = item.Reason,
+            Badge = item.Badge,
+            Source = item.Source,
+            OrderedQuantity = item.OrderedQuantity
+        }));
+        return reply;
+    }
 }

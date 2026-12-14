@@ -17,7 +17,7 @@ public sealed class OllamaModelClient(
     ModelCapacity capacity,
     IOptions<OllamaSettings> settings,
     IOptions<AISettings> limits,
-    ILogger<OllamaModelClient> logger) : IAssistantModelClient, IModelStatusProvider
+    ILogger<OllamaModelClient> logger) : IAssistantModelClient, IAssistantToolsModelClient, IModelStatusProvider
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -655,8 +655,120 @@ public sealed class OllamaModelClient(
         return error is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException or FormatException;
     }
 
+    public async Task<(string Description, string ShortTag)?> GenerateDishDescriptionAsync(DishDescriptionRequestDTO request, CancellationToken ct)
+    {
+        var schema = new
+        {
+            type = "object",
+            properties = new
+            {
+                description = new { type = "string" },
+                shortTag = new { type = "string" }
+            },
+            required = new[] { "description", "shortTag" },
+            additionalProperties = false
+        };
+
+        var instructions = """
+            You are a Vietnamese culinary copywriter for DineLink restaurant menu management.
+            Write a vivid, appetizing, natural Vietnamese menu description (2 concise sentences, under 260 characters) and a short Vietnamese highlight tag (2-4 words, e.g. "Đậm đà truyền thống", "Thanh mát giải nhiệt").
+            ONLY mention ingredients explicitly provided in the input; never invent allergens, health claims, or discounts.
+            Return ONLY valid JSON matching the schema.
+            """;
+
+        try
+        {
+            var result = await Generate<DishDescriptionEnvelope>(instructions, request, schema, "DishDescription", ct);
+            if (string.IsNullOrWhiteSpace(result.Description))
+            {
+                return null;
+            }
+
+            return (result.Description.Trim(), result.ShortTag?.Trim() ?? string.Empty);
+        }
+        catch (AIException ex)
+        {
+            logger.LogWarning("Ollama DishDescription fallback triggered: {StatusCode} {Message}", ex.StatusCode, ex.Message);
+            return null;
+        }
+    }
+
+    public async Task<(string Summary, string PeakHoursSummary, IReadOnlyList<string> Highlights, IReadOnlyList<string> Recommendations)?> AnalyzeReportAsync(
+        ReportInsightsRequestDTO request,
+        CancellationToken ct)
+    {
+        var schema = new
+        {
+            type = "object",
+            properties = new
+            {
+                summary = new { type = "string" },
+                peakHoursSummary = new { type = "string" },
+                highlights = new
+                {
+                    type = "array",
+                    items = new { type = "string" },
+                    maxItems = 5
+                },
+                recommendations = new
+                {
+                    type = "array",
+                    items = new { type = "string" },
+                    maxItems = 5
+                }
+            },
+            required = new[] { "summary", "peakHoursSummary", "highlights", "recommendations" },
+            additionalProperties = false
+        };
+
+        var instructions = """
+            You are DineLink Restaurant Business Analyst Copilot assisting a Vietnamese restaurant manager.
+            Analyze the verified JSON sales, hourly peak-traffic, and top-dish metrics.
+            Write concise, executive Vietnamese insights grounded STRICTLY in the provided numbers — never invent numbers or dishes.
+            - summary: 2 concise Vietnamese sentences summarizing overall performance and peak hours.
+            - peakHoursSummary: 1 concise Vietnamese sentence pinpointing the busiest hours and quiet hours.
+            - highlights: 3-4 short bullet points covering revenue, DineIn vs Takeaway share, peak hours, and top dishes.
+            - recommendations: 3 concrete operational suggestions (kitchen staffing during peak hours, combo upsell, prep focus for top dishes).
+            Return ONLY valid JSON matching the schema.
+            """;
+
+        try
+        {
+            var result = await Generate<ReportInsightsEnvelope>(instructions, request, schema, "ReportInsights", ct);
+            if (string.IsNullOrWhiteSpace(result.Summary))
+            {
+                return null;
+            }
+
+            return (
+                result.Summary.Trim(),
+                result.PeakHoursSummary?.Trim() ?? string.Empty,
+                result.Highlights ?? [],
+                result.Recommendations ?? []);
+        }
+        catch (AIException ex)
+        {
+            logger.LogWarning("Ollama ReportInsights fallback triggered: {StatusCode} {Message}", ex.StatusCode, ex.Message);
+            return null;
+        }
+    }
+
     private sealed class SuggestionEnvelope
     {
         public List<ModelSuggestionDTO>? Suggestions { get; set; }
+    }
+
+    private sealed class DishDescriptionEnvelope
+    {
+        public string? Description { get; set; }
+        public string? ShortTag { get; set; }
+    }
+
+    private sealed class ReportInsightsEnvelope
+    {
+        public string? Summary { get; set; }
+        public string? PeakHoursSummary { get; set; }
+        public List<string>? Highlights { get; set; }
+        public List<string>? Recommendations { get; set; }
     }
 }

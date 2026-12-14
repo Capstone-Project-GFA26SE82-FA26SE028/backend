@@ -184,6 +184,156 @@ public sealed class RecommendationService(
             .SequenceEqual(second.OrderBy(line => line.ItemId).ThenBy(line => line.Quantity));
     }
 
+    public async Task<MenuRecommendationResponseDTO> RecommendMenu(MenuRecommendationRequestDTO request, CancellationToken ct)
+    {
+        AssistantRules.ValidateGuest(request.Guest);
+        var limit = request.Limit <= 0 ? 4 : request.Limit;
+        if (limit > 6)
+        {
+            throw new AIException(400, "Số lượng món gợi ý thực đơn phải từ 1 đến 6.");
+        }
+
+        var guest = await guests.VerifyAsync(request.Guest, ct);
+        var source = await menu.Read(request.Guest, guest.RestaurantId, ct);
+        var orderable = source.Items.Where(AssistantRules.CanRecommend).ToArray();
+        var mealPeriod = ResolveMealPeriod(clock.GetUtcNow());
+
+        var insights = popularMenu is not null
+            ? await popularMenu.GetMenuInsightsAsync(request.Guest, guest, 12, 30, ct)
+            : new PopularMenuContextDTO([], [], guest.CustomerId.HasValue, guest.CustomerName);
+
+        var orderableById = orderable.ToDictionary(item => item.ItemId);
+        var selected = new List<PersonalizedMenuItemDTO>();
+        var usedIds = new HashSet<Guid>();
+        var usedCourses = new HashSet<string>(StringComparer.Ordinal);
+
+        // 1. Returning customer favorites first (personalized from real order history)
+        var favoriteTarget = Math.Min(2, limit);
+        foreach (var fav in insights.CustomerFavorites)
+        {
+            if (selected.Count >= favoriteTarget)
+            {
+                break;
+            }
+
+            if (fav.TotalQuantity <= 0 || !orderableById.TryGetValue(fav.ItemId, out var item) || !usedIds.Add(item.ItemId))
+            {
+                continue;
+            }
+
+            var reason = fav.OrderCount > 1
+                ? $"Món tủ bạn đã gọi {fav.TotalQuantity} phần trong {fav.OrderCount} lần trước."
+                : $"Món bạn đã chọn ({fav.TotalQuantity} phần) ở lần ghé trước.";
+            selected.Add(new PersonalizedMenuItemDTO(item, reason, "Món tủ của bạn", "customer_favorite", fav.TotalQuantity));
+            usedCourses.Add(MealCourseClassifier.Classify(item.CategoryName, item.ItemName));
+        }
+
+        var isPersonalized = selected.Count > 0;
+
+        // 2. Restaurant 30-day best sellers (prefer diverse courses so the shelf shows starter/main/drink balance)
+        var popularOrderable = insights.RestaurantPopular
+            .Where(entry => entry.TotalQuantity > 0 && orderableById.ContainsKey(entry.ItemId) && !usedIds.Contains(entry.ItemId))
+            .ToArray();
+
+        foreach (var entry in popularOrderable)
+        {
+            if (selected.Count >= limit)
+            {
+                break;
+            }
+
+            var item = orderableById[entry.ItemId];
+            var course = MealCourseClassifier.Classify(item.CategoryName, item.ItemName);
+            if (usedCourses.Contains(course) && popularOrderable.Any(other =>
+                    !usedIds.Contains(other.ItemId)
+                    && !usedCourses.Contains(MealCourseClassifier.Classify(orderableById[other.ItemId].CategoryName, orderableById[other.ItemId].ItemName))))
+            {
+                continue;
+            }
+
+            usedIds.Add(item.ItemId);
+            usedCourses.Add(course);
+            var reason = $"Được thực khách gọi {entry.TotalQuantity} phần trong 30 ngày qua.";
+            selected.Add(new PersonalizedMenuItemDTO(item, reason, "Bán chạy nhất", "best_seller", entry.TotalQuantity));
+        }
+
+        // Fill remaining slots from remaining popular items if needed
+        foreach (var entry in popularOrderable)
+        {
+            if (selected.Count >= limit)
+            {
+                break;
+            }
+
+            if (!usedIds.Add(entry.ItemId))
+            {
+                continue;
+            }
+
+            var item = orderableById[entry.ItemId];
+            var reason = $"Được thực khách gọi {entry.TotalQuantity} phần trong 30 ngày qua.";
+            selected.Add(new PersonalizedMenuItemDTO(item, reason, "Bán chạy nhất", "best_seller", entry.TotalQuantity));
+        }
+
+        // 3. Fallback to diverse orderable menu items matched for current meal period
+        foreach (var item in orderable)
+        {
+            if (selected.Count >= limit)
+            {
+                break;
+            }
+
+            if (!usedIds.Add(item.ItemId))
+            {
+                continue;
+            }
+
+            var reason = $"Lựa chọn phù hợp cho {mealPeriod} tại nhà hàng.";
+            selected.Add(new PersonalizedMenuItemDTO(item, reason, $"Gợi ý {mealPeriod}", "meal_period", 0));
+        }
+
+        var customerName = !string.IsNullOrWhiteSpace(insights.CustomerName)
+            ? insights.CustomerName.Trim()
+            : guest.CustomerName;
+
+        string headline;
+        if (isPersonalized)
+        {
+            headline = !string.IsNullOrWhiteSpace(customerName)
+                ? $"Chào {customerName}! Gợi ý món tủ của bạn và các món bán chạy cho {mealPeriod}"
+                : $"Gợi ý riêng dựa trên lịch sử đặt món của bạn cho {mealPeriod}";
+        }
+        else if (selected.Any(item => item.Source == "best_seller"))
+        {
+            headline = $"Món bán chạy được yêu thích nhất cho {mealPeriod} hôm nay";
+        }
+        else
+        {
+            headline = $"Gợi ý nổi bật cho {mealPeriod} hôm nay";
+        }
+
+        return new MenuRecommendationResponseDTO(
+            headline,
+            mealPeriod,
+            isPersonalized,
+            customerName,
+            selected,
+            clock.GetUtcNow());
+    }
+
+    private static string ResolveMealPeriod(DateTimeOffset utcNow)
+    {
+        var localHour = utcNow.ToOffset(TimeSpan.FromHours(7)).Hour;
+        return localHour switch
+        {
+            >= 5 and < 11 => "buổi sáng",
+            >= 11 and < 14 => "buổi trưa",
+            >= 14 and < 18 => "buổi chiều",
+            >= 18 and < 22 => "buổi tối",
+            _ => "khuya"
+        };
+    }
+
     private RecommendationResponseDTO Result(CartContextDTO cart, string message, IReadOnlyList<SuggestedItemDTO> items, bool limited)
     {
         return new RecommendationResponseDTO(cart.CartId, cart.Version, message, items, limited, clock.GetUtcNow());

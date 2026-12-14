@@ -22,6 +22,42 @@ public sealed class RecommendationController(RecommendationGrpc.RecommendationGr
         return HandleRecommend(TakeawayAccess(restaurantId), cartId, body, ct);
     }
 
+    [HttpGet("/api/ai/table-sessions/{sessionId:guid}/menu-recommendations")]
+    public Task<IActionResult> RecommendMenuDineIn(Guid sessionId, [FromQuery] int limit = 4, CancellationToken ct = default)
+    {
+        return HandleMenuRecommend(Access(sessionId), limit, ct);
+    }
+
+    [HttpGet("/api/ai/restaurants/{restaurantId:guid}/menu-recommendations")]
+    public Task<IActionResult> RecommendMenuTakeaway(Guid restaurantId, [FromQuery] int limit = 4, CancellationToken ct = default)
+    {
+        return HandleMenuRecommend(TakeawayAccess(restaurantId), limit, ct);
+    }
+
+    private Task<IActionResult> HandleMenuRecommend(GuestAccess access, int limit, CancellationToken ct)
+    {
+        return Execute(async options =>
+        {
+            var result = await client.RecommendMenuAsync(new MenuRecommendationRequest
+            {
+                Access = access,
+                Limit = limit
+            }, options);
+            return new MenuRecommendationResponseDTO(
+                result.Headline,
+                result.MealPeriod,
+                result.IsPersonalized,
+                result.HasCustomerName ? result.CustomerName : null,
+                result.Items.Select(item => new PersonalizedMenuItemDTO(
+                    Card(item.Item),
+                    item.Reason,
+                    item.Badge,
+                    item.Source,
+                    item.OrderedQuantity)).ToArray(),
+                DateTimeOffset.Parse(result.EvaluatedAt, System.Globalization.CultureInfo.InvariantCulture));
+        }, ct);
+    }
+
     private Task<IActionResult> HandleRecommend(GuestAccess access, Guid cartId, RecommendationRequestDTO body, CancellationToken ct)
     {
         return Execute(async options =>
