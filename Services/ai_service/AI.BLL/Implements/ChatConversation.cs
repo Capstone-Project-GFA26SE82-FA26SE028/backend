@@ -45,7 +45,10 @@ internal static class ChatConversation
     private static readonly Regex AdditionalSelection = Pattern(
         @"\b(?:va|roi|dong thoi) (?:goi y|cho minh them|cho toi them)\b|\b(?:and|then|also) (?:recommend|suggest|find me)\b"
         + @"|(?:^|[.!?;,])\s*(?:(?:ban |vui long )?(?:goi y them|cho minh them|cho toi them)|(?:please )?(?:recommend|suggest|find me))\b");
-    private static readonly Regex Alternatives = Pattern(@"\b(?:goi y (?:mon )?khac|mon khac|thay the|thay vao do|instead|alternative|other (?:dish|option))\b");
+    private static readonly Regex Alternatives = Pattern(
+        @"\b(?:goi y (?:mon |cai |nuoc )?khac|mon (?:an |uong |nao |gi )?khac|doi mon(?: khac)?|chon mon khac|xem mon khac|thu mon khac|nuoc khac|do uong khac|cai khac|khac di|con mon (?:nao |gi )?khac|co mon (?:nao |gi )?khac|(?:khong thich|chan) (?:may |nhung |cac |hai |2 )?mon nay|thay the|thay vao do|instead|alternative|other (?:dish|option))\b");
+    private static readonly Regex NegatedAlternatives = Pattern(
+        @"\b(?:dung|khong can|khong muon|do not|don.t)\s+(?:goi y|de xuat|suggest|recommend)(?:\s+them)?\s+(?:mon khac|anything else)\b");
     private static readonly Regex Cheaper = Pattern(@"\b(?:re hon|cheaper|less expensive)\b");
     private static readonly Regex Vietnamese = Pattern(@"\b(?:xin chao|cam on|tiep di|minh|chao ban|goi y|mon (?:do|ay|nay|thu|gi|nao|an|nong|nhe)|gia bao nhieu|bao nhieu|con hang|con khong|an gi|am bung|am nguoi|nhe bung|it cay|khong cay|khong an|dau phong|di ung|phuc vu|thuc don|nha hang|duoi|dat duoc|ke chuyen|viet cho|cho hoi)\b");
 
@@ -120,7 +123,12 @@ internal static class ChatConversation
 
     public static bool AsksForAlternatives(string question)
     {
-        return Alternatives.IsMatch(question);
+        return Alternatives.IsMatch(question) && !NegatedAlternatives.IsMatch(question);
+    }
+
+    public static bool Restores(string question)
+    {
+        return Restore.IsMatch(question);
     }
 
     public static bool WantsCheaper(string question)
@@ -209,6 +217,61 @@ internal static class ChatConversation
         return context;
     }
 
+    public static ChatContextDTO FromNaturalHistory(IReadOnlyList<ConversationTurn> history, IReadOnlyList<MenuItemDTO> menu)
+    {
+        var context = new ChatContextDTO();
+        foreach (var turn in history)
+        {
+            if (turn.Role == "assistant")
+            {
+                var prior = turn.Content.Split('\n')
+                    .Where(line => PresentedLine.IsMatch(Fold(line.TrimStart())))
+                    .Select(line => FindPresentedItem(line, menu) ?? Guid.Empty)
+                    .Where(id => id != Guid.Empty)
+                    .Take(MaximumPriorItems)
+                    .ToArray();
+                if (prior.Length == 0)
+                {
+                    prior = ExtractMentionedDishes(Fold(turn.Content), menu).Take(MaximumPriorItems).ToArray();
+                }
+
+                if (prior.Length > 0)
+                {
+                    context = context with { PresentedItems = prior };
+                }
+            }
+            else
+            {
+                var question = Fold(turn.Content);
+                var (refs, _) = References(question, NamedItems(question, menu), context.PresentedItems);
+                context = Update(context, question, refs);
+            }
+        }
+
+        return context with { Language = "vi" };
+    }
+
+    public static IReadOnlyList<Guid> ExtractPresentedFromLastAssistant(IReadOnlyList<ConversationTurn> history, IReadOnlyList<MenuItemDTO> menu)
+    {
+        for (var index = history.Count - 1; index >= 0; index--)
+        {
+            if (history[index].Role != "assistant")
+            {
+                continue;
+            }
+
+            var mentioned = ExtractMentionedDishes(Fold(history[index].Content), menu).Take(MaximumPriorItems).ToArray();
+            if (mentioned.Length > 0)
+            {
+                return mentioned;
+            }
+
+            break;
+        }
+
+        return [];
+    }
+
     public static IReadOnlyList<Guid> NamedItems(string question, IReadOnlyList<MenuItemDTO> menu)
     {
         var words = " " + WordSequence(question) + " ";
@@ -218,6 +281,44 @@ internal static class ChatConversation
                 return name.Length > 0 && words.Contains(" " + name + " ", StringComparison.Ordinal);
             })
             .Select(item => item.ItemId).Distinct().ToArray();
+    }
+
+    public static IReadOnlyList<Guid> ExtractMentionedDishes(string foldedText, IReadOnlyList<MenuItemDTO> menu)
+    {
+        var words = " " + WordSequence(foldedText) + " ";
+        return menu.Where(item =>
+            {
+                var fullName = WordSequence(Fold(item.ItemName));
+                if (fullName.Length > 0 && words.Contains(" " + fullName + " ", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                var baseName = StripParentheticalSuffix(item.ItemName);
+                if (baseName.Length == 0)
+                {
+                    return false;
+                }
+
+                var foldedBase = WordSequence(Fold(baseName));
+                return foldedBase.Length >= 6
+                    && foldedBase.Contains(' ', StringComparison.Ordinal)
+                    && words.Contains(" " + foldedBase + " ", StringComparison.Ordinal);
+            })
+            .Select(item => item.ItemId)
+            .Distinct()
+            .ToArray();
+    }
+
+    public static string StripParentheticalSuffix(string itemName)
+    {
+        var openParen = itemName.IndexOf('(');
+        if (openParen <= 0)
+        {
+            return string.Empty;
+        }
+
+        return itemName[..openParen].Trim();
     }
 
     public static (IReadOnlyList<Guid> Items, bool Ambiguous) References(

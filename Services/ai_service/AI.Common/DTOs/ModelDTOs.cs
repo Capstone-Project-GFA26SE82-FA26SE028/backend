@@ -19,7 +19,9 @@ public sealed record ChatModelRequestDTO(string Message, IReadOnlyList<Conversat
     public IReadOnlyList<string?> PreviousItems { get; init; } = [];
     public IReadOnlyList<string> ReferencedItems { get; init; } = [];
     public IReadOnlyList<string> ExcludedItems { get; init; } = [];
+    public IReadOnlyList<string> ExcludedDishNames { get; init; } = [];
     public IReadOnlyList<string> ExcludedTerms { get; init; } = [];
+    public bool WantsAlternativeDishes { get; init; }
     public bool RequiresLightMeal { get; init; }
     public string Preference { get; init; } = "none";
     public string DefaultLanguage { get; init; } = "vi";

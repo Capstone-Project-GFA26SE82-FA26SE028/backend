@@ -2,6 +2,7 @@ using System.Globalization;
 using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
+using AI.Common.Text;
 
 namespace AI.BLL.Implements;
 
@@ -35,12 +36,15 @@ public sealed class AssistantToolsService(
         if (modelClient is not null)
         {
             var generated = await modelClient.GenerateDishDescriptionAsync(normalized, ct);
-            if (generated is not null && !string.IsNullOrWhiteSpace(generated.Value.Description))
+            if (generated is not null
+                && !string.IsNullOrWhiteSpace(generated.Value.Description)
+                && VietnameseTextGuard.IsVietnameseText(generated.Value.Description))
             {
                 var description = TrimToLength(generated.Value.Description, 320);
-                var shortTag = string.IsNullOrWhiteSpace(generated.Value.ShortTag)
-                    ? BuildFallbackTag(normalized.CategoryName)
-                    : TrimToLength(generated.Value.ShortTag, 40);
+                var shortTag = !string.IsNullOrWhiteSpace(generated.Value.ShortTag)
+                    && VietnameseTextGuard.IsVietnameseTag(generated.Value.ShortTag)
+                    ? TrimToLength(generated.Value.ShortTag, 40)
+                    : BuildFallbackTag(normalized.CategoryName);
                 return new DishDescriptionResponseDTO(description, shortTag, true, clock.GetUtcNow());
             }
         }
@@ -64,17 +68,33 @@ public sealed class AssistantToolsService(
             var generated = await modelClient.AnalyzeReportAsync(request, ct);
             if (generated is not null
                 && !string.IsNullOrWhiteSpace(generated.Value.Summary)
-                && generated.Value.Highlights.Count > 0)
+                && VietnameseTextGuard.IsVietnameseText(generated.Value.Summary))
             {
-                return new ReportInsightsResponseDTO(
-                    generated.Value.Summary.Trim(),
-                    string.IsNullOrWhiteSpace(generated.Value.PeakHoursSummary)
-                        ? BuildFallbackPeakSummary(request)
-                        : generated.Value.PeakHoursSummary.Trim(),
-                    generated.Value.Highlights.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Take(5).ToArray(),
-                    generated.Value.Recommendations.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Take(5).ToArray(),
-                    true,
-                    clock.GetUtcNow());
+                var highlights = generated.Value.Highlights
+                    .Where(item => !string.IsNullOrWhiteSpace(item) && VietnameseTextGuard.IsVietnameseText(item))
+                    .Select(item => item.Trim())
+                    .Take(5)
+                    .ToArray();
+                var recommendations = generated.Value.Recommendations
+                    .Where(item => !string.IsNullOrWhiteSpace(item) && VietnameseTextGuard.IsVietnameseText(item))
+                    .Select(item => item.Trim())
+                    .Take(5)
+                    .ToArray();
+                if (highlights.Length > 0)
+                {
+                    var fallback = recommendations.Length == 0 ? BuildFallbackReportInsights(request) : null;
+                    var peakSummary = !string.IsNullOrWhiteSpace(generated.Value.PeakHoursSummary)
+                        && VietnameseTextGuard.IsVietnameseText(generated.Value.PeakHoursSummary)
+                        ? generated.Value.PeakHoursSummary.Trim()
+                        : BuildFallbackPeakSummary(request);
+                    return new ReportInsightsResponseDTO(
+                        generated.Value.Summary.Trim(),
+                        peakSummary,
+                        highlights,
+                        recommendations.Length > 0 ? recommendations : fallback!.Recommendations,
+                        true,
+                        clock.GetUtcNow());
+                }
             }
         }
 

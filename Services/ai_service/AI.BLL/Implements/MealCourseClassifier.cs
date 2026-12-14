@@ -108,11 +108,7 @@ internal static class MealCourseClassifier
             .ToHashSet(StringComparer.Ordinal);
 
         var classified = eligible
-            .Select(item => new
-            {
-                Item = item,
-                Course = Classify(item.CategoryName, item.ItemName)
-            })
+            .Select(item => (Item: item, Course: Classify(item.CategoryName, item.ItemName)))
             .ToArray();
 
         var availableCourses = classified
@@ -132,35 +128,46 @@ internal static class MealCourseClassifier
             .Where(entry => entry.TotalQuantity > 0)
             .ToDictionary(entry => entry.ItemId, entry => entry.TotalQuantity);
 
-        var hasMissingDishes = classified.Any(entry => missingPriority.ContainsKey(entry.Course));
-        var pool = hasMissingDishes && classified.Count(entry => missingPriority.ContainsKey(entry.Course)) >= Math.Min(3, eligible.Count)
-            ? classified.Where(entry => missingPriority.ContainsKey(entry.Course) || entry.Course == Other).ToArray()
-            : classified;
+        var minimumPoolSize = Math.Min(3, eligible.Count);
+        var missingEntries = classified
+            .Where(entry => missingPriority.ContainsKey(entry.Course))
+            .ToArray();
+
+        var pool = missingEntries.Length >= minimumPoolSize
+            ? missingEntries
+            : BuildExpandedPool(classified, missingEntries, presentCourses, minimumPoolSize);
 
         var ranked = pool
             .OrderByDescending(entry => missingPriority.GetValueOrDefault(entry.Course, 0))
+            .ThenByDescending(entry => !presentCourses.Contains(entry.Course) ? 1 : 0)
             .ThenByDescending(entry => favoriteRank.GetValueOrDefault(entry.Item.ItemId, 0))
             .ThenByDescending(entry => popularRank.GetValueOrDefault(entry.Item.ItemId, 0))
             .ThenBy(entry => entry.Item.ItemId)
             .ToList();
 
-        // Interleave across distinct missing courses first so one category does not crowd out the rest.
+        // Round-robin interleave across distinct missing courses first so top candidates span complementary courses.
         var selected = new List<MenuItemDTO>();
         var usedIds = new HashSet<Guid>();
-        foreach (var course in missingCourses)
-        {
-            foreach (var entry in ranked.Where(value => value.Course == course).Take(3))
-            {
-                if (selected.Count >= maxCount)
-                {
-                    break;
-                }
+        var buckets = missingCourses
+            .Select(course => new Queue<MenuItemDTO>(ranked.Where(value => value.Course == course).Select(value => value.Item)))
+            .Where(queue => queue.Count > 0)
+            .ToList();
 
-                if (usedIds.Add(entry.Item.ItemId))
+        while (selected.Count < maxCount && buckets.Count > 0)
+        {
+            for (var index = 0; index < buckets.Count && selected.Count < maxCount; index++)
+            {
+                if (buckets[index].Count > 0)
                 {
-                    selected.Add(entry.Item);
+                    var item = buckets[index].Dequeue();
+                    if (usedIds.Add(item.ItemId))
+                    {
+                        selected.Add(item);
+                    }
                 }
             }
+
+            buckets.RemoveAll(queue => queue.Count == 0);
         }
 
         foreach (var entry in ranked)
@@ -177,6 +184,53 @@ internal static class MealCourseClassifier
         }
 
         return selected;
+    }
+
+    private static (MenuItemDTO Item, string Course)[] BuildExpandedPool(
+        (MenuItemDTO Item, string Course)[] classified,
+        (MenuItemDTO Item, string Course)[] missingEntries,
+        HashSet<string> presentCourses,
+        int minimumPoolSize)
+    {
+        var result = new List<(MenuItemDTO Item, string Course)>(missingEntries);
+        var used = missingEntries.Select(entry => entry.Item.ItemId).ToHashSet();
+
+        // If cart already has a drink, avoid adding more drinks while other dishes exist.
+        foreach (var entry in classified)
+        {
+            if (used.Contains(entry.Item.ItemId))
+            {
+                continue;
+            }
+
+            if (presentCourses.Contains(Drink) && entry.Course == Drink)
+            {
+                continue;
+            }
+
+            if (presentCourses.Contains(Dessert) && entry.Course == Dessert)
+            {
+                continue;
+            }
+
+            result.Add(entry);
+            used.Add(entry.Item.ItemId);
+        }
+
+        if (result.Count >= minimumPoolSize)
+        {
+            return result.ToArray();
+        }
+
+        foreach (var entry in classified)
+        {
+            if (used.Add(entry.Item.ItemId))
+            {
+                result.Add(entry);
+            }
+        }
+
+        return result.ToArray();
     }
 
     private static bool ContainsAny(string text, string[] keywords)

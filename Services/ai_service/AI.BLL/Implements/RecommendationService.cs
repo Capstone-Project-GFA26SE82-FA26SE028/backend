@@ -2,6 +2,7 @@ using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
 using AI.Common.Settings;
+using AI.Common.Text;
 using Microsoft.Extensions.Options;
 
 namespace AI.BLL.Implements;
@@ -53,13 +54,11 @@ public sealed class RecommendationService(
         }
 
         var eligible = source.Items.Where(item => AssistantRules.CanRecommend(item) && !excluded.Contains(item.ItemId)).ToArray();
-        var insights = settings.NaturalReply && popularMenu is not null
+        var insights = popularMenu is not null
             ? await popularMenu.GetMenuInsightsAsync(request.Guest, guest, 10, 30, ct)
             : new PopularMenuContextDTO([], [], guest.CustomerId.HasValue, guest.CustomerName);
 
-        var candidates = settings.NaturalReply
-            ? MealCourseClassifier.SelectComplementaryCandidates(eligible, cartContext, insights, settings.ModelCandidateCount)
-            : menu.Candidates(eligible, string.Join(" ", cartContext.Select(line => line.Category + " " + line.Name)));
+        var candidates = MealCourseClassifier.SelectComplementaryCandidates(eligible, cartContext, insights, settings.ModelCandidateCount);
 
         var limited = source.TotalCount > source.Items.Count || eligible.Length > candidates.Count;
         if (candidates.Count == 0)
@@ -94,7 +93,14 @@ public sealed class RecommendationService(
             if (item is not null && AssistantRules.CanRecommend(item) && !excluded.Contains(item.ItemId)
                 && selected.All(choice => choice.Item.ItemId != item.ItemId))
             {
-                selected.Add(new SuggestedItemDTO(item, suggestion.Reason.Trim()));
+                var reason = suggestion.Reason.Trim();
+                if (settings.NaturalReply
+                    && (!VietnameseTextGuard.IsVietnameseText(reason) || RecommendationReasons.Allowed.Contains(reason, StringComparer.Ordinal)))
+                {
+                    reason = BuildVietnameseCartReason(item, insights);
+                }
+
+                selected.Add(new SuggestedItemDTO(item, reason));
             }
         }
 
@@ -176,6 +182,29 @@ public sealed class RecommendationService(
     private static bool IsSafeNaturalReason(string? reason)
     {
         return !string.IsNullOrWhiteSpace(reason) && reason.Trim().Length <= 160;
+    }
+
+    private static string BuildVietnameseCartReason(MenuItemDTO item, PopularMenuContextDTO insights)
+    {
+        if (insights.CustomerFavorites.Any(entry => entry.ItemId == item.ItemId && entry.TotalQuantity > 0))
+        {
+            return "Món tủ bạn từng gọi nhiều, rất hợp để thêm vào đơn lần này.";
+        }
+
+        if (insights.RestaurantPopular.Any(entry => entry.ItemId == item.ItemId && entry.TotalQuantity > 0))
+        {
+            return "Món bán chạy của nhà hàng, kết hợp hài hòa với các món trong giỏ.";
+        }
+
+        var course = MealCourseClassifier.Classify(item.CategoryName, item.ItemName);
+        return course switch
+        {
+            MealCourseClassifier.Main => "Món chính đậm đà giúp bữa ăn thêm no tròn vị.",
+            MealCourseClassifier.Drink => "Đồ uống thanh mát rất hợp dùng kèm bữa ăn của bạn.",
+            MealCourseClassifier.Dessert => "Món tráng miệng nhẹ nhàng cân bằng vị sau bữa chính.",
+            MealCourseClassifier.Starter => "Món ăn kèm khai vị hợp gọi thêm để đa dạng hương vị.",
+            _ => RecommendationReasons.Allowed[0]
+        };
     }
 
     private static bool SameItems(IReadOnlyList<CartLineDTO> first, IReadOnlyList<CartLineDTO> second)

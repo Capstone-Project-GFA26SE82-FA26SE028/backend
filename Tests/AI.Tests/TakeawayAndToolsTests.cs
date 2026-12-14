@@ -3,6 +3,7 @@ using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
 using AI.Common.Settings;
+using AI.Common.Text;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -197,6 +198,60 @@ public sealed class TakeawayAndToolsTests
         Assert.True(reply.GeneratedByAi);
         Assert.Equal("Đông khách nhất vào 12:00 - 13:00 và 19:00 - 20:00.", reply.PeakHoursSummary);
         Assert.Single(reply.Recommendations);
+    }
+
+    [Fact]
+    public async Task GenerateDishDescription_EnglishModelOutput_FallsBackToVietnamese()
+    {
+        var service = new AssistantToolsService(TimeProvider.System, new FakeToolsModel
+        {
+            DescriptionResult = (
+                "Experience the bold richness of traditional Vietnamese coffee balanced with fresh pasteurized milk. Served over ice for a refreshing, authentic Saigon-style caffeine kick.",
+                "Classic Saigon Coffee")
+        });
+
+        var reply = await service.GenerateDishDescription(
+            new DishDescriptionRequestDTO("Cà phê sữa đá Sài Gòn", "Đồ uống & Trà hoa quả", ["Cà phê rang xay", "Sữa đặc"]),
+            CancellationToken.None);
+
+        Assert.False(reply.GeneratedByAi);
+        Assert.True(VietnameseTextGuard.IsVietnameseText(reply.Description));
+        Assert.True(VietnameseTextGuard.IsVietnameseTag(reply.ShortTag));
+        Assert.Contains("Cà phê sữa đá Sài Gòn", reply.Description);
+        Assert.DoesNotContain("Experience", reply.Description);
+    }
+
+    [Fact]
+    public async Task AnalyzeReport_EnglishModelOutput_FallsBackToVietnamese()
+    {
+        var service = new AssistantToolsService(TimeProvider.System, new FakeToolsModel
+        {
+            ReportResult = (
+                "Overall restaurant revenue was strong with steady customer orders throughout the day.",
+                "Peak hours occurred between 19:00 and 20:00 with highest order volume.",
+                ["Total sales reached 25 million VND from 120 paid orders."],
+                ["Increase kitchen staffing during peak evening hours."])
+        });
+
+        var request = new ReportInsightsRequestDTO(
+            Guid.NewGuid(),
+            "2026-12-01",
+            "2026-12-14",
+            25_000_000m,
+            120,
+            20_000_000m,
+            5_000_000m,
+            [new HourlyTrafficMetricDTO(19, "19:00 - 20:00", 51, 11_200_000m)],
+            [new TopDishMetricDTO("Phở bò tái lăn đặc biệt", 95, 6_175_000m, 3_500_000m)]);
+
+        var reply = await service.AnalyzeReport(request, CancellationToken.None);
+
+        Assert.False(reply.GeneratedByAi);
+        Assert.True(VietnameseTextGuard.IsVietnameseText(reply.Summary));
+        Assert.True(VietnameseTextGuard.IsVietnameseText(reply.PeakHoursSummary));
+        Assert.All(reply.Highlights, item => Assert.True(VietnameseTextGuard.IsVietnameseText(item)));
+        Assert.All(reply.Recommendations, item => Assert.True(VietnameseTextGuard.IsVietnameseText(item)));
+        Assert.DoesNotContain("Overall", reply.Summary);
     }
 
     private static AISettings TestSettings()
