@@ -8,6 +8,7 @@ using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
 using AI.Common.Settings;
+using AI.Common.Text;
 using Microsoft.Extensions.Options;
 
 namespace AI.API.Clients;
@@ -370,17 +371,35 @@ public sealed class GeminiModelClient(
             additionalProperties = false
         };
 
-        var instructions = "Write a concise appetizing Vietnamese restaurant menu description (2 sentences, under 260 chars) and a short highlight tag (2-4 words) based ONLY on the given dish name, category, and ingredients. Never invent ingredients or allergens. Return JSON only.";
+        var instructions = """
+            Bạn là chuyên viên viết nội dung thực đơn ẩm thực tiếng Việt cho nhà hàng DineLink.
+            BẮT BUỘC viết 100% bằng tiếng Việt có dấu tự nhiên, hấp dẫn; TUYỆT ĐỐI KHÔNG dùng tiếng Anh hay ngoại ngữ khác.
+            - `description`: 2 câu ngắn gọn dưới 260 ký tự, chỉ dựa trên tên món, danh mục và nguyên liệu phù hợp được cung cấp; không tự bịa nguyên liệu hay chất gây dị ứng.
+            - `shortTag`: 2-4 từ nổi bật bằng tiếng Việt có dấu.
+            Chỉ trả về JSON hợp lệ theo đúng schema.
+            """;
+
+        var vietnamesePayload = new
+        {
+            tenMon = request.ItemName,
+            danhMuc = request.CategoryName,
+            nguyenLieu = request.Ingredients,
+            ghiChu = request.Notes,
+            ngonNguBatBuoc = "Tiếng Việt có dấu 100%, tuyệt đối không dùng tiếng Anh"
+        };
 
         try
         {
-            var result = await Generate<DishDescriptionEnvelope>(instructions, request, schema, ct);
-            if (string.IsNullOrWhiteSpace(result.Description))
+            var result = await Generate<DishDescriptionEnvelope>(instructions, vietnamesePayload, schema, ct);
+            if (string.IsNullOrWhiteSpace(result.Description) || !VietnameseTextGuard.IsVietnameseText(result.Description))
             {
                 return null;
             }
 
-            return (result.Description.Trim(), result.ShortTag?.Trim() ?? string.Empty);
+            var shortTag = !string.IsNullOrWhiteSpace(result.ShortTag) && VietnameseTextGuard.IsVietnameseTag(result.ShortTag)
+                ? result.ShortTag.Trim()
+                : string.Empty;
+            return (result.Description.Trim(), shortTag);
         }
         catch (AIException ex)
         {
@@ -407,12 +426,24 @@ public sealed class GeminiModelClient(
             additionalProperties = false
         };
 
-        var instructions = "Analyze the verified restaurant sales, hourly peak-hour traffic, and top dishes JSON. Return concise Vietnamese executive summary, peakHoursSummary, 3-4 highlights, and 3 operational recommendations strictly grounded in the provided numbers. Return JSON only.";
+        var instructions = """
+            Bạn là Trợ lý phân tích kinh doanh nhà hàng DineLink.
+            Phân tích dữ liệu JSON đã xác thực về doanh thu, khung giờ cao điểm và món bán chạy.
+            BẮT BUỘC viết 100% bằng tiếng Việt có dấu rõ ràng, bám sát đúng số liệu cung cấp; TUYỆT ĐỐI KHÔNG dùng tiếng Anh hay ngoại ngữ khác.
+            Trả về `summary` (2 câu), `peakHoursSummary` (1 câu), `highlights` (3-4 ý) và `recommendations` (3 đề xuất vận hành).
+            Chỉ trả về JSON hợp lệ theo đúng schema.
+            """;
+
+        var vietnamesePayload = new
+        {
+            ngonNguBatBuoc = "Tiếng Việt có dấu 100%, tuyệt đối không dùng tiếng Anh",
+            duLieuBaoCao = request
+        };
 
         try
         {
-            var result = await Generate<ReportInsightsEnvelope>(instructions, request, schema, ct);
-            if (string.IsNullOrWhiteSpace(result.Summary))
+            var result = await Generate<ReportInsightsEnvelope>(instructions, vietnamesePayload, schema, ct);
+            if (string.IsNullOrWhiteSpace(result.Summary) || !VietnameseTextGuard.IsVietnameseText(result.Summary))
             {
                 return null;
             }

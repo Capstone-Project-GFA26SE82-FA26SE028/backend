@@ -67,10 +67,10 @@ public abstract class AssistantControllerBase(IOptions<AIClientSettings> setting
             };
             var message = status switch
             {
-                429 => "The assistant is busy. Please try again shortly.",
-                503 => "The assistant or a required service is not ready. Please try again or ask a staff member.",
+                429 => "Trợ lý AI đang bận. Bạn vui lòng thử lại sau ít phút.",
+                503 => "Trợ lý AI tạm thời chưa sẵn sàng. Bạn vui lòng thử lại sau hoặc hỏi nhân viên phục vụ.",
                 504 => "Trợ lý đang phản hồi chậm. Bạn vui lòng thử lại hoặc hỏi nhân viên phục vụ.",
-                502 => "The assistant could not produce a verified response.",
+                502 => "Trợ lý chưa thể tạo phản hồi phù hợp lúc này. Bạn vui lòng thử lại.",
                 _ => error.Status.Detail
             };
             return StatusCode(status, new ResponseDTO(message, status));

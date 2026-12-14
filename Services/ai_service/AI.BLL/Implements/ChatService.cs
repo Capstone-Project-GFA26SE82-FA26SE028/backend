@@ -3,6 +3,7 @@ using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
 using AI.Common.Settings;
+using AI.Common.Text;
 using Microsoft.Extensions.Options;
 
 namespace AI.BLL.Implements;
@@ -222,41 +223,73 @@ public sealed class ChatService(
         var source = await menu.Read(request.Guest, guest.RestaurantId, ct);
         if (request.ConversationContext is null)
         {
-            state = ChatConversation.FromHistory(request.History, source.Items);
-            language = detectedLanguage.Length > 0 ? detectedLanguage : state.Language;
-            state = state with { Language = language };
+            state = ChatConversation.FromNaturalHistory(request.History, source.Items);
         }
+        else if (state.PresentedItems.Count == 0 && request.History.Count > 0)
+        {
+            var lastPresented = ChatConversation.ExtractPresentedFromLastAssistant(request.History, source.Items);
+            if (lastPresented.Count > 0)
+            {
+                state = state with { PresentedItems = lastPresented };
+            }
+        }
+
+        // Luôn thống nhất giao tiếp bằng tiếng Việt đầy đủ ở chế độ trợ lý tự nhiên.
+        language = "vi";
+        state = state with { Language = language };
 
         var named = ChatConversation.NamedItems(question, source.Items);
         var (references, _) = ChatConversation.References(question, named, state.PresentedItems);
+        var wantsAlternative = ChatConversation.AsksForAlternatives(question)
+            && !(ChatConversation.Restores(question) && references.Count > 0);
+        var previouslyPresented = state.PresentedItems;
         state = ChatConversation.Update(state, question, references);
+        if (wantsAlternative)
+        {
+            var lastMentioned = ChatConversation.ExtractPresentedFromLastAssistant(request.History, source.Items);
+            var excluded = state.ExcludedItems
+                .Concat(previouslyPresented)
+                .Concat(lastMentioned)
+                .Concat(references)
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .TakeLast(24)
+                .ToArray();
+            state = state with { ExcludedItems = excluded };
+        }
+
+        var activeReferences = wantsAlternative ? Array.Empty<Guid>() : references;
+        if (wantsAlternative)
+        {
+            var remainingOrderable = source.Items
+                .Where(item => AssistantRules.CanRecommend(item) && !ChatConversation.IsExcluded(item, state))
+                .ToArray();
+            if (remainingOrderable.Length == 0)
+            {
+                var resetState = state with { ExcludedItems = [], PresentedItems = [] };
+                return Reply(
+                    "Mình đã gợi ý hết các món hiện có trong thực đơn rồi ạ. Bạn có muốn xem lại các món trước đó hoặc chọn theo nhóm món như khai vị, món chính hay đồ uống không?",
+                    [],
+                    source.TotalCount > source.Items.Count,
+                    resetState,
+                    guest);
+            }
+        }
 
         var insights = popularMenu is null
             ? new PopularMenuContextDTO([], [], guest.CustomerId.HasValue, guest.CustomerName)
             : await popularMenu.GetMenuInsightsAsync(request.Guest, guest, 10, 30, ct);
 
-        var candidates = await NaturalCandidates(request, guest, source.Items, state, references, insights, ct);
+        var candidates = await NaturalCandidates(request, guest, source.Items, state, activeReferences, insights, wantsAlternative, ct);
         var keyed = AssistantRules.Keyed(candidates);
-        var modelRequest = NaturalModelRequest(request, state, keyed, references, source.Items, insights);
+        var modelRequest = NaturalModelRequest(request, state, keyed, activeReferences, source.Items, insights, wantsAlternative);
         var plan = await model.ChatAsync(modelRequest, ct);
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
 
-        var neutralLanguage = ChatConversation.IsLanguageNeutral(request.Message);
-        if (detectedLanguage.Length == 0 && !neutralLanguage && plan.Language is "vi" or "en")
-        {
-            language = plan.Language;
-        }
-
-        state = state with { Language = language };
-        if (plan.RememberFoodRestriction && !ChatConversation.ClearsDiet(question))
+        state = state with { Language = "vi" };
+        if (plan.RememberFoodRestriction && !ChatConversation.ClearsDiet(question) && ChatConversation.AsksFoodFacts(question))
         {
             state = state with { HasDietaryRestriction = true };
-        }
-
-        if (state.Preference == "none" && plan.Preference is "warm" or "cool" or "light"
-            && ChatConversation.RequestedPreference(question) is null)
-        {
-            state = state with { Preference = plan.Preference };
         }
 
         if (plan.MaximumPrice is decimal maximum && maximum >= 0 && state.MaximumPrice is null && question.Any(char.IsDigit))
@@ -265,13 +298,23 @@ public sealed class ChatService(
         }
 
         var limited = source.TotalCount > candidates.Count;
-        var selectedIds = CollectNaturalItemIds(plan, keyed, options.Value.MaximumSuggestions);
-        var selected = await ReadNaturalSelectedAsync(request, guest, selectedIds, ct);
+        var selectedIds = CollectNaturalItemIds(plan, keyed, state, wantsAlternative, activeReferences, options.Value.MaximumSuggestions);
+        var selected = await ReadNaturalSelectedAsync(request, guest, selectedIds, state, wantsAlternative, ct);
+        if (wantsAlternative && selected.Count == 0)
+        {
+            var fallbackIds = SelectFreshAlternativeIds(candidates, state, options.Value.MaximumSuggestions);
+            selected = await ReadNaturalSelectedAsync(request, guest, fallbackIds, state, true, ct);
+        }
 
         var cleanedReply = CleanNaturalReply(plan.Reply);
-        var answer = !string.IsNullOrWhiteSpace(cleanedReply)
-            ? cleanedReply
-            : Answer(selected, language, state, plan.Intent == "recommendation", plan.NeedsFoodVerification, limited);
+        var needsFallbackReply = string.IsNullOrWhiteSpace(cleanedReply)
+            || !VietnameseTextGuard.IsVietnameseText(cleanedReply)
+            || (wantsAlternative && MentionsAnyDishName(cleanedReply, modelRequest.ExcludedDishNames))
+            || (wantsAlternative && selected.Count > 0 && !MentionsAnySelectedDish(cleanedReply, selected));
+
+        var answer = needsFallbackReply
+            ? BuildNaturalVietnameseReply(selected, wantsAlternative, limited)
+            : cleanedReply;
 
         return Reply(answer, selected, limited, state, guest);
     }
@@ -307,14 +350,16 @@ public sealed class ChatService(
         ChatContextDTO state,
         IReadOnlyList<Guid> references,
         PopularMenuContextDTO insights,
+        bool wantsAlternative,
         CancellationToken ct)
     {
         var menuById = items.ToDictionary(item => item.ItemId);
+        var referenceSet = references.ToHashSet();
         var prioritized = new List<MenuItemDTO>();
         var priorityIds = references
             .Concat(insights.CustomerFavorites.Select(entry => entry.ItemId))
             .Concat(insights.RestaurantPopular.Select(entry => entry.ItemId))
-            .Concat(state.PresentedItems)
+            .Concat(wantsAlternative ? Array.Empty<Guid>() : state.PresentedItems)
             .Distinct();
 
         foreach (var id in priorityIds)
@@ -326,21 +371,87 @@ public sealed class ChatService(
 
             var item = menuById.GetValueOrDefault(id)
                 ?? await menu.Refresh(request.Guest, guest.RestaurantId, id, ct);
-            if (item is not null)
+            if (item is null)
             {
-                prioritized.Add(item);
+                continue;
             }
+
+            if (!referenceSet.Contains(item.ItemId) && ChatConversation.IsExcluded(item, state))
+            {
+                continue;
+            }
+
+            if (wantsAlternative && !AssistantRules.CanRecommend(item))
+            {
+                continue;
+            }
+
+            prioritized.Add(item);
         }
 
         var ranking = menu.Candidates(items, request.Message);
-        var eligible = ranking.Where(item => !ChatConversation.IsExcluded(item, state)
-            && ChatConversation.MatchesPreference(item, state));
-        return prioritized
+        var nonExcluded = ranking
+            .Where(item => referenceSet.Contains(item.ItemId) || !ChatConversation.IsExcluded(item, state))
+            .ToArray();
+        var eligible = nonExcluded
+            .Where(item => (!wantsAlternative || AssistantRules.CanRecommend(item))
+                && ChatConversation.MatchesPreference(item, state))
+            .ToArray();
+
+        if (wantsAlternative)
+        {
+            var freshPool = prioritized
+                .Concat(eligible)
+                .Concat(nonExcluded.Where(AssistantRules.CanRecommend))
+                .DistinctBy(item => item.ItemId)
+                .ToArray();
+            return DiversifyByCourse(freshPool, options.Value.ModelCandidateCount);
+        }
+
+        var combined = prioritized
             .Concat(eligible)
-            .Concat(ranking)
+            .Concat(nonExcluded)
             .DistinctBy(item => item.ItemId)
             .Take(options.Value.ModelCandidateCount)
             .ToArray();
+
+        if (combined.Length > 0)
+        {
+            return combined;
+        }
+
+        return ranking
+            .DistinctBy(item => item.ItemId)
+            .Take(options.Value.ModelCandidateCount)
+            .ToArray();
+    }
+
+    private static IReadOnlyList<MenuItemDTO> DiversifyByCourse(IReadOnlyList<MenuItemDTO> items, int maxCount)
+    {
+        if (items.Count <= maxCount)
+        {
+            return items;
+        }
+
+        var buckets = items
+            .GroupBy(item => MealCourseClassifier.Classify(item.CategoryName, item.ItemName), StringComparer.Ordinal)
+            .Select(group => new Queue<MenuItemDTO>(group))
+            .ToList();
+        var selected = new List<MenuItemDTO>();
+        while (selected.Count < maxCount && buckets.Count > 0)
+        {
+            for (var index = 0; index < buckets.Count && selected.Count < maxCount; index++)
+            {
+                if (buckets[index].Count > 0)
+                {
+                    selected.Add(buckets[index].Dequeue());
+                }
+            }
+
+            buckets.RemoveAll(queue => queue.Count == 0);
+        }
+
+        return selected;
     }
 
     private ChatModelRequestDTO NaturalModelRequest(
@@ -349,18 +460,27 @@ public sealed class ChatService(
         IReadOnlyDictionary<string, MenuItemDTO> keyed,
         IReadOnlyList<Guid> references,
         IReadOnlyList<MenuItemDTO> allItems,
-        PopularMenuContextDTO insights)
+        PopularMenuContextDTO insights,
+        bool wantsAlternative)
     {
         var keysById = keyed.ToDictionary(entry => entry.Value.ItemId, entry => entry.Key);
         var popularityById = insights.RestaurantPopular.ToDictionary(entry => entry.ItemId);
         var favoriteById = insights.CustomerFavorites.ToDictionary(entry => entry.ItemId);
+        var itemById = allItems.ToDictionary(item => item.ItemId);
+
         var topOrderableIds = insights.RestaurantPopular
-            .Where(entry => entry.TotalQuantity > 0 && allItems.Any(item => item.ItemId == entry.ItemId && item.CanOrder))
+            .Where(entry => entry.TotalQuantity > 0
+                && itemById.TryGetValue(entry.ItemId, out var item)
+                && item.CanOrder
+                && !ChatConversation.IsExcluded(item, state))
             .Take(3)
             .Select(entry => entry.ItemId)
             .ToHashSet();
         var topFavoriteIds = insights.CustomerFavorites
-            .Where(entry => entry.TotalQuantity > 0 && allItems.Any(item => item.ItemId == entry.ItemId && item.CanOrder))
+            .Where(entry => entry.TotalQuantity > 0
+                && itemById.TryGetValue(entry.ItemId, out var item)
+                && item.CanOrder
+                && !ChatConversation.IsExcluded(item, state))
             .Take(3)
             .Select(entry => entry.ItemId)
             .ToHashSet();
@@ -387,9 +507,10 @@ public sealed class ChatService(
             };
         }).ToArray();
 
-        var itemById = allItems.ToDictionary(item => item.ItemId);
         var topOrderedSummary = insights.RestaurantPopular
-            .Where(entry => entry.TotalQuantity > 0 && itemById.ContainsKey(entry.ItemId))
+            .Where(entry => entry.TotalQuantity > 0
+                && itemById.TryGetValue(entry.ItemId, out var item)
+                && !ChatConversation.IsExcluded(item, state))
             .Take(5)
             .Select(entry =>
             {
@@ -399,13 +520,22 @@ public sealed class ChatService(
             .ToArray();
 
         var customerFavoriteSummary = insights.CustomerFavorites
-            .Where(entry => entry.TotalQuantity > 0 && itemById.ContainsKey(entry.ItemId))
+            .Where(entry => entry.TotalQuantity > 0
+                && itemById.TryGetValue(entry.ItemId, out var item)
+                && !ChatConversation.IsExcluded(item, state))
             .Take(5)
             .Select(entry =>
             {
                 var item = itemById[entry.ItemId];
                 return $"{item.ItemName} ({item.CategoryName}, khách đã đặt {entry.TotalQuantity} phần trong {entry.OrderCount} đơn trước)";
             })
+            .ToArray();
+
+        var excludedDishNames = state.ExcludedItems
+            .Where(itemById.ContainsKey)
+            .Select(id => itemById[id].ItemName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
             .ToArray();
 
         var categories = allItems
@@ -425,10 +555,12 @@ public sealed class ChatService(
             PreviousItems = state.PresentedItems.Select(id => keysById.GetValueOrDefault(id)).ToArray(),
             ReferencedItems = references.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
             ExcludedItems = state.ExcludedItems.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
+            ExcludedDishNames = excludedDishNames,
             ExcludedTerms = state.ExcludedTerms,
+            WantsAlternativeDishes = wantsAlternative,
             RequiresLightMeal = state.RequiresLightMeal,
             Preference = state.Preference,
-            DefaultLanguage = state.Language,
+            DefaultLanguage = "vi",
             MaximumPrice = state.MaximumPrice,
             MealPeriod = ResolveMealPeriod(clock.GetUtcNow()),
             TopOrderedSummary = topOrderedSummary,
@@ -455,8 +587,12 @@ public sealed class ChatService(
     private static IReadOnlyList<Guid> CollectNaturalItemIds(
         ChatPlanDTO plan,
         IReadOnlyDictionary<string, MenuItemDTO> keyed,
+        ChatContextDTO state,
+        bool wantsAlternative,
+        IReadOnlyList<Guid> activeReferences,
         int maximumSuggestions)
     {
+        var referenceSet = activeReferences.ToHashSet();
         var ids = new List<Guid>();
         if (plan.RecommendationKeys is not null)
         {
@@ -465,6 +601,7 @@ public sealed class ChatService(
                 if (!string.IsNullOrWhiteSpace(key)
                     && keyed.TryGetValue(key, out var item)
                     && AssistantRules.CanRecommend(item)
+                    && (referenceSet.Contains(item.ItemId) || !ChatConversation.IsExcluded(item, state))
                     && !ids.Contains(item.ItemId))
                 {
                     ids.Add(item.ItemId);
@@ -472,12 +609,13 @@ public sealed class ChatService(
             }
         }
 
-        if (plan.InformationKeys is not null)
+        if (!wantsAlternative && plan.InformationKeys is not null)
         {
             foreach (var key in plan.InformationKeys)
             {
                 if (!string.IsNullOrWhiteSpace(key)
                     && keyed.TryGetValue(key, out var item)
+                    && (referenceSet.Contains(item.ItemId) || !ChatConversation.IsExcluded(item, state))
                     && !ids.Contains(item.ItemId))
                 {
                     ids.Add(item.ItemId);
@@ -488,21 +626,42 @@ public sealed class ChatService(
         return ids.Take(maximumSuggestions).ToArray();
     }
 
+    private static IReadOnlyList<Guid> SelectFreshAlternativeIds(
+        IReadOnlyList<MenuItemDTO> candidates,
+        ChatContextDTO state,
+        int maximumSuggestions)
+    {
+        var eligible = candidates
+            .Where(item => AssistantRules.CanRecommend(item) && !ChatConversation.IsExcluded(item, state))
+            .ToArray();
+        return DiversifyByCourse(eligible, Math.Min(3, maximumSuggestions))
+            .Select(item => item.ItemId)
+            .ToArray();
+    }
+
     private async Task<List<MenuItemDTO>> ReadNaturalSelectedAsync(
         ChatRequestDTO request,
         VerifiedGuest guest,
         IReadOnlyList<Guid> ids,
+        ChatContextDTO state,
+        bool enforceOrderableNonExcluded,
         CancellationToken ct)
     {
         var selected = new List<MenuItemDTO>();
         foreach (var id in ids)
         {
             var item = await menu.Refresh(request.Guest, guest.RestaurantId, id, ct);
-            if (item is not null)
+            if (item is null)
             {
-                selected.Add(item);
+                continue;
             }
 
+            if (enforceOrderableNonExcluded && (!AssistantRules.CanRecommend(item) || ChatConversation.IsExcluded(item, state)))
+            {
+                continue;
+            }
+
+            selected.Add(item);
             if (selected.Count == options.Value.MaximumSuggestions)
             {
                 break;
@@ -510,6 +669,97 @@ public sealed class ChatService(
         }
 
         return selected;
+    }
+
+    private static bool MentionsAnyDishName(string reply, IReadOnlyList<string> dishNames)
+    {
+        if (string.IsNullOrWhiteSpace(reply) || dishNames.Count == 0)
+        {
+            return false;
+        }
+
+        var foldedReply = ChatConversation.Fold(reply);
+        foreach (var name in dishNames)
+        {
+            var foldedName = ChatConversation.Fold(name);
+            if (foldedName.Length >= 4 && foldedReply.Contains(foldedName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var baseName = ChatConversation.StripParentheticalSuffix(name);
+            if (baseName.Length > 0)
+            {
+                var foldedBase = ChatConversation.Fold(baseName);
+                if (foldedBase.Length >= 6
+                    && foldedBase.Contains(' ', StringComparison.Ordinal)
+                    && foldedReply.Contains(foldedBase, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MentionsAnySelectedDish(string reply, IReadOnlyList<MenuItemDTO> selected)
+    {
+        var foldedReply = ChatConversation.Fold(reply);
+        foreach (var item in selected)
+        {
+            var foldedName = ChatConversation.Fold(item.ItemName);
+            if (foldedName.Length > 0 && foldedReply.Contains(foldedName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var baseName = ChatConversation.StripParentheticalSuffix(item.ItemName);
+            if (baseName.Length > 0)
+            {
+                var foldedBase = ChatConversation.Fold(baseName);
+                if (foldedBase.Length >= 6
+                    && foldedBase.Contains(' ', StringComparison.Ordinal)
+                    && foldedReply.Contains(foldedBase, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string BuildNaturalVietnameseReply(IReadOnlyList<MenuItemDTO> selected, bool wantsAlternative, bool limited)
+    {
+        if (selected.Count == 0)
+        {
+            return "Mình có thể hỗ trợ bạn chọn món ăn, đồ uống, xem giá hoặc kiểm tra món còn phục vụ trong thực đơn nhà hàng. Bạn đang muốn tìm nhóm món nào ạ?";
+        }
+
+        var formatted = selected.Select(item =>
+        {
+            var name = ChatText.ItemLabel(item.ItemName);
+            return item.Price.HasValue ? $"{name} ({ChatText.Money(item.Price.Value, "vi")})" : name;
+        }).ToArray();
+
+        var listText = formatted.Length switch
+        {
+            1 => formatted[0],
+            2 => $"{formatted[0]} và {formatted[1]}",
+            _ => $"{string.Join(", ", formatted[..^1])} và {formatted[^1]}"
+        };
+
+        var reply = wantsAlternative
+            ? $"Mình đổi sang lựa chọn khác cho bạn nhé: {listText}. Bạn muốn thử món nào trong các món này hoặc muốn mình lọc thêm theo nhóm món ạ?"
+            : $"Bạn có thể tham khảo {listText}. Bạn muốn xem thêm chi tiết món nào hay cần mình gợi ý theo tầm giá không ạ?";
+
+        if (limited)
+        {
+            reply += " (Danh sách gợi ý được chọn từ phần thực đơn đang mở phục vụ.)";
+        }
+
+        return reply;
     }
 
     private void Validate(ChatRequestDTO request)
