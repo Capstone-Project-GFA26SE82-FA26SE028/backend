@@ -10,6 +10,8 @@ public interface ITableService
 
     Task<TableDto> GetById(Guid id, CancellationToken ct);
 
+    Task<IReadOnlyDictionary<Guid, string>> GetDisplayCodes(Guid? restaurantId, Guid[] ids, CancellationToken ct);
+
     Task<TableDto> Create(TableWriteDto body, CancellationToken ct);
 
     Task<TableDto> Update(Guid id, TableWriteDto body, CancellationToken ct);

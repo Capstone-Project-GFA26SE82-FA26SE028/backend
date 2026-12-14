@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Catalog;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
@@ -15,19 +16,30 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class OptionController(
     OptionGrpc.OptionGrpcClient client,
-    IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
+    IOptions<CatalogClientSettings> settings,
+    IMenuRealtimePublisher? menuRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CatalogControllerBase(settings)
 {
     [HttpPost]
     public Task<IActionResult> Create(CreateOptionDTO body, CancellationToken cancellationToken)
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.CreateAsync(new CreateOptionRequest
+            var reply = await client.CreateAsync(new CreateOptionRequest
             {
                 OptionGroupId = body.OptionGroupId.ToString(),
                 OptionName = body.OptionName ?? string.Empty,
                 ExtraPrice = body.ExtraPrice?.ToString(CultureInfo.InvariantCulture) ?? string.Empty
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                var optionId = Guid.TryParse(reply.Result?.OptionId, out var parsed) ? parsed : (Guid?)null;
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "option_updated", cancellationToken,
+                    optionId: optionId, optionGroupId: body.OptionGroupId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -87,12 +99,19 @@ public sealed class OptionController(
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.UpdateAsync(new UpdateOptionRequest
+            var reply = await client.UpdateAsync(new UpdateOptionRequest
             {
                 OptionId = id.ToString(),
                 OptionName = body.OptionName ?? string.Empty,
                 ExtraPrice = body.ExtraPrice?.ToString(CultureInfo.InvariantCulture) ?? string.Empty
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "option_updated", cancellationToken, optionId: id);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -101,10 +120,17 @@ public sealed class OptionController(
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.DeleteAsync(new OptionIdRequest
+            var reply = await client.DeleteAsync(new OptionIdRequest
             {
                 OptionId = id.ToString()
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "option_updated", cancellationToken, optionId: id);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -113,11 +139,19 @@ public sealed class OptionController(
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.SetStatusAsync(new SetOptionStatusRequest
+            var reply = await client.SetStatusAsync(new SetOptionStatusRequest
             {
                 OptionId = id.ToString(),
                 Availability = body.Availability ?? string.Empty
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "option_availability", cancellationToken,
+                    optionId: id, availability: reply.Result?.Availability ?? body.Availability);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 

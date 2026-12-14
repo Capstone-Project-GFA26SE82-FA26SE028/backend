@@ -17,7 +17,8 @@ public sealed partial class GatewayFlowTests
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "QR");
         var table = await CreateTable(area.AreaId);
-        var first = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var first = await CreateQr(restaurant.RestaurantId, table.TableId, keepManagerAssignment: true);
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
         Assert.Equal("T1", first.Qr.TableCode);
         Assert.Contains("#qr=" + first.Token + "&table=T1", first.MenuUrl);
         Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, first.Png.Take(8).ToArray());
@@ -56,7 +57,7 @@ public sealed partial class GatewayFlowTests
         Assert.Equal(table.TableId, resolved.TableId);
         Assert.Equal(table.TableCode, resolved.TableCode);
 
-        _http.DefaultRequestHeaders.Authorization = new("Bearer", "admin");
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
         var next = await Read<QrCreatedDto>(await _http.PostAsJsonAsync($"/api/qr/tables/{table.TableId}/regenerate",
             new RegenerateQrDto
             {
@@ -87,6 +88,8 @@ public sealed partial class GatewayFlowTests
 
     [Theory]
     [InlineData(null, HttpStatusCode.Unauthorized)]
+    [InlineData("admin", HttpStatusCode.Forbidden)]
+    [InlineData("restaurant-admin", HttpStatusCode.Forbidden)]
     [InlineData("waiter", HttpStatusCode.Forbidden)]
     [InlineData("revoked", HttpStatusCode.Unauthorized)]
     public async Task QrManagementRequiresAdmin(string? token, HttpStatusCode expected)
@@ -111,13 +114,14 @@ public sealed partial class GatewayFlowTests
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "QR");
         var table = await CreateTable(area.AreaId);
-        var issued = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var issued = await CreateQr(restaurant.RestaurantId, table.TableId, keepManagerAssignment: true);
         var path = disableArea ? $"/api/areas/{area.AreaId}/status" : $"/api/tables/{table.TableId}/status";
         Assert.Equal(HttpStatusCode.OK, (await _http.PatchAsJsonAsync(path, new StatusDto
         {
             IsActive = false,
             Version = table.Version
         })).StatusCode);
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
         Assert.Equal(HttpStatusCode.Conflict, (await _http.PostAsJsonAsync($"/api/qr/tables/{table.TableId}/regenerate",
             new RegenerateQrDto
             {
@@ -135,7 +139,8 @@ public sealed partial class GatewayFlowTests
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "QR");
         var table = await CreateTable(area.AreaId);
-        var issued = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var issued = await CreateQr(restaurant.RestaurantId, table.TableId, keepManagerAssignment: true);
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
         using (var scope = _restaurant.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
@@ -162,7 +167,8 @@ public sealed partial class GatewayFlowTests
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "QR");
         var table = await CreateTable(area.AreaId);
-        var issued = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var issued = await CreateQr(restaurant.RestaurantId, table.TableId, keepManagerAssignment: true);
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
         _qrImages.Images.Remove(issued.Qr.ImageUrl!);
         var page = await Read<PageResult<QrDto>>(await _http.GetAsync("/api/qr"));
         Assert.Equal(issued.Qr.ImageUrl, Assert.Single(page.Items).ImageUrl);
@@ -179,7 +185,8 @@ public sealed partial class GatewayFlowTests
         var restaurant = await CreateRestaurant();
         var area = await CreateArea(restaurant.RestaurantId, "QR");
         var table = await CreateTable(area.AreaId);
-        var issued = await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{table.TableId}", null), HttpStatusCode.Created);
+        var issued = await CreateQr(restaurant.RestaurantId, table.TableId, keepManagerAssignment: true);
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
         _qrImages.FailUpload = true;
         try
         {
@@ -208,6 +215,19 @@ public sealed partial class GatewayFlowTests
     {
         var orphanId = Guid.NewGuid();
         await _qrImages.SaveAsync(orphanId, [1, 2, 3], CancellationToken.None);
+        var restaurant = await CreateRestaurant();
+        using (var staffScope = _restaurant.Services.CreateScope())
+        {
+            var db = staffScope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+            db.RestaurantStaffs.Add(new RestaurantStaff
+            {
+                RestaurantId = restaurant.RestaurantId,
+                UserIdRef = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+                IsActive = true
+            });
+            await db.SaveChangesAsync();
+        }
+        _http.DefaultRequestHeaders.Authorization = new("Bearer", "manager");
         Assert.Equal(HttpStatusCode.NotFound, (await _http.GetAsync($"/api/qr/{orphanId}/image")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _http.PostAsync($"/api/qr/tables/{Guid.NewGuid()}", null)).StatusCode);
         foreach (var token in new[] { "", "not-a-qr", new string('A', 64) })

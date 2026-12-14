@@ -2,29 +2,57 @@ using System.Globalization;
 using ApiGateway.DTOs.Restaurant;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
+using Grpc.Core;
+using Shared.Common.DTOs;
 
 namespace ApiGateway.Controllers.RestaurantManagement;
 
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/guest-access")]
-public sealed class GuestAccessController(GuestAccessGrpc.GuestAccessGrpcClient client) : ManagementControllerBase
+public sealed class GuestAccessController(
+    GuestAccessGrpc.GuestAccessGrpcClient client) : ManagementControllerBase
 {
     [HttpPost("join")]
     public Task<IActionResult> Join(Guid sessionId, JoinTableSessionDto body, CancellationToken ct)
     {
         return Execute(async () =>
         {
-            var reply = await client.JoinAsync(new GuestJoinRequest
+            GuestAccessReply reply;
+            try
             {
-                TableSessionId = sessionId.ToString(),
-                PhoneOrCode = body.PhoneOrCode ?? ""
-            }, Options(ct));
+                reply = await client.JoinAsync(new GuestJoinRequest
+                {
+                    TableSessionId = sessionId.ToString(),
+                    PhoneOrCode = body.PhoneOrCode?.Trim() ?? string.Empty
+                }, Options(ct));
+            }
+            catch (RpcException error) when (!ct.IsCancellationRequested
+                && error.Trailers.GetValue("management-error-code") is string code && code.StartsWith("Loyalty", StringComparison.Ordinal))
+            {
+                var status = error.StatusCode switch
+                {
+                    Grpc.Core.StatusCode.InvalidArgument => 400,
+                    Grpc.Core.StatusCode.PermissionDenied => 403,
+                    Grpc.Core.StatusCode.NotFound => 404,
+                    Grpc.Core.StatusCode.AlreadyExists or Grpc.Core.StatusCode.FailedPrecondition => 409,
+                    _ => 503
+                };
+                return StatusCode(status, new ResponseDTO(error.Status.Detail, status, result: new
+                {
+                    TableSessionId = sessionId,
+                    LoyaltyLinkStatus = status == 409 ? "Conflict" : "Failed",
+                    Code = code,
+                    Retryable = status == 503
+                }));
+            }
+
             var result = Map(reply);
+            var isHttps = Request.IsHttps;
             Response.Cookies.Append(CookieName(sessionId), reply.Token, new CookieOptions
             {
                 HttpOnly = true,
-                Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Lax,
+                Secure = isHttps,
+                SameSite = isHttps ? SameSiteMode.None : SameSiteMode.Lax,
                 Path = "/api",
                 Expires = new DateTimeOffset(result.ExpiresAt)
             });
@@ -56,7 +84,13 @@ public sealed class GuestAccessController(GuestAccessGrpc.GuestAccessGrpcClient 
         return new GuestAccessDto
         {
             TableSessionId = Guid.Parse(reply.TableSessionId),
-            ExpiresAt = DateTime.Parse(reply.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+            ExpiresAt = DateTime.Parse(reply.ExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            CustomerId = reply.HasCustomerId && Guid.TryParse(reply.CustomerId, out var customerId) ? customerId : null,
+            CustomerName = reply.HasCustomerName ? reply.CustomerName : null,
+            AvailablePoints = reply.HasAvailablePoints ? reply.AvailablePoints : null,
+            LoyaltyTierName = reply.HasLoyaltyTierName ? reply.LoyaltyTierName : null,
+            LoyaltyLinkStatus = string.IsNullOrEmpty(reply.LoyaltyLinkStatus)
+                ? reply.HasCustomerId ? "Linked" : "NotRequested" : reply.LoyaltyLinkStatus
         };
     }
 }

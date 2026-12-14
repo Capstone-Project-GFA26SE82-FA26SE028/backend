@@ -55,6 +55,11 @@ internal static class OrderingMapping
             UnitPrice = value.UnitPrice.ToString(CultureInfo.InvariantCulture)
         };
         result.Options.AddRange(value.Options.Select(Map));
+        if (value.ImageUrl is not null)
+        {
+            result.ImageUrl = value.ImageUrl;
+        }
+
         if (value.KitchenStationId.HasValue)
         {
             result.KitchenStationId = value.KitchenStationId.Value.ToString();
@@ -101,8 +106,9 @@ internal static class OrderingMapping
     {
         var result = new CartInfo
         {
+            RestaurantId = value.RestaurantId?.ToString() ?? string.Empty,
             CartId = value.CartId.ToString(),
-            TableSessionId = value.TableSessionId.ToString(),
+            TableSessionId = value.TableSessionId.ToString() ?? string.Empty,
             ExpiresAt = value.ExpiresAt.ToString("O", CultureInfo.InvariantCulture),
             Version = value.Version
         };
@@ -119,6 +125,8 @@ internal static class OrderingMapping
             ItemId = value.ItemId.ToString(),
             NameSnapshot = value.NameSnapshot,
             Quantity = value.Quantity,
+            CancelledQuantity = value.CancelledQuantity,
+            RemainingQuantity = value.RemainingQuantity,
             UnitPriceSnapshot = value.UnitPriceSnapshot.ToString(CultureInfo.InvariantCulture),
             LineTotal = value.LineTotal.ToString(CultureInfo.InvariantCulture),
             Status = value.Status
@@ -143,14 +151,53 @@ internal static class OrderingMapping
         {
             OrderId = value.OrderId.ToString(),
             OrderNumber = value.OrderNumber,
-            TableSessionId = value.TableSessionId.ToString(),
+            PickupName = value.PickupName ?? string.Empty,
+            PickupPhone = value.PickupPhone ?? string.Empty,
+            PickupCode = value.PickupCode ?? string.Empty,
+            PaymentStatus = value.PaymentStatus ?? string.Empty,
+            CheckoutUrl = value.CheckoutUrl ?? string.Empty,
+            CancellationReason = value.CancellationReason ?? string.Empty,
+            RefundReference = value.RefundReference ?? string.Empty,
+            RefundEvidence = value.RefundEvidence ?? string.Empty,
+            ReadyForPickupAt = value.ReadyForPickupAt?.ToString("O") ?? string.Empty,
+            RefundedAt = value.RefundedAt?.ToString("O") ?? string.Empty,
+            CancellationRequested = value.CancellationRequested,
+            RestaurantId = value.RestaurantId?.ToString() ?? string.Empty,
+            TableSessionId = value.TableSessionId.ToString() ?? string.Empty,
             Source = value.Source,
             Status = value.Status,
             Version = value.Version,
             CreatedAt = value.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
             TotalAmount = value.TotalAmount.ToString(CultureInfo.InvariantCulture),
-            Channel = value.Channel
+            Channel = value.Channel,
+            FulfillmentType = string.IsNullOrEmpty(value.FulfillmentType) ? "Pickup" : value.FulfillmentType,
+            DeliveryFee = value.DeliveryFee.ToString(CultureInfo.InvariantCulture)
         };
+        if (value.DeliveryAddress is not null)
+        {
+            result.DeliveryAddress = value.DeliveryAddress;
+        }
+
+        if (value.DeliveryLatitude.HasValue)
+        {
+            result.DeliveryLatitude = value.DeliveryLatitude.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (value.DeliveryLongitude.HasValue)
+        {
+            result.DeliveryLongitude = value.DeliveryLongitude.Value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (value.DeliveryNote is not null)
+        {
+            result.DeliveryNote = value.DeliveryNote;
+        }
+
+        if (value.Delivery is not null)
+        {
+            result.Delivery = MapDelivery(value.Delivery);
+        }
+
         if (value.CreatedBy.HasValue)
         {
             result.CreatedBy = value.CreatedBy.Value.ToString();
@@ -166,7 +213,13 @@ internal static class OrderingMapping
             result.ConfirmedAt = value.ConfirmedAt.Value.ToString("O", CultureInfo.InvariantCulture);
         }
 
+        if (value.CustomerUserId.HasValue)
+        {
+            result.CustomerUserId = value.CustomerUserId.Value.ToString();
+        }
+
         result.Items.AddRange(value.Items.Select(Map));
+        result.KitchenStationIds.AddRange(value.KitchenStationIds.Select(id => id.ToString()));
         return result;
     }
 
@@ -199,6 +252,7 @@ internal static class OrderingMapping
     {
         var result = new KitchenTaskInfo
         {
+            Channel = value.Channel,
             KitchenTaskId = value.KitchenTaskId.ToString(),
             KitchenStationId = value.KitchenStationId.ToString(),
             KitchenStationCode = value.KitchenStationCode,
@@ -206,7 +260,7 @@ internal static class OrderingMapping
             OrderItemId = value.OrderItemId.ToString(),
             OrderId = value.OrderId.ToString(),
             OrderNumber = value.OrderNumber,
-            TableSessionId = value.TableSessionId.ToString(),
+            TableSessionId = value.TableSessionId.ToString() ?? string.Empty,
             ItemId = value.ItemId.ToString(),
             NameSnapshot = value.NameSnapshot,
             Quantity = value.Quantity,
@@ -252,6 +306,16 @@ internal static class OrderingMapping
             result.DueAt = value.DueAt.Value.ToString("O", CultureInfo.InvariantCulture);
         }
 
+        if (value.CustomerUserId.HasValue)
+        {
+            result.CustomerUserId = value.CustomerUserId.Value.ToString();
+        }
+
+        if (!string.IsNullOrEmpty(value.OrderStatus))
+        {
+            result.OrderStatus = value.OrderStatus;
+        }
+
         result.Options.AddRange(value.Options.Select(Map));
         return result;
     }
@@ -265,5 +329,63 @@ internal static class OrderingMapping
             ReadyCount = value.ReadyCount,
             AvgCookingTimeMinutes = value.AvgCookingTimeMinutes
         };
+    }
+
+    public static OrderDeliveryInfo MapDelivery(OrderDeliveryDTO value)
+    {
+        var result = new OrderDeliveryInfo
+        {
+            Provider = value.Provider,
+            ServiceType = value.ServiceType,
+            Status = value.Status,
+            FeeAmount = value.FeeAmount.ToString(CultureInfo.InvariantCulture),
+            Currency = value.Currency
+        };
+        if (value.QuotationId is not null)
+        {
+            result.QuotationId = value.QuotationId;
+        }
+
+        if (value.ExternalOrderId is not null)
+        {
+            result.ExternalOrderId = value.ExternalOrderId;
+        }
+
+        if (value.ShareLink is not null)
+        {
+            result.ShareLink = value.ShareLink;
+        }
+
+        if (value.DriverId is not null)
+        {
+            result.DriverId = value.DriverId;
+        }
+
+        if (value.DriverName is not null)
+        {
+            result.DriverName = value.DriverName;
+        }
+
+        if (value.DriverPhone is not null)
+        {
+            result.DriverPhone = value.DriverPhone;
+        }
+
+        if (value.DriverPlate is not null)
+        {
+            result.DriverPlate = value.DriverPlate;
+        }
+
+        if (value.LastError is not null)
+        {
+            result.LastError = value.LastError;
+        }
+
+        if (value.UpdatedAt.HasValue)
+        {
+            result.UpdatedAt = value.UpdatedAt.Value.ToString("O", CultureInfo.InvariantCulture);
+        }
+
+        return result;
     }
 }

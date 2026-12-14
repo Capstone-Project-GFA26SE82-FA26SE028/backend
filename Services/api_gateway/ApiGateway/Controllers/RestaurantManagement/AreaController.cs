@@ -1,5 +1,7 @@
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
+using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using ApiGateway.DTOs.Restaurant;
 
@@ -8,7 +10,9 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [ApiController]
 [Route("api/areas")]
 [RequireBearerToken]
-public sealed class AreaController(AreaGrpc.AreaGrpcClient client) : ManagementControllerBase
+public sealed class AreaController(
+    AreaGrpc.AreaGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : ManagementControllerBase
 {
     [HttpGet]
     public Task<IActionResult> GetAll([FromQuery] ListQuery query, CancellationToken ct)
@@ -45,6 +49,7 @@ public sealed class AreaController(AreaGrpc.AreaGrpcClient client) : ManagementC
         {
             var result = await client.CreateAsync(ToRequest(Guid.Empty, body), Options(ct));
             Response.Headers.Location = $"/api/areas/{result.AreaId}";
+            await PublishTableScopeUpdateAsync(staffRealtimePublisher, result.RestaurantId, null, "area_created", ct);
             return ManagementMapping.ToDto(result);
         }, ct, 201);
     }
@@ -54,7 +59,9 @@ public sealed class AreaController(AreaGrpc.AreaGrpcClient client) : ManagementC
     {
         return Execute(async () =>
         {
-            return ManagementMapping.ToDto(await client.UpdateAsync(ToRequest(id, body), Options(ct)));
+            var result = await client.UpdateAsync(ToRequest(id, body), Options(ct));
+            await PublishTableScopeUpdateAsync(staffRealtimePublisher, result.RestaurantId, null, "area_updated", ct);
+            return ManagementMapping.ToDto(result);
         }, ct);
     }
 
@@ -63,12 +70,14 @@ public sealed class AreaController(AreaGrpc.AreaGrpcClient client) : ManagementC
     {
         return Execute(async () =>
         {
-            return ManagementMapping.ToDto(await client.SetStatusAsync(new StatusRequest
+            var result = await client.SetStatusAsync(new StatusRequest
             {
                 Id = id.ToString(),
                 IsActive = body.IsActive,
                 Version = body.Version ?? ""
-            }, Options(ct)));
+            }, Options(ct));
+            await PublishTableScopeUpdateAsync(staffRealtimePublisher, result.RestaurantId, null, "area_status_changed", ct);
+            return ManagementMapping.ToDto(result);
         }, ct);
     }
 
@@ -77,10 +86,24 @@ public sealed class AreaController(AreaGrpc.AreaGrpcClient client) : ManagementC
     {
         return Execute(async () =>
         {
+            string? restaurantId = null;
+            if (staffRealtimePublisher is not null)
+            {
+                try
+                {
+                    restaurantId = (await client.GetByIdAsync(new IdRequest { Id = id.ToString() }, Options(ct))).RestaurantId;
+                }
+                catch (RpcException) when (!ct.IsCancellationRequested)
+                {
+                    // Proceed with DeleteAsync so normal validation/404 handling runs cleanly.
+                }
+            }
+
             await client.DeleteAsync(new IdRequest
             {
                 Id = id.ToString()
             }, Options(ct));
+            await PublishTableScopeUpdateAsync(staffRealtimePublisher, restaurantId, null, "area_deleted", ct);
             return null;
         }, ct);
     }

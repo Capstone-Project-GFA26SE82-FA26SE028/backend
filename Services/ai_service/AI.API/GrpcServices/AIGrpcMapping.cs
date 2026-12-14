@@ -8,7 +8,15 @@ public static class AIGrpcMapping
 {
     public static GuestContext Guest(GuestAccess? access)
     {
-        return new GuestContext(Guid.TryParse(access?.TableSessionId, out var id) ? id : Guid.Empty, access?.GuestToken ?? string.Empty);
+        Guid? restaurantId = access is not null && access.HasRestaurantId
+            && Guid.TryParse(access.RestaurantId, out var parsedRestaurantId)
+            && parsedRestaurantId != Guid.Empty
+            ? parsedRestaurantId
+            : null;
+        return new GuestContext(Guid.TryParse(access?.TableSessionId, out var id) ? id : Guid.Empty, access?.GuestToken ?? string.Empty)
+        {
+            RestaurantId = restaurantId
+        };
     }
 
     public static MenuCard Card(MenuItemDTO item)

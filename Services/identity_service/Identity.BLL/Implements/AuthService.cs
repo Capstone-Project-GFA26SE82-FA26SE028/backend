@@ -9,6 +9,8 @@ using Identity.Common.Settings;
 using Identity.DAL.Interfaces;
 using Identity.DAL.UnitOfWorks;
 using Identity.Domain.Models;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using static Identity.Common.DTOs.AuthDTO;
@@ -18,6 +20,59 @@ namespace Identity.BLL.Implements;
 public sealed class AuthService(IUnitOfWork unitOfWork, ISessionRepository sessions,
     IOptions<JwtSettingModel> options) : IAuthService
 {
+    public async Task<ResponseDTO> Register(RegisterCustomerDTO request, CancellationToken ct)
+    {
+        var userName = request.UserName?.Trim().Normalize(NormalizationForm.FormC);
+        if (userName is not { Length: >= 3 and <= 100 }
+            || userName.EnumerateRunes().Any(character => !Rune.IsLetterOrDigit(character) && character.Value is not ('.' or '_' or '-'))
+            || !userName.EnumerateRunes().Any(Rune.IsLetterOrDigit))
+        {
+            return new ResponseDTO("Tên đăng nhập phải dài từ 3 đến 100 ký tự, dùng chữ, số, dấu chấm, gạch dưới hoặc gạch ngang và có ít nhất một chữ hoặc số.", 400);
+        }
+
+        var email = request.Email?.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(email) || email.Length > 255
+            || !System.Net.Mail.MailAddress.TryCreate(email, out var address) || address.Address != email
+            || string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8
+            || Encoding.UTF8.GetByteCount(request.Password) > 72
+            || string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Length > 255
+            || request.PhoneNumber?.Length > 20)
+        {
+            return new ResponseDTO("Vui lòng nhập email hợp lệ và họ tên không quá 255 ký tự, mật khẩu ít nhất 8 ký tự và không quá 72 byte UTF-8; số điện thoại không quá 20 ký tự.", 400);
+        }
+
+        var user = new User
+        {
+            UserId = Guid.NewGuid(),
+            UserName = userName,
+            Email = email,
+            FullName = request.FullName.Trim(),
+            PhoneNumber = request.PhoneNumber,
+            RoleId = "customer",
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+            IsActive = true,
+            CreatedAt = UtcNow()
+        };
+        const string conflict = "Tên đăng nhập hoặc email đã được sử dụng bởi một tài khoản khác.";
+        try
+        {
+            var created = await unitOfWork.ExecuteLoginWriteAsync(
+                () => unitOfWork.UserRepo.CreateCustomerAsync(user, ct), ct);
+            return created ? new ResponseDTO("Đăng ký tài khoản thành công. Vui lòng đăng nhập để tiếp tục.", 201, true)
+                : new ResponseDTO(conflict, 409);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 } sql
+            && (sql.Message.Contains("UX_User_UserName", StringComparison.Ordinal)
+                || sql.Message.Contains("UX_User_Email", StringComparison.Ordinal)))
+        {
+            return new ResponseDTO(conflict, 409);
+        }
+        catch (SqlException exception) when (exception.Number is 1205 or 51040)
+        {
+            return new ResponseDTO("Hệ thống đang bận. Vui lòng thử đăng ký lại.", 503);
+        }
+    }
+
     private JwtSettingModel Settings => options.Value;
     private static DateTime UtcNow()
     {
@@ -123,7 +178,7 @@ public sealed class AuthService(IUnitOfWork unitOfWork, ISessionRepository sessi
             || request.NewPassword != request.ConfirmPassword
             || request.CurrentPassword == request.NewPassword)
         {
-            return new ResponseDTO("Mật khẩu mới phải từ 8 đến 72 ký tự, khác mật khẩu hiện tại và khớp với xác nhận mật khẩu.", 400);
+            return new ResponseDTO("Mật khẩu mới phải có ít nhất 8 ký tự và không quá 72 byte UTF-8, khác mật khẩu hiện tại và khớp với xác nhận mật khẩu.", 400);
         }
 
         var user = await unitOfWork.UserRepo.FindUserAsync(userId, ct);

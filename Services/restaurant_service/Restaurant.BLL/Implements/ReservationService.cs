@@ -53,27 +53,22 @@ public sealed class ReservationService(
 
     public async Task<ReservationDto> Create(CreateReservationDto request, CancellationToken ct)
     {
-        if (request is null || request.RestaurantId == Guid.Empty || request.RequestedAreaId == Guid.Empty
+        var customerId = await access.RequireCustomerAsync(ct);
+        if (request is null || request.RestaurantId == Guid.Empty
             || string.IsNullOrWhiteSpace(request.ContactName) || request.ContactName.Trim().Length > 255
             || request.ContactName.Any(char.IsControl) || string.IsNullOrWhiteSpace(request.Phone)
             || request.Phone.Trim().Length > 20 || !ValidPhone(request.Phone) || request.PartySize <= 0)
         {
-            throw new ManagementException(400, "Vui lòng cung cấp nhà hàng, khu vực, tên người liên hệ tối đa 255 ký tự, số điện thoại tối đa 20 ký tự và số lượng khách hợp lệ.");
+            throw new ManagementException(400, "Vui lòng cung cấp nhà hàng, tên người liên hệ tối đa 255 ký tự, số điện thoại tối đa 20 ký tự và số lượng khách hợp lệ.");
         }
 
-        var now = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
-        var window = ReservationRules.Window(request.RestaurantId, request.StartAt, now, settings.Value, reservations);
         return await transaction.ExecuteAsync(async () =>
         {
             var restaurant = await restaurants.GetByIdAsync(request.RestaurantId, ct)
                 ?? throw new ManagementException(404, "Không tìm thấy nhà hàng.");
-            var area = await areas.GetByIdAsync(request.RequestedAreaId, ct)
-                ?? throw new ManagementException(404, "Không tìm thấy khu vực.");
-            if (area.RestaurantId != request.RestaurantId || !area.IsActive)
-            {
-                throw new ManagementException(409, "Khu vực yêu cầu đang ngừng hoạt động hoặc không thuộc nhà hàng đã chọn.");
-            }
-
+            var now = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
+            var window = ReservationRules.Window(request.RestaurantId, restaurant.TimeZone, request.StartAt,
+                now, settings.Value, reservations);
             if (!WithinOpeningHours(restaurant, window))
             {
                 throw new ManagementException(409, "Khoảng thời gian yêu cầu nằm ngoài giờ mở cửa của nhà hàng.");
@@ -83,7 +78,8 @@ public sealed class ReservationService(
             {
                 ReservationId = Guid.NewGuid(),
                 RestaurantId = request.RestaurantId,
-                RequestedAreaId = request.RequestedAreaId,
+                CustomerUserRef = customerId,
+                RequestedAreaId = null,
                 ContactName = request.ContactName.Trim(),
                 Phone = request.Phone.Trim(),
                 PartySize = request.PartySize,
@@ -93,17 +89,15 @@ public sealed class ReservationService(
                 Status = ReservationStatuses.Pending
             };
             await reservations.AddAsync(reservation, ct);
-            return Map(reservation);
+            return Map(reservation, restaurant.RestaurantName);
         }, ct);
     }
 
-    public async Task<ReservationDto> Confirm(Guid id, ConfirmReservationDto request, CancellationToken ct)
+    public async Task<ReservationDto> Confirm(Guid id, CancellationToken ct)
     {
-        if (id == Guid.Empty || request is null || request.TableIds is null || request.TableIds.Length == 0
-            || request.TableIds.Any(tableId => tableId == Guid.Empty)
-            || request.TableIds.Distinct().Count() != request.TableIds.Length)
+        if (id == Guid.Empty)
         {
-            throw new ManagementException(400, "Vui lòng cung cấp mã đặt bàn hợp lệ và danh sách mã bàn không trùng lặp.");
+            throw new ManagementException(400, "Mã đặt bàn không hợp lệ hoặc bị trống.");
         }
 
         ReservationRules.Configuration(settings.Value);
@@ -118,20 +112,19 @@ public sealed class ReservationService(
                 throw new ManagementException(409, "Chỉ có thể xác nhận đặt bàn đang ở trạng thái Chờ xử lý (Pending).");
             }
 
-            var now = clock.GetUtcNow().UtcDateTime;
-            if (now > reservation.StartAt.AddMinutes(-settings.Value.MinimumAdvanceMinutes))
+            if (clock.GetUtcNow().UtcDateTime > reservation.StartAt.AddMinutes(-settings.Value.MinimumAdvanceMinutes))
             {
                 reservation.Status = ReservationStatuses.Expired;
                 return (ReservationDto?)null;
             }
 
-            if (reservation.EndAt <= reservation.StartAt)
-            {
-                throw new ManagementException(409, "Thời gian đặt bàn dự kiến không hợp lệ.");
-            }
-
+            var restaurant = await restaurants.GetByIdAsync(reservation.RestaurantId, ct)
+                ?? throw new ManagementException(404, "Không tìm thấy nhà hàng.");
             var window = StoredWindow(reservation);
-            var selected = await PrepareScheduleAsync(reservation, request.TableIds, window, ct);
+            if (!WithinOpeningHours(restaurant, window))
+            {
+                throw new ManagementException(409, "Khoảng thời gian yêu cầu nằm ngoài giờ mở cửa của nhà hàng.");
+            }
 
             var confirmedAt = clock.GetUtcNow().UtcDateTime;
             if (confirmedAt > reservation.StartAt.AddMinutes(-settings.Value.MinimumAdvanceMinutes))
@@ -140,15 +133,9 @@ public sealed class ReservationService(
                 return (ReservationDto?)null;
             }
 
-            foreach (var table in selected)
-            {
-                reservation.Tables.Add(table);
-            }
-
             reservation.Status = ReservationStatuses.Confirmed;
             reservation.ConfirmedAt = reservations.NormalizeTimestamp(confirmedAt);
             reservation.ApprovedByRef = actorId;
-            reservation.HoldUntil = window.HoldUntil;
             return Map(reservation);
         }, ct);
         return result ?? throw new ManagementException(409, "Đã quá hạn duyệt đặt bàn. Yêu cầu đã hết hạn (Expired).");
@@ -181,28 +168,26 @@ public sealed class ReservationService(
                 throw new ManagementException(409, "Chỉ có thể nhận bàn trước giờ bắt đầu tối đa 30 phút.");
             }
 
-            if (reservation.Tables.Count == 0)
+            if (reservation.Tables.Count > 0)
             {
-                throw new ManagementException(409, "Đặt bàn chưa được chỉ định bàn nào.");
-            }
-
-            long capacity = 0;
-            foreach (var tableId in reservation.Tables.Select(table => table.TableId).Order())
-            {
-                var table = await tables.LockForReservationAsync(tableId, ct)
-                    ?? throw new ManagementException(409, "Bàn được chỉ định không còn tồn tại.");
-                if (!table.IsActive || !table.Area.IsActive || table.Capacity <= 0
-                    || table.AreaId != reservation.RequestedAreaId || table.Area.RestaurantId != reservation.RestaurantId)
+                long capacity = 0;
+                foreach (var tableId in reservation.Tables.Select(table => table.TableId).Order())
                 {
-                    throw new ManagementException(409, "Bàn được chỉ định không còn phù hợp với khu vực, nhà hàng hoặc trạng thái hoạt động.");
+                    var table = await tables.LockForReservationAsync(tableId, ct)
+                        ?? throw new ManagementException(409, "Bàn được chỉ định không còn tồn tại.");
+                    if (!table.IsActive || !table.Area.IsActive || table.Capacity <= 0
+                        || table.AreaId != reservation.RequestedAreaId || table.Area.RestaurantId != reservation.RestaurantId)
+                    {
+                        throw new ManagementException(409, "Bàn được chỉ định không còn phù hợp với khu vực, nhà hàng hoặc trạng thái hoạt động.");
+                    }
+
+                    capacity += table.Capacity;
                 }
 
-                capacity += table.Capacity;
-            }
-
-            if (capacity < reservation.PartySize)
-            {
-                throw new ManagementException(409, "Các bàn được chỉ định không đủ sức chứa cho số lượng khách.");
+                if (capacity < reservation.PartySize)
+                {
+                    throw new ManagementException(409, "Các bàn được chỉ định không đủ sức chứa cho số lượng khách.");
+                }
             }
 
             if (clock.GetUtcNow().UtcDateTime >= window.HoldUntil)
@@ -232,16 +217,64 @@ public sealed class ReservationService(
             var actorId = await access.RequireMutationAsync(reservation.RestaurantId, ct);
             RequireConfirmed(reservation);
             RequireChangeDeadline(reservation);
-            reservation.Status = ReservationStatuses.Cancelled;
-            reservation.CancelledAt = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
-            reservation.CancelledByRef = actorId;
-            return Map(reservation);
+            return ApplyCancellation(reservation, actorId);
         }, ct);
+    }
+
+    public async Task<ReservationDto> CancelByCustomer(Guid id, CancellationToken ct)
+    {
+        if (id == Guid.Empty)
+        {
+            throw new ManagementException(400, "Mã đặt bàn không hợp lệ hoặc bị trống.");
+        }
+
+        var customerId = await access.RequireCustomerAsync(ct);
+        ReservationRules.Configuration(settings.Value);
+        var result = await transaction.ExecuteAsync(async () =>
+        {
+            var reservation = await reservations.LockAsync(id, ct)
+                ?? throw new ManagementException(404, "Không tìm thấy thông tin đặt bàn.");
+            if (reservation.CustomerUserRef != customerId)
+            {
+                throw new ManagementException(403, "Bạn không có quyền hủy yêu cầu đặt bàn này.");
+            }
+
+            if (reservation.Status is not (ReservationStatuses.Pending or ReservationStatuses.Confirmed))
+            {
+                throw new ManagementException(409, "Chỉ có thể hủy đặt bàn đang ở trạng thái Chờ xác nhận hoặc Đã xác nhận.");
+            }
+
+            if (clock.GetUtcNow().UtcDateTime > reservation.StartAt.AddMinutes(-settings.Value.MinimumAdvanceMinutes))
+            {
+                if (reservation.Status == ReservationStatuses.Pending)
+                {
+                    reservation.Status = ReservationStatuses.Expired;
+                    return (ReservationDto?)null;
+                }
+
+                throw new ManagementException(409, "Chỉ có thể hủy đặt bàn trước giờ bắt đầu ít nhất 30 phút.");
+            }
+
+            return ApplyCancellation(reservation, customerId);
+        }, ct);
+        return result ?? throw new ManagementException(409, "Đã quá hạn xử lý đặt bàn. Yêu cầu đã hết hạn (Expired).");
+    }
+
+    private ReservationDto ApplyCancellation(Reservation reservation, Guid actorId)
+    {
+        reservation.Status = ReservationStatuses.Cancelled;
+        reservation.CancelledAt = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
+        reservation.CancelledByRef = actorId;
+        return Map(reservation);
     }
 
     public async Task<ReservationDto> Update(Guid id, UpdateReservationDto request, CancellationToken ct)
     {
-        ValidateTableRequest(id, request?.TableIds);
+        if (id == Guid.Empty || request is null)
+        {
+            throw new ManagementException(400, "Mã đặt bàn hoặc thời gian cập nhật không hợp lệ.");
+        }
+
         ReservationRules.Configuration(settings.Value);
         return await transaction.ExecuteAsync(async () =>
         {
@@ -250,20 +283,26 @@ public sealed class ReservationService(
             await access.RequireMutationAsync(reservation.RestaurantId, ct);
             RequireConfirmed(reservation);
             RequireChangeDeadline(reservation);
-            var window = ReservationRules.Window(reservation.RestaurantId, request!.StartAt,
+            var restaurant = await restaurants.GetByIdAsync(reservation.RestaurantId, ct)
+                ?? throw new ManagementException(404, "Không tìm thấy nhà hàng.");
+            var window = ReservationRules.Window(reservation.RestaurantId, restaurant.TimeZone, request.StartAt,
                 clock.GetUtcNow().UtcDateTime, settings.Value, reservations);
-            var selected = await PrepareScheduleAsync(reservation, request.TableIds, window, ct);
+            if (!WithinOpeningHours(restaurant, window))
+            {
+                throw new ManagementException(409, "Khoảng thời gian yêu cầu nằm ngoài giờ mở cửa của nhà hàng.");
+            }
+
+            if (reservation.Tables.Count > 0)
+            {
+                await PrepareScheduleAsync(reservation, reservation.Tables.Select(table => table.TableId).ToArray(), window, ct);
+            }
+
             RequireChangeDeadline(reservation);
-            window = ReservationRules.Window(reservation.RestaurantId, request.StartAt,
+            window = ReservationRules.Window(reservation.RestaurantId, restaurant.TimeZone, request.StartAt,
                 clock.GetUtcNow().UtcDateTime, settings.Value, reservations);
             reservation.StartAt = window.StartAt;
             reservation.EndAt = window.EndAt;
             reservation.HoldUntil = window.HoldUntil;
-            reservation.Tables.Clear();
-            foreach (var table in selected)
-            {
-                reservation.Tables.Add(table);
-            }
 
             return Map(reservation);
         }, ct);
@@ -311,7 +350,27 @@ public sealed class ReservationService(
         var page = await reservations.GetPageAsync(search, ct);
         return new PageResult<ReservationDto>
         {
-            Items = page.Items.Select(Map).ToList(),
+            Items = page.Items.Select(item => Map(item)).ToList(),
+            TotalCount = page.TotalCount,
+            Page = page.Page,
+            PageSize = page.PageSize
+        };
+    }
+
+    public async Task<PageResult<ReservationDto>> GetMyReservations(ReservationQuery query, CancellationToken ct)
+    {
+        var customerId = await access.RequireCustomerAsync(ct);
+        var search = Search(new ReservationQuery
+        {
+            Status = query?.Status,
+            Page = query?.Page ?? 1,
+            PageSize = query?.PageSize ?? 20
+        });
+        search.CustomerUserRef = customerId;
+        var page = await reservations.GetPageAsync(search, ct);
+        return new PageResult<ReservationDto>
+        {
+            Items = page.Items.Select(item => Map(item)).ToList(),
             TotalCount = page.TotalCount,
             Page = page.Page,
             PageSize = page.PageSize
@@ -341,9 +400,10 @@ public sealed class ReservationService(
         }
 
         var now = reservations.NormalizeTimestamp(clock.GetUtcNow().UtcDateTime);
-        var window = ReservationRules.Window(query.RestaurantId, query.StartAt, now, settings.Value, reservations);
         var restaurant = await restaurants.GetByIdAsync(query.RestaurantId, ct)
             ?? throw new ManagementException(404, "Không tìm thấy nhà hàng.");
+        var window = ReservationRules.Window(query.RestaurantId, restaurant.TimeZone, query.StartAt,
+            now, settings.Value, reservations);
         var area = await areas.GetByIdAsync(query.AreaId, ct)
             ?? throw new ManagementException(404, "Không tìm thấy khu vực.");
         if (area.RestaurantId != query.RestaurantId)
@@ -444,11 +504,9 @@ public sealed class ReservationService(
     {
         var restaurant = await restaurants.GetByIdAsync(reservation.RestaurantId, ct)
             ?? throw new ManagementException(404, "Không tìm thấy nhà hàng.");
-        var area = await areas.GetByIdAsync(reservation.RequestedAreaId, ct)
-            ?? throw new ManagementException(404, "Không tìm thấy khu vực.");
-        if (!area.IsActive || area.RestaurantId != reservation.RestaurantId || !WithinOpeningHours(restaurant, window))
+        if (!WithinOpeningHours(restaurant, window))
         {
-            throw new ManagementException(409, "Khu vực yêu cầu hoặc giờ mở cửa không còn hỗ trợ đặt bàn này.");
+            throw new ManagementException(409, "Khoảng thời gian yêu cầu nằm ngoài giờ mở cửa của nhà hàng.");
         }
 
         var locked = new Dictionary<Guid, Table>();
@@ -460,7 +518,9 @@ public sealed class ReservationService(
         }
 
         var selected = tableIds.Select(tableId => locked[tableId]).ToList();
-        if (selected.Any(table => !table.IsActive || table.Capacity <= 0 || table.AreaId != area.AreaId
+        var areaId = selected[0].AreaId;
+
+        if (selected.Any(table => !table.IsActive || !table.Area.IsActive || table.Capacity <= 0 || table.AreaId != areaId
             || table.Area.RestaurantId != restaurant.RestaurantId))
         {
             throw new ManagementException(409, "Các bàn đã chọn phải đang hoạt động và thuộc khu vực, nhà hàng đã chọn.");
@@ -515,15 +575,6 @@ public sealed class ReservationService(
             HoldUntil = holdUntil,
             BlockedUntil = holdUntil > reservation.EndAt ? holdUntil : reservation.EndAt
         };
-    }
-
-    private static void ValidateTableRequest(Guid id, IReadOnlyCollection<Guid>? tableIds)
-    {
-        if (id == Guid.Empty || tableIds is null || tableIds.Count == 0 || tableIds.Any(value => value == Guid.Empty)
-            || tableIds.Distinct().Count() != tableIds.Count)
-        {
-            throw new ManagementException(400, "Vui lòng cung cấp mã đặt bàn hợp lệ và danh sách mã bàn không trùng lặp.");
-        }
     }
 
     private static void RequireConfirmed(Reservation reservation)
@@ -613,16 +664,7 @@ public sealed class ReservationService(
 
     private static bool WithinOpeningHours(global::Restaurant.DAL.Models.Restaurant restaurant, ReservationWindowDto window)
     {
-        TimeZoneInfo zone;
-        try
-        {
-            zone = TimeZoneInfo.FindSystemTimeZoneById(restaurant.TimeZone);
-        }
-        catch (Exception exception) when (exception is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException)
-        {
-            throw new ManagementException(503, "Múi giờ kinh doanh của nhà hàng chưa được cấu hình chính xác.");
-        }
-
+        var zone = ReservationRules.GetTimeZone(restaurant.TimeZone);
         var start = TimeZoneInfo.ConvertTimeFromUtc(window.StartAt, zone);
         var end = TimeZoneInfo.ConvertTimeFromUtc(window.EndAt, zone);
         return start.Date == end.Date && restaurant.OpeningHours.Any(hour => hour.DayOfWeek == (int)start.DayOfWeek
@@ -630,7 +672,7 @@ public sealed class ReservationService(
             && TimeOnly.FromDateTime(end) <= hour.CloseAt);
     }
 
-    private static ReservationDto Map(Reservation reservation)
+    private static ReservationDto Map(Reservation reservation, string? restaurantName = null)
     {
         var assigned = reservation.Tables.ToArray();
         var restaurantIds = assigned.Select(table => table.Area.RestaurantId).Distinct().ToArray();
@@ -639,6 +681,8 @@ public sealed class ReservationService(
         {
             ReservationId = reservation.ReservationId,
             RestaurantId = reservation.RestaurantId,
+            RestaurantName = restaurantName ?? reservation.Restaurant?.RestaurantName ?? string.Empty,
+            CustomerUserRef = reservation.CustomerUserRef,
             RequestedAreaId = reservation.RequestedAreaId,
             ContactName = reservation.ContactName,
             Phone = reservation.Phone,
@@ -653,9 +697,11 @@ public sealed class ReservationService(
             CancelledByRef = reservation.CancelledByRef,
             AssignedRestaurantId = restaurantIds.Length == 1 ? restaurantIds[0] : null,
             AssignedAreaId = areaIds.Length == 1 ? areaIds[0] : null,
+            AssignedAreaName = areaIds.Length == 1 ? assigned[0].Area?.AreaName : null,
             HasConsistentAssignment = assigned.Length > 0 && restaurantIds.Length == 1 && areaIds.Length == 1,
             TableSessionId = reservation.TableSession?.TableSessionId,
-            AssignedTableIds = assigned.Select(table => table.TableId).Order().ToArray()
+            AssignedTableIds = assigned.Select(table => table.TableId).Order().ToArray(),
+            AssignedTableCodes = assigned.OrderBy(table => table.TableCode).Select(table => table.TableCode).ToArray()
         };
     }
 }

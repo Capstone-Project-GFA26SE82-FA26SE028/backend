@@ -11,6 +11,7 @@ public sealed class CustomerDTO
     public decimal DiscountPercent { get; set; }
     public int AvailablePoints { get; set; }
     public decimal TotalSpent { get; set; }
+    public decimal MoneyPerRedeemedPoint { get; set; } = 100m;
 }
 
 public sealed class CreateCustomerDTO
@@ -96,5 +97,44 @@ public sealed class FeedbackSummaryDTO
     public int Star3Count { get; set; }
     public int Star2Count { get; set; }
     public int Star1Count { get; set; }
+}
+
+public sealed class FeedbackAccessResultDTO
+{
+    public string AccessToken { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+}
+
+public sealed class FeedbackOrderStatusDTO
+{
+    public Guid OrderRef { get; set; }
+    public bool HasFeedback { get; set; }
+    public Guid? FeedbackId { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+}
+
+public sealed class SaveLoyaltyTierDTO
+{
+    public Guid? LoyaltyTierId { get; set; }
+    public string LoyaltyTierCode { get; set; } = string.Empty;
+    public string LoyaltyTierName { get; set; } = string.Empty;
+    public decimal RequiredSpend { get; set; }
+    public decimal DiscountPercent { get; set; }
+}
+
+public sealed class LoyaltyPolicyDTO
+{
+    public Guid PolicyId { get; set; }
+    public Guid? RestaurantId { get; set; }
+    public int Version { get; set; }
+    public decimal SpendPerPoint { get; set; }
+    public decimal MoneyPerRedeemedPoint { get; set; }
+    public DateTime EffectiveFrom { get; set; }
+}
+
+public sealed class SaveLoyaltyPolicyDTO
+{
+    public decimal SpendPerPoint { get; set; }
+    public decimal MoneyPerRedeemedPoint { get; set; }
 }
 

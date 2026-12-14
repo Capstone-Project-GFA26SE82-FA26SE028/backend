@@ -43,8 +43,9 @@ public sealed class ConfirmOrderDTO
 
 public sealed class CartDTO
 {
+    public Guid? RestaurantId { get; set; }
     public Guid CartId { get; set; }
-    public Guid TableSessionId { get; set; }
+    public Guid? TableSessionId { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public string Version { get; set; } = string.Empty;
     public List<SelectionDTO> Items { get; set; } = [];
@@ -73,6 +74,7 @@ public sealed class QuotedItemDTO
     public Guid? KitchenStationId { get; set; }
     public Guid ItemId { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? ImageUrl { get; set; }
     public Guid RecipeVersionId { get; set; }
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
@@ -89,9 +91,21 @@ public sealed class QuotedOptionDTO
 
 public sealed class OrderDTO
 {
+    public string? PickupName { get; set; }
+    public string? PickupPhone { get; set; }
+    public string? PickupCode { get; set; }
+    public string? PaymentStatus { get; set; }
+    public string? CheckoutUrl { get; set; }
+    public string? CancellationReason { get; set; }
+    public DateTimeOffset? ReadyForPickupAt { get; set; }
+    public DateTimeOffset? RefundedAt { get; set; }
+    public string? RefundReference { get; set; }
+    public string? RefundEvidence { get; set; }
+    public bool CancellationRequested { get; set; }
+    public Guid? RestaurantId { get; set; }
     public Guid OrderId { get; set; }
     public string OrderNumber { get; set; } = string.Empty;
-    public Guid TableSessionId { get; set; }
+    public Guid? TableSessionId { get; set; }
     public string Channel { get; set; } = "DineIn";
     public string Source { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
@@ -101,16 +115,25 @@ public sealed class OrderDTO
     public Guid? ConfirmedBy { get; set; }
     public DateTimeOffset? ConfirmedAt { get; set; }
     public decimal TotalAmount { get; set; }
+    public string FulfillmentType { get; set; } = "Pickup";
+    public string? DeliveryAddress { get; set; }
+    public decimal? DeliveryLatitude { get; set; }
+    public decimal? DeliveryLongitude { get; set; }
+    public string? DeliveryNote { get; set; }
+    public decimal DeliveryFee { get; set; }
+    public OrderDeliveryDTO? Delivery { get; set; }
     public List<OrderLineDTO> Items { get; set; } = [];
 }
 
-public sealed class OrderLineDTO
+public class OrderLineDTO
 {
     public Guid OrderItemId { get; set; }
     public Guid ItemId { get; set; }
     public Guid? RecipeVersionId { get; set; }
     public string NameSnapshot { get; set; } = string.Empty;
     public int Quantity { get; set; }
+    public int CancelledQuantity { get; set; }
+    public int RemainingQuantity { get; set; }
     public decimal UnitPriceSnapshot { get; set; }
     public decimal LineTotal { get; set; }
     public string? Note { get; set; }

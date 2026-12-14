@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Inventory;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Inventory;
 using Microsoft.AspNetCore.Mvc;
@@ -10,9 +11,13 @@ namespace ApiGateway.Controllers.Inventory;
 [ApiController]
 [Route("api/goods-receipts")]
 [RequireBearerToken]
-public sealed class GoodsReceiptController(GoodsReceiptGrpc.GoodsReceiptGrpcClient client) : InventoryControllerBase
+public sealed class GoodsReceiptController(
+    GoodsReceiptGrpc.GoodsReceiptGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : InventoryControllerBase
 {
     [HttpPost]
+    [EndpointDescription("Mỗi dòng gửi purchaseAmount (tổng tiền) hoặc purchaseUnitPrice (đơn giá theo đơn vị nhập).")]
     public Task<IActionResult> Create(ReceiptWriteDTO body, CancellationToken ct)
     {
         if (body.Items is null || body.Items.Any(x => x is null || x.ExpiryDate is null))
@@ -24,23 +29,57 @@ public sealed class GoodsReceiptController(GoodsReceiptGrpc.GoodsReceiptGrpcClie
             Id = body.GoodsReceiptId.ToString(),
             Note = body.Note ?? ""
         };
-        request.Items.AddRange(body.Items.Select(line => new ReceiptLine
+        foreach (var line in body.Items)
         {
-            UnitId = line.UnitId?.ToString() ?? "",
-            IngredientId = line.IngredientId.ToString(),
-            ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
-            ExpiryDate = line.ExpiryDate!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-        }));
-        return Execute(async () => InventoryMapping.Map(await client.CreateAsync(request, Options(ct))), ct);
+            var item = new ReceiptLine
+            {
+                UnitId = line.UnitId?.ToString() ?? "",
+                IngredientId = line.IngredientId.ToString(),
+                ReceivedQuantity = line.ReceivedQuantity.ToString(CultureInfo.InvariantCulture),
+                ExpiryDate = line.ExpiryDate!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            };
+            if (line.PurchaseUnitPrice.HasValue)
+            {
+                item.PurchaseUnitPrice = line.PurchaseUnitPrice.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (line.PurchaseAmount.HasValue)
+            {
+                item.PurchaseAmount = line.PurchaseAmount.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            request.Items.Add(item);
+        }
+        return Execute(async () =>
+        {
+            var reply = await client.CreateAsync(request, Options(ct));
+            await PublishInventoryUpdateAsync(
+                staffRealtimePublisher,
+                scopeResolver,
+                "receipt_created",
+                ct,
+                goodsReceiptId: CashierRealtimeExtensions.ParseGuidOrNull(reply.Id));
+            return InventoryMapping.Map(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/confirm")]
     public Task<IActionResult> Confirm(Guid id, CancellationToken ct)
     {
-        return Execute(async () => InventoryMapping.Map(await client.ConfirmAsync(new InventoryIdRequest
+        return Execute(async () =>
         {
-            Id = id.ToString()
-        }, Options(ct))), ct);
+            var reply = await client.ConfirmAsync(new InventoryIdRequest
+            {
+                Id = id.ToString()
+            }, Options(ct));
+            await PublishInventoryUpdateAsync(
+                staffRealtimePublisher,
+                scopeResolver,
+                "receipt_confirmed",
+                ct,
+                goodsReceiptId: id);
+            return InventoryMapping.Map(reply);
+        }, ct);
     }
 
     [HttpGet("{id:guid}")]

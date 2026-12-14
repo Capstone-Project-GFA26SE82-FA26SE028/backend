@@ -12,6 +12,10 @@ public interface ICustomerRepository
 
     Task<bool> PhoneExistsAsync(string normalizedPhone, Guid excludedId, CancellationToken ct);
 
+    Task<List<Models.Customer>> GetByPhonesAsync(string[] phones, CancellationToken ct);
+
+    Task LockPhoneAsync(string normalizedPhone, CancellationToken ct);
+
     void Create(Models.Customer customer);
 
     void SetOriginalVersion(Models.Customer customer, byte[] version);

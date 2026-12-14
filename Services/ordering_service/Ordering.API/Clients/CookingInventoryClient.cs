@@ -17,7 +17,7 @@ public sealed class CookingInventoryClient(
     IOptions<OrderingSettings> settings,
     ILogger<CookingInventoryClient> logger) : ICookingInventoryClient
 {
-    public async Task DeductCookingIngredientsAsync(
+    public async Task<IReadOnlyDictionary<Guid, decimal>> DeductCookingIngredientsAsync(
         Guid cookingEventId,
         IReadOnlyList<KitchenTask> tasks,
         CancellationToken ct)
@@ -27,12 +27,18 @@ public sealed class CookingInventoryClient(
             throw new OrderingException(400, "Mã sự kiện nấu bếp không hợp lệ.");
         }
 
+        var costs = new Dictionary<Guid, decimal>();
         if (tasks is null || tasks.Count == 0)
         {
-            return;
+            return costs;
         }
 
         var headers = new Metadata();
+        var restaurantHeader = http.HttpContext?.Request.Headers["x-restaurant-id"].ToString();
+        if (!string.IsNullOrWhiteSpace(restaurantHeader))
+        {
+            headers.Add("x-restaurant-id", restaurantHeader);
+        }
         var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
         if (!string.IsNullOrEmpty(authorization))
         {
@@ -45,6 +51,7 @@ public sealed class CookingInventoryClient(
             CookingEventId = cookingEventId.ToString()
         };
 
+        var completeRecipes = new HashSet<Guid>();
         foreach (var task in tasks)
         {
             if (task.OrderItem is null)
@@ -53,6 +60,7 @@ public sealed class CookingInventoryClient(
             }
 
             var itemIngredients = new Dictionary<Guid, decimal>();
+            var hasCompleteRecipe = true;
 
             RecipeInfo? dishRecipe = null;
             try
@@ -94,10 +102,12 @@ public sealed class CookingInventoryClient(
             {
             }
 
+            hasCompleteRecipe = dishRecipe is { Ingredients.Count: > 0 };
             if (dishRecipe is not null)
             {
                 foreach (var ing in dishRecipe.Ingredients)
                 {
+                    hasCompleteRecipe &= HasBaseQuantity(ing);
                     var qtyStr = string.IsNullOrEmpty(ing.BaseQuantitySnapshot) || ing.BaseQuantitySnapshot == "0"
                         ? ing.Quantity
                         : ing.BaseQuantitySnapshot;
@@ -153,6 +163,7 @@ public sealed class CookingInventoryClient(
                     {
                         foreach (var ing in optionRecipe.Ingredients)
                         {
+                            hasCompleteRecipe &= HasBaseQuantity(ing);
                             var qtyStr = string.IsNullOrEmpty(ing.BaseQuantitySnapshot) || ing.BaseQuantitySnapshot == "0"
                                 ? ing.Quantity
                                 : ing.BaseQuantitySnapshot;
@@ -196,12 +207,16 @@ public sealed class CookingInventoryClient(
                 }
 
                 deductionRequest.Items.Add(itemDeduction);
+                if (hasCompleteRecipe)
+                {
+                    completeRecipes.Add(task.KitchenTaskId);
+                }
             }
         }
 
         if (deductionRequest.Items.Count == 0)
         {
-            return;
+            return costs;
         }
 
         try
@@ -211,6 +226,16 @@ public sealed class CookingInventoryClient(
                 headers,
                 deadline: deadline,
                 cancellationToken: ct);
+
+            foreach (var item in reply.TaskCosts)
+            {
+                if (Guid.TryParse(item.TaskId, out var id) && completeRecipes.Contains(id)
+                    && decimal.TryParse(item.Cost, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var cost)
+                    && cost >= 0 && cost <= 9999999999999999.99m)
+                {
+                    costs.Add(id, cost);
+                }
+            }
 
             if (reply.LowStockAlerts is not null && reply.LowStockAlerts.Count > 0)
             {
@@ -240,5 +265,118 @@ public sealed class CookingInventoryClient(
 
             throw new OrderingException(status, ex.Status.Detail);
         }
+
+        return costs;
+    }
+
+    public async Task<bool> RestockForReturnAsync(
+        Guid returnEventId,
+        IReadOnlyList<ReturnRestockTask> items,
+        CancellationToken ct)
+    {
+        if (returnEventId == Guid.Empty)
+        {
+            throw new OrderingException(400, "Mã sự kiện hoàn kho trả món không hợp lệ.");
+        }
+
+        if (items is null || items.Count == 0)
+        {
+            return false;
+        }
+
+        var request = new ReturnRestockRequest
+        {
+            ReturnEventId = returnEventId.ToString()
+        };
+        foreach (var item in items)
+        {
+            request.Items.Add(new ReturnRestockItem
+            {
+                TaskId = item.TaskId.ToString(),
+                OrderItemId = item.OrderItemId.ToString(),
+                DishName = item.DishName ?? string.Empty,
+                OriginalTaskQuantity = item.OriginalTaskQuantity,
+                ReturnQuantity = item.ReturnQuantity
+            });
+        }
+
+        try
+        {
+            var reply = await inventoryStockClient.RestockForReturnAsync(
+                request,
+                BuildHeaders(),
+                deadline: DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds),
+                cancellationToken: ct);
+            return reply.Restocked;
+        }
+        catch (RpcException ex) when (!ct.IsCancellationRequested)
+        {
+            throw MapRpcException(ex);
+        }
+    }
+
+    public async Task<bool> ReverseReturnAsync(Guid returnEventId, CancellationToken ct)
+    {
+        if (returnEventId == Guid.Empty)
+        {
+            throw new OrderingException(400, "Mã sự kiện hoàn tác trả món không hợp lệ.");
+        }
+
+        try
+        {
+            var reply = await inventoryStockClient.ReverseReturnAsync(
+                new ReturnReversalRequest
+                {
+                    ReturnEventId = returnEventId.ToString()
+                },
+                BuildHeaders(),
+                deadline: DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds),
+                cancellationToken: ct);
+            return reply.Reversed;
+        }
+        catch (RpcException ex) when (!ct.IsCancellationRequested)
+        {
+            throw MapRpcException(ex);
+        }
+    }
+
+    private Metadata BuildHeaders()
+    {
+        var headers = new Metadata();
+        var restaurantHeader = http.HttpContext?.Request.Headers["x-restaurant-id"].ToString();
+        if (!string.IsNullOrWhiteSpace(restaurantHeader))
+        {
+            headers.Add("x-restaurant-id", restaurantHeader);
+        }
+
+        var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
+        if (!string.IsNullOrEmpty(authorization))
+        {
+            headers.Add("authorization", authorization);
+        }
+
+        return headers;
+    }
+
+    private static OrderingException MapRpcException(RpcException ex)
+    {
+        var status = ex.StatusCode switch
+        {
+            StatusCode.Aborted or StatusCode.FailedPrecondition => 409,
+            StatusCode.InvalidArgument => 400,
+            StatusCode.NotFound => 404,
+            StatusCode.PermissionDenied => 403,
+            StatusCode.Unauthenticated => 401,
+            StatusCode.DeadlineExceeded => 504,
+            _ => 503
+        };
+        return new OrderingException(status, ex.Status.Detail);
+    }
+
+    private static bool HasBaseQuantity(RecipeIngredientInfo ingredient)
+    {
+        return Guid.TryParse(ingredient.IngredientRef, out var id) && id != Guid.Empty
+            && decimal.TryParse(ingredient.BaseQuantitySnapshot, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var quantity)
+            && quantity > 0;
     }
 }

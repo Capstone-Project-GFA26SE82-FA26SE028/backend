@@ -9,6 +9,7 @@ using Billing.DAL.Models;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Shared.Persistence.Repositories;
+using Shared.Common.Pagination;
 
 namespace Billing.DAL.Implements;
 
@@ -57,6 +58,30 @@ public sealed class PaymentRepository(BillingDbContext db)
         return Details().SingleOrDefaultAsync(payment => payment.PaymentId == id, ct);
     }
 
+    public async Task<IReadOnlyList<Payment>> GetRestaurantPaymentsAsync(
+        IReadOnlyList<Guid>? restaurantIds,
+        Guid? restaurantId,
+        CancellationToken ct)
+    {
+        var query = _context.Payments.AsNoTrackingWithIdentityResolution()
+            .Include(payment => payment.Bill).ThenInclude(bill => bill.BillLines)
+            .Include(payment => payment.CashShift)
+            .Include(payment => payment.CashHandover)
+            .AsQueryable();
+
+        if (restaurantIds is not null)
+        {
+            query = query.Where(payment => restaurantIds.Contains(payment.Bill.RestaurantId));
+        }
+
+        if (restaurantId.HasValue)
+        {
+            query = query.Where(payment => payment.Bill.RestaurantId == restaurantId.Value);
+        }
+
+        return await query.AsSplitQuery().ToListAsync(ct);
+    }
+
     public async Task<IReadOnlyDictionary<Guid, int>> GetBillPaymentCountsAsync(Guid shiftId, CancellationToken ct, Expression<Func<Payment, bool>>? include = null)
     {
         var billIds = _context.Payments.Where(value => value.CashShiftId == shiftId).Select(value => value.BillId);
@@ -71,7 +96,9 @@ public sealed class PaymentRepository(BillingDbContext db)
 
     public async Task<IReadOnlyList<Payment>> GetForReconciliationAsync(Guid shiftId, CancellationToken ct)
     {
-        return await _context.Payments.AsNoTracking().Where(value => value.CashShiftId == shiftId)
+        return await _context.Payments.AsNoTrackingWithIdentityResolution().Where(value => value.CashShiftId == shiftId)
+            .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Bills)
+            .Include(value => value.CollectionAllocation).ThenInclude(value => value!.Collection).ThenInclude(value => value.Attempts)
             .Include(value => value.Bill).Include(value => value.CashMovements)
             .Include(value => value.CashHandover).Include(value => value.Refunds).ToListAsync(ct);
     }
@@ -96,9 +123,12 @@ public sealed class PaymentRepository(BillingDbContext db)
         return LockResource("Billing.PayOS.Reference:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(reference))), 10000, ct);
     }
 
-    public Task<bool> BankReferenceUsedAsync(string reference, Guid exceptId, CancellationToken ct)
+    public async Task<bool> BankReferenceUsedAsync(string reference, Guid exceptId, CancellationToken ct)
     {
-        return _context.Payments.AsNoTracking().AnyAsync(value => value.PaymentId != exceptId && value.ProviderTransactionId == reference, ct);
+        return await _context.Payments.IgnoreQueryFilters().AnyAsync(value => value.PaymentId != exceptId
+            && value.ProviderTransactionId == reference, ct)
+            || await _context.Set<PaymentCollectionAttempt>().IgnoreQueryFilters()
+                .AnyAsync(value => value.ProviderTransactionId == reference, ct);
     }
 
     public async Task<string> AllocateOrderCodeAsync(CancellationToken ct)
@@ -117,7 +147,9 @@ public sealed class PaymentRepository(BillingDbContext db)
             }
 
             var text = number.ToString(CultureInfo.InvariantCulture);
-            if (!await _context.Payments.AnyAsync(value => value.ProviderOrderCode == text, ct))
+            if (!await _context.Payments.IgnoreQueryFilters().AnyAsync(value => value.ProviderOrderCode == text, ct)
+                && !await _context.OnlinePayments.IgnoreQueryFilters().AnyAsync(value => value.ProviderOrderCode == (long)number, ct)
+                  && !await _context.Set<PaymentCollectionAttempt>().IgnoreQueryFilters().AnyAsync(value => value.ProviderOrderCode == (long)number, ct))
             {
                 return text;
             }
@@ -128,7 +160,8 @@ public sealed class PaymentRepository(BillingDbContext db)
 
     public Task<Payment?> GetForProviderUpdateAsync(Guid id, CancellationToken ct)
     {
-        return _context.Payments.Include(value => value.Bill).ThenInclude(bill => bill.BillLines)
+        return _context.Payments.Include(value => value.Bill).ThenInclude(bill => bill.VoucherRedemptions)
+            .Include(value => value.Bill).ThenInclude(bill => bill.BillLines)
             .Include(value => value.Bill).ThenInclude(bill => bill.Payments).ThenInclude(value => value.CashMovements)
             .Include(value => value.Bill).ThenInclude(bill => bill.Payments).ThenInclude(value => value.Refunds)
             .Include(value => value.Bill).ThenInclude(bill => bill.Payments).ThenInclude(value => value.CashHandover)
@@ -179,6 +212,27 @@ public sealed class PaymentRepository(BillingDbContext db)
         await _context.Database.ExecuteSqlRawAsync("EXEC @result=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=@timeout;",
             [result, name, timeout], ct);
         return (int)result.Value >= 0;
+    }
+
+    public async Task<PagedResult<Payment>> GetPayOsPageAsync(Guid billId, Guid checkoutId, int page, int pageSize, CancellationToken ct)
+    {
+        var suffix = ":" + checkoutId.ToString("N");
+        var query = Details().Where(value => value.BillId == billId && value.MethodCode == PayOsStates.Method
+            && value.ProviderOrderCode != null && value.IdempotencyKey.StartsWith(PayOsStates.KeyPrefix)
+            && value.IdempotencyKey.EndsWith(suffix));
+        var total = await query.CountAsync(ct);
+        var rows = await query.OrderByDescending(value => value.ExpiredAt).ThenBy(value => value.PaymentId)
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        return new PagedResult<Payment>(rows, total, page, pageSize);
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetBlockingIdsAsync(Guid billId, Expression<Func<Payment, bool>> predicate, CancellationToken ct)
+    {
+        return await _context.Payments.AsNoTracking().Where(value => value.BillId == billId)
+            .Where(predicate).Where(value => value.Status != CashHandoverStatuses.PendingPayment
+                || value.CashHandover == null || value.CashHandover.Status != CashHandoverStatuses.Pending
+                || value.PaidAt != null || value.CashMovements.Any())
+            .OrderBy(value => value.PaymentId).Select(value => value.PaymentId).Take(2).ToListAsync(ct);
     }
 
     private IQueryable<Payment> Details()

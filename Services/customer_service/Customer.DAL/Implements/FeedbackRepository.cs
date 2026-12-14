@@ -26,6 +26,19 @@ public sealed class FeedbackRepository(CustomerDbContext db) : IFeedbackReposito
             .FirstOrDefaultAsync(f => f.OrderRef == orderRef, ct);
     }
 
+    public Task<List<Feedback>> GetFeedbacksByOrdersAsync(IReadOnlyCollection<Guid> orderRefs, CancellationToken ct)
+    {
+        if (orderRefs.Count == 0)
+        {
+            return Task.FromResult(new List<Feedback>());
+        }
+
+        return db.Feedbacks
+            .AsNoTracking()
+            .Where(f => orderRefs.Contains(f.OrderRef))
+            .ToListAsync(ct);
+    }
+
     public Task<Feedback?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken ct)
     {
         return db.Feedbacks

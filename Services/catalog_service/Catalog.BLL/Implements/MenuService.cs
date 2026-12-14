@@ -19,7 +19,22 @@ public sealed class MenuService(
     public async Task<ResponseDTO> GetAll(
         MenuQueryDTO query, Guid? tableSessionId, string? guestToken, CancellationToken cancellationToken)
     {
-        await access.RequireReadAsync(tableSessionId, guestToken, cancellationToken);
+        if (query.RestaurantId.HasValue)
+        {
+            if (string.Equals(query.Channel, "Takeaway", StringComparison.Ordinal))
+            {
+                await access.RequirePublicOnlineReadAsync(query.RestaurantId.Value, cancellationToken);
+            }
+            else
+            {
+                await access.RequireOnlineReadAsync(query.RestaurantId.Value, cancellationToken);
+            }
+        }
+        else
+        {
+            await access.RequireReadAsync(tableSessionId, guestToken, cancellationToken);
+        }
+
         if (query.Page < 1 || query.PageSize is < 1 or > 100
             || (long)(query.Page - 1) * query.PageSize > int.MaxValue
             || query.CategoryId == Guid.Empty || query.Search?.Length > 255)
@@ -65,6 +80,17 @@ public sealed class MenuService(
         return new ResponseDTO("Lấy thông tin món trong thực đơn thành công.", 200, true, Map(item, channel, now, timeZone));
     }
 
+    public async Task<Dictionary<Guid, string>> GetItemImages(Guid restaurantId, Guid[] itemIds, CancellationToken cancellationToken)
+    {
+        await access.RequireOnlineReadAsync(restaurantId, cancellationToken);
+        if (itemIds.Length == 0)
+        {
+            return new Dictionary<Guid, string>();
+        }
+
+        return await items.GetImageUrlsAsync(restaurantId, itemIds, cancellationToken);
+    }
+
     private ResponseDTO? ValidateChannel(string channel, out TimeZoneInfo timeZone)
     {
         if (!PriceRules.TryConfiguration(settings.Value, out timeZone))
@@ -84,8 +110,8 @@ public sealed class MenuService(
     {
         var selected = PriceRules.ResolveForSale(item.Prices, channel, settings.Value, now, timeZone);
         var validPrice = selected is not null;
-        var groups = item.ItemOptionGroups.OrderBy(link => link.OptionGroup.OptionGroupName)
-            .ThenBy(link => link.OptionGroupId).Select(link => new MenuOptionGroupDTO
+        var groups = item.ItemOptionGroups.OrderByDescending(link => link.OptionGroup.CreatedAt)
+            .ThenByDescending(link => link.OptionGroupId).Select(link => new MenuOptionGroupDTO
             {
                 OptionGroupId = link.OptionGroupId,
                 OptionGroupName = link.OptionGroup.OptionGroupName,
@@ -93,7 +119,7 @@ public sealed class MenuService(
                 MaxSelection = link.MaxSelection,
                 Options = link.OptionGroup.Options
                     .Where(option => option.Availability is ItemAvailability.Available or ItemAvailability.OutOfStock)
-                    .OrderBy(option => option.OptionName).ThenBy(option => option.OptionId)
+                    .OrderByDescending(option => option.CreatedAt).ThenByDescending(option => option.OptionId)
                     .Select(option => new MenuOptionDTO
                     {
                         OptionId = option.OptionId,

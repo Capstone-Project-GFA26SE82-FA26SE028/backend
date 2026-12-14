@@ -18,21 +18,35 @@ public sealed class FeedbackController(Backend.Contracts.Customer.FeedbackGrpc.F
             {
                 OrderRef = request.OrderRef.ToString(),
                 AccessToken = request.AccessToken ?? string.Empty,
-                CustomerId = request.CustomerId?.ToString() ?? string.Empty,
-                Star = request.Star,
-                Comment = request.Comment ?? string.Empty
+                Star = request.Star
             };
+
+            if (request.CustomerId.HasValue)
+            {
+                rpcRequest.CustomerId = request.CustomerId.Value.ToString();
+            }
+
+            if (request.Comment is not null)
+            {
+                rpcRequest.Comment = request.Comment;
+            }
 
             if (request.Items is not null)
             {
                 foreach (var item in request.Items)
                 {
-                    rpcRequest.Items.Add(new FeedbackItemInfo
+                    var mappedItem = new FeedbackItemInfo
                     {
                         OrderItemRef = item.OrderItemRef.ToString(),
-                        Star = item.Star,
-                        Comment = item.Comment ?? string.Empty
-                    });
+                        Star = item.Star
+                    };
+
+                    if (item.Comment is not null)
+                    {
+                        mappedItem.Comment = item.Comment;
+                    }
+
+                    rpcRequest.Items.Add(mappedItem);
                 }
             }
 
@@ -124,16 +138,16 @@ public sealed class FeedbackController(Backend.Contracts.Customer.FeedbackGrpc.F
         {
             FeedbackId = info.FeedbackId,
             OrderRef = info.OrderRef,
-            CustomerId = string.IsNullOrEmpty(info.CustomerId) ? null : info.CustomerId,
-            CustomerName = info.CustomerName,
+            CustomerId = info.HasCustomerId && !string.IsNullOrEmpty(info.CustomerId) ? info.CustomerId : null,
+            CustomerName = info.HasCustomerName ? info.CustomerName : null,
             Star = info.Star,
-            Comment = info.Comment,
+            Comment = info.HasComment ? info.Comment : null,
             SubmittedAt = info.SubmittedAt,
             Items = info.Items.Select(i => new
             {
                 OrderItemRef = i.OrderItemRef,
                 Star = i.Star,
-                Comment = i.Comment
+                Comment = i.HasComment ? i.Comment : null
             }).ToList()
         };
     }

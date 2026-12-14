@@ -2,6 +2,7 @@ using Restaurant.API.Management;
 using Backend.Contracts.Restaurant;
 using Grpc.Core;
 using Restaurant.BLL.Interfaces;
+using Restaurant.Common.DTOs;
 
 namespace Restaurant.API.GrpcServices;
 
@@ -10,17 +11,7 @@ public sealed class TableSessionGrpcService(ITableSessionService service) : Tabl
     public override async Task<TableSessionScanReply> OpenForWaiter(IdRequest request, ServerCallContext context)
     {
         var result = await service.OpenForWaiter(ManagementMapping.Id(request.Id), context.CancellationToken);
-        return new TableSessionScanReply
-        {
-            TableSessionId = result.TableSessionId.ToString(),
-            TableId = result.TableId.ToString(),
-            TableCode = result.TableCode,
-            AreaId = result.AreaId.ToString(),
-            RestaurantId = result.RestaurantId.ToString(),
-            Status = result.Status,
-            OpenedAt = result.OpenedAt.ToString("O"),
-            IsNewSession = result.IsNewSession
-        };
+        return MapScan(result);
     }
 
     public override async Task<OrderSessionReply> GetForOrdering(OrderSessionRequest request, ServerCallContext context)
@@ -33,6 +24,23 @@ public sealed class TableSessionGrpcService(ITableSessionService service) : Tabl
 
         var result = await service.GetForOrdering(id, request.HasTableId ? Guid.Parse(request.TableId) : null,
             request.GuestToken, context.CancellationToken);
+        return MapOrderSession(result);
+    }
+
+    public override async Task<OrderSessionReply> GetForServing(IdRequest request, ServerCallContext context)
+    {
+        var result = await service.GetForServing(ManagementMapping.Id(request.Id), context.CancellationToken);
+        return MapOrderSession(result);
+    }
+
+    public override async Task<Google.Protobuf.WellKnownTypes.Empty> CloseEmptySession(IdRequest request, ServerCallContext context)
+    {
+        await service.CloseEmptySession(ManagementMapping.Id(request.Id), context.CancellationToken);
+        return new Google.Protobuf.WellKnownTypes.Empty();
+    }
+
+    private static OrderSessionReply MapOrderSession(OrderSessionDto result)
+    {
         var reply = new OrderSessionReply
         {
             TableSessionId = result.TableSessionId.ToString()
@@ -53,22 +61,40 @@ public sealed class TableSessionGrpcService(ITableSessionService service) : Tabl
             reply.ExpiresAt = DateTime.SpecifyKind(result.ExpiresAt!.Value, DateTimeKind.Utc).ToString("O");
         }
 
+        if (result.PaidCheckoutId.HasValue)
+        {
+            reply.PaidCheckoutId = result.PaidCheckoutId.Value.ToString();
+        }
+
         return reply;
     }
 
     public override async Task<TableSessionScanReply> Scan(QrTokenRequest request, ServerCallContext context)
     {
         var result = await service.Scan(request.Token, context.CancellationToken);
-        return new TableSessionScanReply
+        return MapScan(result);
+    }
+
+    private static TableSessionScanReply MapScan(TableSessionScanDto result)
+    {
+        var reply = new TableSessionScanReply
         {
             TableSessionId = result.TableSessionId.ToString(),
             TableId = result.TableId.ToString(),
             TableCode = result.TableCode,
             AreaId = result.AreaId.ToString(),
             RestaurantId = result.RestaurantId.ToString(),
+            RestaurantName = result.RestaurantName,
+            AreaName = result.AreaName,
             Status = result.Status,
             OpenedAt = result.OpenedAt.ToString("O"),
             IsNewSession = result.IsNewSession
         };
+        if (result.LogoUrl is not null)
+        {
+            reply.LogoUrl = result.LogoUrl;
+        }
+
+        return reply;
     }
 }

@@ -9,6 +9,20 @@ namespace Restaurant.API.GrpcServices;
 
 public sealed class TableGrpcService(ITableService service) : TableGrpc.TableGrpcBase
 {
+    public override async Task<TableCodeListReply> GetDisplayCodes(TableCodeListRequest request, ServerCallContext context)
+    {
+        Guid? restaurantId = request.HasRestaurantId ? ManagementMapping.Id(request.RestaurantId) : null;
+        var codes = await service.GetDisplayCodes(restaurantId, request.TableIds.Select(ManagementMapping.Id).ToArray(),
+            context.CancellationToken);
+        var reply = new TableCodeListReply();
+        reply.Items.AddRange(codes.Select(entry => new TableCodeInfo
+        {
+            TableId = entry.Key.ToString(),
+            TableCode = entry.Value
+        }));
+        return reply;
+    }
+
     public override async Task<ServiceTablePage> GetServiceTables(ListRequest request, ServerCallContext context)
     {
         var page = await service.GetServiceTables(ManagementMapping.ToDto(request), context.CancellationToken);

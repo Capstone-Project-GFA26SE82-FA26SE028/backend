@@ -25,13 +25,22 @@ message CheckoutLockInfo {
 
 service BillingOrderGrpc {
   rpc GetBySession(BillingOrderRequest) returns (BillingOrderSnapshot);
+  rpc GetForPaymentReview(BillingOrderRequest) returns (BillingOrderSnapshot);
+  rpc GetReportChannels(OrderReportChannelsRequest) returns (OrderReportChannelsReply);
+  rpc GetReportItems(OrderReportChannelsRequest) returns (ReportOrdersReply);
+  rpc GetReportItemsByLines(OrderReportLineLookupRequest) returns (ReportOrdersReply);
 }
-message BillingOrderRequest { string table_session_id = 1; }
+message BillingOrderRequest {
+  string table_session_id = 1;
+  optional string joint_bill_id = 2;
+}
 message BillingOrderSnapshot {
   string table_session_id = 1;
   string restaurant_id = 2;
   int32 pending_order_count = 3;
   repeated BillingOrderLine items = 4;
+  optional string customer_ref = 5;
+  repeated BillingOrderLine pending_items = 6;
 }
 message BillingOrderLine {
   string order_id = 1;
@@ -44,6 +53,11 @@ message BillingOrderLine {
   string unit_price = 8;
   string status = 9;
   repeated QuotedOptionInfo options = 10;
+  optional string cogs_snapshot = 11;
+  string order_status = 12;
+  bool is_returnable = 13;
+  int32 pending_cancellation_quantity = 14;
+  int32 committed_return_quantity = 15;
 }
 
 message OrderingAccess { string table_session_id = 1; string guest_token = 2; }
@@ -53,11 +67,16 @@ message CartCreateRequest { OrderingAccess access = 1; }
 message CartIdRequest { OrderingAccess access = 1; string cart_id = 2; string version = 3; }
 message CartUpdateRequest { OrderingAccess access = 1; string cart_id = 2; string version = 3; repeated SelectionInfo items = 4; }
 message QuotedOptionInfo { string option_id = 1; string name = 2; int32 quantity = 3; string extra_price = 4; }
-message QuotedItemInfo { string item_id = 1; string name = 2; string recipe_version_id = 3; int32 quantity = 4; string unit_price = 5; repeated QuotedOptionInfo options = 6; optional string kitchen_station_id = 7; optional int32 preparation_time_minutes = 8; }
+message QuotedItemInfo { string item_id = 1; string name = 2; string recipe_version_id = 3; int32 quantity = 4; string unit_price = 5; repeated QuotedOptionInfo options = 6; optional string kitchen_station_id = 7; optional int32 preparation_time_minutes = 8; optional string image_url = 9; }
 message QuoteErrorInfo { int32 line_index = 1; string code = 2; string message = 3; }
 message QuoteInfo { bool is_valid = 1; string message = 2; string evaluated_at = 3; optional string total_amount = 4; repeated QuotedItemInfo items = 5; repeated QuoteErrorInfo errors = 6; }
-message CartInfo { string cart_id = 1; string table_session_id = 2; string expires_at = 3; string version = 4; repeated SelectionInfo items = 5; QuoteInfo quote = 6; }
+message CartInfo { string cart_id = 1; string table_session_id = 2; string expires_at = 3; string version = 4; repeated SelectionInfo items = 5; QuoteInfo quote = 6; string restaurant_id = 7; }
+message TakeawayCartRequest {
+  string restaurant_id = 1; optional string cart_id = 2; string operation = 3; string version = 4;
+  repeated SelectionInfo items = 5;
+}
 service CartGrpc {
+  rpc Takeaway(TakeawayCartRequest) returns (CartInfo);
   rpc Create(CartCreateRequest) returns (CartInfo);
   rpc GetById(CartIdRequest) returns (CartInfo);
   rpc Update(CartUpdateRequest) returns (CartInfo);
@@ -66,12 +85,113 @@ service CartGrpc {
 message CreateOrderRequest { OrderingAccess access = 1; string idempotency_key = 2; optional string cart_id = 3; optional string cart_version = 4; optional string table_id = 5; repeated SelectionInfo items = 6; optional string channel = 7; }
 message OrderIdRequest { OrderingAccess access = 1; string order_id = 2; string version = 3; }
 message OrderListRequest { OrderingAccess access = 1; int32 page = 2; int32 page_size = 3; }
-message OrderLineInfo { string order_item_id = 1; string item_id = 2; optional string recipe_version_id = 3; string name_snapshot = 4; int32 quantity = 5; string unit_price_snapshot = 6; string line_total = 7; optional string note = 8; string status = 9; repeated QuotedOptionInfo options = 10; }
-message OrderInfo { string order_id = 1; string order_number = 2; string table_session_id = 3; string source = 4; string status = 5; string version = 6; optional string created_by = 7; string created_at = 8; optional string confirmed_by = 9; optional string confirmed_at = 10; string total_amount = 11; repeated OrderLineInfo items = 12; optional string channel = 13; }
+message OrderLineInfo { int32 cancelled_quantity = 11; int32 remaining_quantity = 12; string order_item_id = 1; string item_id = 2; optional string recipe_version_id = 3; string name_snapshot = 4; int32 quantity = 5; string unit_price_snapshot = 6; string line_total = 7; optional string note = 8; string status = 9; repeated QuotedOptionInfo options = 10; }
+message OrderDeliveryInfo {
+  string provider = 1;
+  optional string quotation_id = 2;
+  optional string external_order_id = 3;
+  string service_type = 4;
+  string status = 5;
+  string fee_amount = 6;
+  string currency = 7;
+  optional string share_link = 8;
+  optional string driver_id = 9;
+  optional string driver_name = 10;
+  optional string driver_phone = 11;
+  optional string driver_plate = 12;
+  optional string last_error = 13;
+  optional string updated_at = 14;
+}
+message OrderInfo { string order_id = 1; string order_number = 2; string table_session_id = 3; string source = 4; string status = 5; string version = 6; optional string created_by = 7; string created_at = 8; optional string confirmed_by = 9; optional string confirmed_at = 10; string total_amount = 11; repeated OrderLineInfo items = 12; optional string channel = 13; string restaurant_id = 14;
+  string pickup_name = 15; string pickup_phone = 16; reserved 17; reserved "pickup_at"; string pickup_code = 18;
+  string payment_status = 19; string checkout_url = 20; string cancellation_reason = 21;
+  bool cancellation_requested = 22; string ready_for_pickup_at = 23; string refunded_at = 24; string refund_reference = 25;
+  string refund_evidence = 26; optional string customer_user_id = 27;
+  string fulfillment_type = 28; optional string delivery_address = 29; optional string delivery_latitude = 30;
+  optional string delivery_longitude = 31; optional string delivery_note = 32; string delivery_fee = 33;
+  optional OrderDeliveryInfo delivery = 34;
+  repeated string kitchen_station_ids = 35;
+}
 message CreateOrderReply { OrderInfo result = 1; bool created = 2; }
 message OrderListReply { repeated OrderInfo items = 1; }
 message ServeOrderItemRequest { OrderingAccess access = 1; string order_id = 2; string order_item_id = 3; optional string version = 4; }
+message TakeawayCreateRequest {
+  string restaurant_id = 1; string idempotency_key = 2; repeated SelectionInfo items = 3; // Legacy staff payload is rejected; online submission requires a cart.
+  string cart_id = 4; string cart_version = 5; string pickup_name = 6; string pickup_phone = 7; reserved 8; reserved "pickup_at";
+  string fulfillment_type = 9; optional string delivery_address = 10; optional string delivery_latitude = 11;
+  optional string delivery_longitude = 12; optional string delivery_note = 13; optional string delivery_quotation_id = 14;
+}
+message TakeawayDeliveryQuoteRequest {
+  string restaurant_id = 1;
+  string delivery_address = 2;
+  string delivery_latitude = 3;
+  string delivery_longitude = 4;
+  optional string service_type = 5;
+}
+message TakeawayDeliveryQuoteReply {
+  string quotation_id = 1;
+  string service_type = 2;
+  string fee_amount = 3;
+  string currency = 4;
+  string expires_at = 5;
+  optional int32 distance_meters = 6;
+}
+message LalamoveWebhookRequest {
+  string raw_body = 1;
+  string request_path = 2;
+}
+message LalamoveWebhookReply {
+  bool received = 1;
+  optional string order_id = 2;
+  optional string restaurant_id = 3;
+  optional string customer_user_id = 4;
+  optional string order_status = 5;
+  optional string delivery_status = 6;
+}
+message TakeawayIdRequest {
+  string restaurant_id = 1; string order_id = 2; string version = 3; string reason = 4;
+  string pickup_code = 5; bool handover_confirmed = 6; string refund_reference = 7; string refund_evidence = 8;
+  bytes refund_receipt_image = 9;
+}
+message MyTakeawayOrdersRequest { int32 page = 1; int32 page_size = 2; optional string status = 3; }
+message MyTakeawayOrdersReply { repeated OrderInfo items = 1; int32 total_count = 2; }
+message TakeawayListRequest { string restaurant_id = 1; int32 page = 2; int32 page_size = 3; optional string status = 4; }
+message PopularItemsRequest {
+  OrderingAccess access = 1;
+  int32 limit = 2;
+  int32 days = 3;
+  optional string customer_ref = 4;
+}
+message PopularItemInfo {
+  string item_id = 1;
+  int32 total_quantity = 2;
+  int32 order_count = 3;
+}
+message PopularItemsReply {
+  string restaurant_id = 1;
+  repeated PopularItemInfo items = 2;
+  repeated PopularItemInfo customer_favorites = 3;
+  bool is_customer_authenticated = 4;
+  optional string customer_name = 5;
+}
 service OrderGrpc {
+  rpc GetPopularItems(PopularItemsRequest) returns (PopularItemsReply);
+  rpc QuoteTakeawayDelivery(TakeawayDeliveryQuoteRequest) returns (TakeawayDeliveryQuoteReply);
+  rpc DispatchTakeawayDelivery(TakeawayIdRequest) returns (OrderInfo);
+  rpc SyncTakeawayDelivery(TakeawayIdRequest) returns (OrderInfo);
+  rpc CancelTakeawayDelivery(TakeawayIdRequest) returns (OrderInfo);
+  rpc ProcessLalamoveWebhook(LalamoveWebhookRequest) returns (LalamoveWebhookReply);
+  rpc AcceptTakeaway(TakeawayIdRequest) returns (OrderInfo);
+  rpc RejectTakeaway(TakeawayIdRequest) returns (OrderInfo);
+  rpc GetRefundAccount(TakeawayIdRequest) returns (RefundAccountInfo);
+  rpc SaveRefundAccount(RefundAccountRequest) returns (RefundAccountInfo);
+  rpc VerifyTakeawayRefund(TakeawayIdRequest) returns (OrderInfo);
+  rpc CreateTakeaway(TakeawayCreateRequest) returns (CreateOrderReply);
+  rpc GetTakeawayById(TakeawayIdRequest) returns (OrderInfo);
+  rpc GetAllTakeaway(TakeawayListRequest) returns (OrderListReply);
+  rpc GetMyTakeawayOrders(MyTakeawayOrdersRequest) returns (MyTakeawayOrdersReply);
+  rpc CollectTakeaway(TakeawayIdRequest) returns (OrderInfo);
+  rpc CancelTakeaway(TakeawayIdRequest) returns (OrderInfo);
   rpc Create(CreateOrderRequest) returns (CreateOrderReply);
   rpc GetById(OrderIdRequest) returns (OrderInfo);
   rpc GetAll(OrderListRequest) returns (OrderListReply);
@@ -129,6 +249,9 @@ message KitchenTaskInfo {
   optional int32 estimated_minutes = 21;
   optional string due_at = 22;
   bool is_late = 23;
+  string channel = 24;
+  optional string customer_user_id = 25;
+  optional string order_status = 26;
 }
 message KitchenTaskPage {
   repeated KitchenTaskInfo items = 1;
@@ -173,9 +296,16 @@ message KitchenBatchListReply {
 message KitchenBatchActionRequest {
   repeated string task_ids = 1;
 }
+message TakeawayOrderTargetInfo {
+  string order_id = 1;
+  string restaurant_id = 2;
+  string customer_user_id = 3;
+  string status = 4;
+}
 message KitchenBatchActionReply {
   int32 affected_count = 1;
   string status = 2;
+  repeated TakeawayOrderTargetInfo takeaway_orders = 3;
 }
 message KitchenTaskRemakeRequest {
   string id = 1;
@@ -202,3 +332,124 @@ service KitchenTaskGrpc {
   rpc RemakeTask(KitchenTaskRemakeRequest) returns (KitchenTaskInfo);
   rpc FireCourse(FireCourseRequest) returns (FireCourseReply);
 }
+
+message RefundAccountRequest {
+  string restaurant_id = 1;
+  string order_id = 2;
+  string bank_name = 3;
+  string account_number = 4;
+  string account_holder = 5;
+}
+message RefundAccountInfo {
+  bool submitted = 1;
+  string bank_name = 2;
+  string account_number = 3;
+  string account_holder = 4;
+}
+
+service StaffTransferGuardGrpc { rpc Check(StaffTransferGuardRequest) returns (StaffTransferGuardReply); }
+message StaffTransferGuardRequest { string user_id = 1; }
+message StaffTransferGuardReply { bool has_kitchen_assignment = 1; }
+
+service KitchenAssignmentGrpc {
+  rpc GetAll(KitchenAssignmentListRequest) returns (KitchenAssignmentPage);
+  rpc GetEmployees(google.protobuf.Empty) returns (KitchenEmployeeList);
+  rpc GetById(KitchenAssignmentRequest) returns (KitchenAssignmentInfo);
+  rpc Create(KitchenAssignmentRequest) returns (KitchenAssignmentInfo);
+  rpc Update(KitchenAssignmentRequest) returns (KitchenAssignmentInfo);
+  rpc Delete(KitchenAssignmentRequest) returns (google.protobuf.Empty);
+}
+message KitchenAssignmentListRequest { int32 page = 1; int32 page_size = 2; }
+message KitchenAssignmentRequest { string station_id = 1; string user_id = 2; string expected_user_id = 3; }
+message KitchenEmployeeInfo {
+  string user_id = 1; string full_name = 2; string user_name = 3; string email = 4;
+  string avatar_url = 5; string role_id = 6; bool is_active = 7;
+}
+message KitchenEmployeeList { repeated KitchenEmployeeInfo items = 1; }
+message KitchenAssignmentInfo {
+  string kitchen_station_id = 1; string kitchen_station_code = 2; string kitchen_station_name = 3;
+  bool station_active = 4; string user_id = 5; KitchenEmployeeInfo employee = 6;
+}
+message KitchenAssignmentPage {
+  repeated KitchenAssignmentInfo items = 1; int32 total_count = 2; int32 page = 3; int32 page_size = 4;
+}
+
+service CancellationRequestGrpc {
+  rpc CancelByStaff(CancellationWriteRequest) returns (CancellationCreateReply);
+  rpc ReturnByStaff(CancellationWriteRequest) returns (CancellationCreateReply);
+  rpc Create(CancellationWriteRequest) returns (CancellationCreateReply);
+  rpc GetAll(CancellationListRequest) returns (CancellationPage);
+  rpc GetAllForStaffActivity(CancellationListRequest) returns (CancellationPage);
+  rpc GetById(CancellationDecisionRequest) returns (CancellationInfo);
+  rpc Approve(CancellationDecisionRequest) returns (CancellationInfo);
+  rpc Reject(CancellationDecisionRequest) returns (CancellationInfo);
+}
+message CancellationWriteRequest {
+  OrderingAccess access = 1; string idempotency_key = 2; string order_item_id = 3;
+  int32 quantity = 4; string reason = 5;
+}
+message CancellationDecisionRequest { OrderingAccess access = 1; string id = 2; string reason = 3; }
+message CancellationListRequest { OrderingAccess access = 1; string status = 2; int32 page = 3; int32 page_size = 4; }
+message CancellationInfo {
+  string source = 15;
+  optional string restaurant_id = 16;
+  string cancellation_request_id = 1; string table_session_id = 2; string order_id = 3; string order_number = 4;
+  string order_item_id = 5; string item_name = 6; int32 quantity = 7; string reason = 8;
+  string requested_by_ref = 9; optional string decided_by_ref = 10; string status = 11;
+  string requested_at = 12; optional string decided_at = 13; optional string decision_reason = 14;
+}
+message CancellationCreateReply { CancellationInfo result = 1; bool created = 2; }
+message CancellationPage { repeated CancellationInfo items = 1; int32 total_count = 2; int32 page = 3; int32 page_size = 4; }
+
+service TableTransferGrpc {
+  rpc Execute(TableTransferRequest) returns (TableTransferReply);
+  rpc Get(TableTransferIdRequest) returns (TableTransferReply);
+}
+message TableTransferRequest { string payload = 1; }
+message TableTransferIdRequest { string operation_id = 1; }
+message TableTransferReply { string payload = 1; }
+
+message OrderReportChannelsRequest {
+  string restaurant_id = 1;
+  repeated string order_ids = 2;
+}
+message OrderReportChannelInfo {
+  string order_id = 1;
+  string channel = 2;
+}
+message OrderReportChannelsReply {
+  string restaurant_id = 1;
+  repeated OrderReportChannelInfo items = 2;
+}
+
+message ReportOrdersReply {
+  string restaurant_id = 1;
+  repeated ReportOrderSnapshotInfo items = 2;
+}
+message ReportOrderSnapshotInfo {
+  string order_id = 1;
+  string channel = 2;
+  string status = 3;
+  repeated ReportOrderItemInfo items = 4;
+}
+message ReportOrderItemInfo {
+  string order_item_id = 1;
+  string item_id = 2;
+  string name = 3;
+  string unit_price = 4;
+  int32 quantity = 5;
+  int32 cancelled_quantity = 6;
+  string status = 7;
+  repeated QuotedOptionInfo options = 8;
+  optional string cogs_snapshot = 9;
+  optional bool cooking_started = 10;
+}
+
+message OrderReportLineLookupRequest { string restaurant_id = 1; repeated string order_item_ids = 2; }
+
+service JointCheckoutGrpc {
+  rpc Freeze(JointCheckoutPayload) returns (google.protobuf.Empty);
+  rpc Release(JointCheckoutPayload) returns (google.protobuf.Empty);
+  rpc Bind(JointCheckoutPayload) returns (google.protobuf.Empty);
+}
+message JointCheckoutPayload { string payload = 1; }

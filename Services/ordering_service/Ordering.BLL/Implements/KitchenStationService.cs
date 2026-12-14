@@ -32,13 +32,16 @@ public sealed class KitchenStationService(
     public async Task<KitchenStationPageDTO> GetAll(
         int page, int pageSize, string? search, bool? isActive, CancellationToken ct)
     {
-        await access.RequireAsync(false, ct);
+        var actor = await access.RequireStationAccessAsync(false, ct);
         if (page < 1 || pageSize is < 1 or > 100
             || (long)(page - 1) * pageSize > int.MaxValue || search?.Length > 255)
         {
             throw new OrderingException(400, "Phân trang hoặc từ khóa tìm kiếm không hợp lệ.");
         }
-        var result = await repository.GetPageAsync(page, pageSize, search?.Trim(), isActive, ct);
+        var assignedUserId = string.Equals(actor.RoleId, "kitchen", StringComparison.Ordinal)
+            ? actor.UserId
+            : (Guid?)null;
+        var result = await repository.GetPageAsync(page, pageSize, search?.Trim(), isActive, ct, assignedUserId);
         return new KitchenStationPageDTO
         {
             Items = result.Items.Select(Map).ToList(),
@@ -50,8 +53,14 @@ public sealed class KitchenStationService(
 
     public async Task<KitchenStationDTO> GetById(Guid id, CancellationToken ct)
     {
-        await access.RequireAsync(false, ct);
-        return Map(await Find(id, ct));
+        var actor = await access.RequireStationAccessAsync(false, ct);
+        var station = await Find(id, ct);
+        if (string.Equals(actor.RoleId, "kitchen", StringComparison.Ordinal)
+            && !await repository.IsUserAssignedAsync(id, actor.UserId, ct))
+        {
+            throw new OrderingException(403, "Bạn chưa được phân công phụ trách trạm bếp này.");
+        }
+        return Map(station);
     }
 
     public async Task<KitchenStationDTO> Update(Guid id, KitchenStationWriteDTO request, CancellationToken ct)

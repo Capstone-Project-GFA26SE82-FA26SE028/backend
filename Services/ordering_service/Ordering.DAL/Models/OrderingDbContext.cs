@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Ordering.DAL.Models;
 
-public partial class OrderingDbContext : DbContext
+public partial class OrderingDbContext : Shared.Persistence.RestaurantIsolation.RestaurantDbContext
 {
     public OrderingDbContext()
     {
@@ -14,6 +14,11 @@ public partial class OrderingDbContext : DbContext
 
     public OrderingDbContext(DbContextOptions<OrderingDbContext> options)
         : base(options)
+    {
+    }
+
+    public OrderingDbContext(DbContextOptions<OrderingDbContext> options,
+        Shared.Persistence.RestaurantIsolation.RestaurantDataScope scope) : base(options, scope)
     {
     }
 
@@ -37,9 +42,15 @@ public partial class OrderingDbContext : DbContext
 
     public virtual DbSet<Order> Orders { get; set; }
 
+    public virtual DbSet<OrderDelivery> OrderDeliveries { get; set; }
+
+    public virtual DbSet<DeliveryWebhook> DeliveryWebhooks { get; set; }
+
     public virtual DbSet<OrderItem> OrderItems { get; set; }
 
     public virtual DbSet<OrderItemOption> OrderItemOptions { get; set; }
+
+    public virtual DbSet<OrderItemReturn> OrderItemReturns { get; set; }
 
     public virtual DbSet<ServiceRecord> ServiceRecords { get; set; }
 
@@ -48,11 +59,16 @@ public partial class OrderingDbContext : DbContext
         modelBuilder.Entity<CancellationRequest>(entity =>
         {
             entity.ToTable("CancellationRequest");
+            entity.Property(e => e.Source).IsRequired().HasMaxLength(20).IsUnicode(false).HasDefaultValue("Customer");
+            entity.HasIndex(e => e.OrderItemId).IsUnique()
+                .HasDatabaseName("UX_CancellationRequest_PendingItem").HasFilter("[Status] = 'Pending'");
 
             entity.Property(e => e.CancellationRequestId).ValueGeneratedNever();
             entity.Property(e => e.Reason)
                 .IsRequired()
-                .IsUnicode(false);
+                .HasMaxLength(1000);
+            entity.Property(e => e.DecidedAt).HasColumnType("datetime");
+            entity.Property(e => e.DecisionReason).HasMaxLength(1000);
             entity.Property(e => e.RequestedAt).HasColumnType("datetime");
             entity.Property(e => e.Status)
                 .IsRequired()
@@ -78,7 +94,6 @@ public partial class OrderingDbContext : DbContext
             entity.ToTable("CartItem");
 
             entity.Property(e => e.CartItemId).ValueGeneratedNever();
-            entity.Property(e => e.Note).IsUnicode(false);
 
             entity.HasOne(d => d.Cart).WithMany(p => p.CartItems)
                 .HasForeignKey(d => d.CartId)
@@ -120,14 +135,15 @@ public partial class OrderingDbContext : DbContext
 
         modelBuilder.Entity<KitchenAssignment>(entity =>
         {
-            entity.HasKey(e => e.KitchenStationId);
+            entity.HasKey(e => new { e.KitchenStationId, e.UserRef });
 
             entity.ToTable("KitchenAssignment");
 
             entity.Property(e => e.KitchenStationId).ValueGeneratedNever();
+            entity.Property(e => e.UserRef).ValueGeneratedNever();
 
-            entity.HasOne(d => d.KitchenStation).WithOne(p => p.KitchenAssignment)
-                .HasForeignKey<KitchenAssignment>(d => d.KitchenStationId)
+            entity.HasOne(d => d.KitchenStation).WithMany(p => p.KitchenAssignments)
+                .HasForeignKey(d => d.KitchenStationId)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_KitchenAssignment_KitchenStation");
         });
@@ -143,13 +159,13 @@ public partial class OrderingDbContext : DbContext
                 .IsUnicode(false);
             entity.Property(e => e.KitchenStationName)
                 .IsRequired()
-                .HasMaxLength(255)
-                .IsUnicode(false);
+                .HasMaxLength(255);
         });
 
         modelBuilder.Entity<KitchenTask>(entity =>
         {
             entity.ToTable("KitchenTask");
+            entity.Property(e => e.CookingCostSnapshot).HasPrecision(18, 2);
 
             entity.Property(e => e.KitchenTaskId).ValueGeneratedNever();
             entity.Property(e => e.CookingAt).HasColumnType("datetime");
@@ -180,6 +196,28 @@ public partial class OrderingDbContext : DbContext
 
         modelBuilder.Entity<Order>(entity =>
         {
+            entity.HasIndex(e => new { e.RestaurantRef, e.Channel, e.CreatedAt });
+
+            entity.Property(e => e.PickupName).HasMaxLength(100).IsRequired(false);
+            entity.Property(e => e.PickupPhone).HasMaxLength(20).IsRequired(false);
+            entity.Property(e => e.PickupCode).HasMaxLength(64).IsRequired(false);
+            entity.Property(e => e.PaymentStatus).HasMaxLength(30).IsRequired(false);
+            entity.Property(e => e.CheckoutUrl).HasMaxLength(2048).IsRequired(false);
+            entity.Property(e => e.CancellationReason).HasMaxLength(1000).IsRequired(false);
+            entity.Property(e => e.RefundBankName).HasMaxLength(100).IsRequired(false);
+            entity.Property(e => e.RefundAccountNumber).HasMaxLength(34).IsRequired(false);
+            entity.Property(e => e.RefundAccountHolder).HasMaxLength(150).IsRequired(false);
+            entity.Property(e => e.RefundReference).HasMaxLength(255).IsRequired(false);
+            entity.Property(e => e.FulfillmentType)
+                .IsRequired()
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .HasDefaultValue("Pickup");
+            entity.Property(e => e.DeliveryAddress).HasMaxLength(500).IsRequired(false);
+            entity.Property(e => e.DeliveryLatitude).HasPrecision(9, 6);
+            entity.Property(e => e.DeliveryLongitude).HasPrecision(9, 6);
+            entity.Property(e => e.DeliveryNote).HasMaxLength(500).IsRequired(false);
+            entity.Property(e => e.DeliveryFee).HasColumnType("decimal(18, 2)").HasDefaultValue(0m);
             entity.ToTable("Order");
 
             entity.Property(e => e.OrderId).ValueGeneratedNever();
@@ -218,9 +256,8 @@ public partial class OrderingDbContext : DbContext
             entity.Property(e => e.OrderItemId).ValueGeneratedNever();
             entity.Property(e => e.NameSnapshot)
                 .IsRequired()
-                .HasMaxLength(255)
-                .IsUnicode(false);
-            entity.Property(e => e.Note).IsUnicode(false);
+                .HasMaxLength(255);
+
             entity.Property(e => e.Status)
                 .IsRequired()
                 .HasMaxLength(50)
@@ -245,8 +282,7 @@ public partial class OrderingDbContext : DbContext
             entity.Property(e => e.ExtraPriceSnapshot).HasColumnType("decimal(18, 2)");
             entity.Property(e => e.NameSnapshot)
                 .IsRequired()
-                .HasMaxLength(255)
-                .IsUnicode(false);
+                .HasMaxLength(255);
 
             entity.HasOne(d => d.OrderItem).WithMany(p => p.OrderItemOptions)
                 .HasForeignKey(d => d.OrderItemId)
@@ -292,7 +328,79 @@ public partial class OrderingDbContext : DbContext
                 .IsUnicode(false);
         });
 
+        modelBuilder.Entity<OrderDelivery>(entity =>
+        {
+            entity.ToTable("OrderDelivery");
+
+            entity.HasIndex(e => e.OrderId, "UX_OrderDelivery_OrderId").IsUnique();
+            entity.HasIndex(e => e.ExternalOrderId, "IX_OrderDelivery_ExternalOrderId")
+                .HasFilter("([ExternalOrderId] IS NOT NULL)");
+
+            entity.Property(e => e.OrderDeliveryId).ValueGeneratedNever();
+            entity.Property(e => e.Provider).IsRequired().HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.ServiceType).IsRequired().HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.QuotationId).HasMaxLength(100);
+            entity.Property(e => e.PickupStopId).HasMaxLength(100);
+            entity.Property(e => e.DropoffStopId).HasMaxLength(100);
+            entity.Property(e => e.ExternalOrderId).HasMaxLength(100);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(50).IsUnicode(false);
+            entity.Property(e => e.FeeAmount).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.Currency).IsRequired().HasMaxLength(10).IsUnicode(false).HasDefaultValue("VND");
+            entity.Property(e => e.ShareLink).HasMaxLength(2048);
+            entity.Property(e => e.DriverId).HasMaxLength(100);
+            entity.Property(e => e.DriverName).HasMaxLength(150);
+            entity.Property(e => e.DriverPhone).HasMaxLength(30);
+            entity.Property(e => e.DriverPlate).HasMaxLength(50);
+            entity.Property(e => e.LastError).HasMaxLength(1000);
+
+            entity.HasOne(d => d.Order).WithOne(p => p.OrderDelivery)
+                .HasForeignKey<OrderDelivery>(d => d.OrderId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_OrderDelivery_Order");
+        });
+
+        modelBuilder.Entity<DeliveryWebhook>(entity =>
+        {
+            entity.ToTable("DeliveryWebhook");
+
+            entity.HasIndex(e => new { e.Provider, e.EventId }, "UX_DeliveryWebhook_Provider_EventId").IsUnique();
+
+            entity.Property(e => e.DeliveryWebhookId).ValueGeneratedNever();
+            entity.Property(e => e.Provider).IsRequired().HasMaxLength(30).IsUnicode(false);
+            entity.Property(e => e.EventId).IsRequired().HasMaxLength(150);
+            entity.Property(e => e.EventType).IsRequired().HasMaxLength(100).IsUnicode(false);
+            entity.Property(e => e.ExternalOrderId).HasMaxLength(100);
+            entity.Property(e => e.Payload).IsRequired();
+        });
+
+        modelBuilder.Entity<OrderItemReturn>(entity =>
+        {
+            entity.ToTable("OrderItemReturn");
+
+            entity.HasKey(e => e.OrderItemReturnId);
+            entity.HasIndex(e => new { e.JointBillId, e.OrderItemId }, "UX_OrderItemReturn_Bill_Item").IsUnique();
+            entity.HasIndex(e => e.OrderItemId, "IX_OrderItemReturn_OrderItemId");
+
+            entity.Property(e => e.OrderItemReturnId).ValueGeneratedNever();
+            entity.Property(e => e.Reason)
+                .IsRequired()
+                .HasMaxLength(1000);
+            entity.Property(e => e.Status)
+                .IsRequired()
+                .HasMaxLength(30)
+                .IsUnicode(false);
+            entity.Property(e => e.SnapshotJson).IsRequired();
+
+            entity.HasOne(d => d.OrderItem).WithMany(p => p.OrderItemReturns)
+                .HasForeignKey(d => d.OrderItemId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_OrderItemReturn_OrderItem");
+        });
+
+        ConfigureTableTransfers(modelBuilder);
         OnModelCreatingPartial(modelBuilder);
+        Shared.Persistence.Notifications.NotificationOutboxModel.Configure(modelBuilder);
+        ConfigureRestaurantIsolation(modelBuilder);
     }
 
     partial void OnModelCreatingPartial(ModelBuilder modelBuilder);

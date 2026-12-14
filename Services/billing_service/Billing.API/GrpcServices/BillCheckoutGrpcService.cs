@@ -1,3 +1,4 @@
+using System.Globalization;
 using Backend.Contracts.Billing;
 using Billing.BLL.Interfaces;
 using Billing.Common.DTOs;
@@ -23,6 +24,41 @@ public sealed class BillCheckoutGrpcService(IBillCheckoutService service) : Bill
         return Map(await service.Synchronize(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
     }
 
+    public override async Task<PreparedBillInfo> Prepare(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return MapPrepared(await service.Prepare(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
+    public override async Task<PreparedBillInfo> PrepareAtCounter(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return MapPrepared(await service.PrepareAtCounter(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
+    public override async Task<PreparedBillInfo> PresentAtCounter(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return MapPrepared(await service.PresentAtCounter(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
+    public override async Task<PreparedBillInfo> Recall(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return MapPrepared(await service.Recall(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
+    public override async Task<PreparedBillInfo> GetPrepared(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return MapPrepared(await service.GetPrepared(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
+    public override async Task<PreparedBillInfo> Present(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return MapPrepared(await service.Present(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
+    public override async Task<BillCheckoutInfo> CancelBill(BillCheckoutRequest request, ServerCallContext context)
+    {
+        return Map(await service.CancelBill(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
+    }
+
     public override async Task<BillCheckoutInfo> Cancel(BillCheckoutRequest request, ServerCallContext context)
     {
         return Map(await service.Cancel(Id(request.TableSessionId), Id(request.CheckoutId), context.CancellationToken));
@@ -44,6 +80,25 @@ public sealed class BillCheckoutGrpcService(IBillCheckoutService service) : Bill
         return id;
     }
 
+    private static PreparedBillInfo MapPrepared(PreparedBillDTO value)
+    {
+        var reply = new PreparedBillInfo
+        {
+            CheckoutId = value.CheckoutId.ToString(),
+            TableSessionId = value.TableSessionId.ToString(),
+            CheckoutStatus = value.CheckoutStatus,
+            Bill = BillGrpcService.Map(value.Bill, includeCost: false),
+            PreparedByRef = value.PreparedByRef.ToString(),
+            PreparedAt = value.PreparedAt.ToString("O", CultureInfo.InvariantCulture)
+        };
+        if (value.PresentedAt.HasValue)
+        {
+            reply.PresentedAt = value.PresentedAt.Value.ToString("O", CultureInfo.InvariantCulture);
+        }
+
+        return reply;
+    }
+
     private static BillCheckoutInfo Map(BillCheckoutDTO value)
     {
         var reply = new BillCheckoutInfo
@@ -51,7 +106,8 @@ public sealed class BillCheckoutGrpcService(IBillCheckoutService service) : Bill
             CheckoutId = value.CheckoutId.ToString(),
             TableSessionId = value.TableSessionId.ToString(),
             Status = value.Status,
-            OrderingReopened = value.OrderingReopened
+            OrderingReopened = value.OrderingReopened,
+            CanPreview = value.CanPreview
         };
         if (value.BillId.HasValue)
         {

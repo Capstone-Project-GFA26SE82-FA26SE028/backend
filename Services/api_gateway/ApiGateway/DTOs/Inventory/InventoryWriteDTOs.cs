@@ -22,6 +22,8 @@ public sealed class ReceiptLineDTO
     public Guid? UnitId { get; set; }
     public Guid IngredientId { get; set; }
     public decimal ReceivedQuantity { get; set; }
+    public decimal? PurchaseUnitPrice { get; set; }
+    public decimal? PurchaseAmount { get; set; }
     [Required(ErrorMessage = "Trường {0} là bắt buộc.")]
     public DateOnly? ExpiryDate { get; set; }
 }

@@ -2,6 +2,8 @@ using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using ApiGateway.DTOs.Restaurant;
 using ApiGateway.Exceptions;
+using ApiGateway.Realtime;
+using Backend.Contracts.Restaurant;
 using Shared.Common.DTOs;
 
 namespace ApiGateway.Controllers.RestaurantManagement;
@@ -53,5 +55,50 @@ public abstract class ManagementControllerBase : ControllerBase
             var message = code < 500 ? ex.Status.Detail : "Hệ thống hiện đang bận hoặc tạm thời không khả dụng, vui lòng thử lại sau.";
             return StatusCode(code, new ResponseDTO(message, code));
         }
+    }
+
+    protected async Task PublishTableScopeUpdateAsync(
+        IRestaurantStaffRealtimePublisher? staffRealtimePublisher,
+        AreaGrpc.AreaGrpcClient? areaClient,
+        string? areaId,
+        Guid? tableId,
+        string action,
+        CancellationToken ct)
+    {
+        if (staffRealtimePublisher is null || areaClient is null || !Guid.TryParse(areaId, out var parsedAreaId) || parsedAreaId == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            var area = await areaClient.GetByIdAsync(new IdRequest { Id = parsedAreaId.ToString() }, Options(ct));
+            await PublishTableScopeUpdateAsync(staffRealtimePublisher, area.RestaurantId, tableId, action, ct);
+        }
+        catch (RpcException) when (!ct.IsCancellationRequested)
+        {
+            // Mutation already succeeded; skip realtime broadcast if area lookup fails.
+        }
+    }
+
+    protected Task PublishTableScopeUpdateAsync(
+        IRestaurantStaffRealtimePublisher? staffRealtimePublisher,
+        string? restaurantId,
+        Guid? tableId,
+        string action,
+        CancellationToken ct)
+    {
+        if (staffRealtimePublisher is null || !Guid.TryParse(restaurantId, out var parsedRestaurantId) || parsedRestaurantId == Guid.Empty)
+        {
+            return Task.CompletedTask;
+        }
+
+        return staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+        {
+            RestaurantId = parsedRestaurantId,
+            Scope = "tables",
+            Action = action,
+            TableId = tableId
+        }, ct);
     }
 }

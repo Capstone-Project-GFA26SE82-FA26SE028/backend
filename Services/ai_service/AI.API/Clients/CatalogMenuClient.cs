@@ -1,4 +1,5 @@
 using System.Globalization;
+using AI.API.Diagnostics;
 using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
@@ -9,23 +10,42 @@ using Microsoft.Extensions.Options;
 
 namespace AI.API.Clients;
 
-public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<AISettings> settings) : ICatalogMenuClient
+public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<AISettings> settings, ILogger<CatalogMenuClient> logger) : ICatalogMenuClient
 {
-    public async Task<MenuPageDTO> GetAllAsync(GuestContext guest, string channel, int page, int pageSize, CancellationToken ct)
+    public async Task<MenuPageDTO> GetAllAsync(GuestContext guest, Guid restaurantId, string channel, int page, int pageSize, CancellationToken ct)
     {
-        var reply = await client.GetAllAsync(new MenuListRequest
+        using var timing = new AssistantTiming(logger, "MenuRead");
+        var request = new MenuListRequest
         {
-            Access = Access(guest),
             Channel = channel,
             Page = page,
             PageSize = pageSize
+        };
+        if (guest.IsTakeaway)
+        {
+            request.RestaurantId = restaurantId.ToString();
+        }
+        else
+        {
+            request.Access = Access(guest);
+        }
+
+        var reply = await client.GetAllAsync(request, headers: new Metadata
+        {
+            { "x-restaurant-id", restaurantId.ToString() }
         }, deadline: Deadline(), cancellationToken: ct);
         RequireSuccess(reply.IsSuccess, reply.StatusCode);
         return new MenuPageDTO(reply.Items.Select(item => Map(item, channel)).ToArray(), reply.TotalCount);
     }
 
-    public async Task<MenuItemDTO?> GetByIdAsync(GuestContext guest, string channel, Guid itemId, CancellationToken ct)
+    public async Task<MenuItemDTO?> GetByIdAsync(GuestContext guest, Guid restaurantId, string channel, Guid itemId, CancellationToken ct)
     {
+        if (guest.IsTakeaway)
+        {
+            return await FindTakeawayItemAsync(guest, restaurantId, channel, itemId, ct);
+        }
+
+        using var timing = new AssistantTiming(logger, "MenuRefresh");
         try
         {
             var reply = await client.GetByIdAsync(new MenuItemRequest
@@ -33,6 +53,9 @@ public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<A
                 Access = Access(guest),
                 Channel = channel,
                 ItemId = itemId.ToString()
+            }, headers: new Metadata
+            {
+                { "x-restaurant-id", restaurantId.ToString() }
             }, deadline: Deadline(), cancellationToken: ct);
             if (reply.StatusCode == 404)
             {
@@ -57,6 +80,27 @@ public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<A
         {
             return null;
         }
+    }
+
+    private async Task<MenuItemDTO?> FindTakeawayItemAsync(GuestContext guest, Guid restaurantId, string channel, Guid itemId, CancellationToken ct)
+    {
+        var pageSize = Math.Clamp(settings.Value.MenuPageSize, 1, 100);
+        for (var page = 1; page <= 5; page++)
+        {
+            var result = await GetAllAsync(guest, restaurantId, channel, page, pageSize, ct);
+            var found = result.Items.FirstOrDefault(item => item.ItemId == itemId);
+            if (found is not null)
+            {
+                return found;
+            }
+
+            if (result.Items.Count == 0 || page * pageSize >= result.TotalCount)
+            {
+                break;
+            }
+        }
+
+        return null;
     }
 
     private DateTime Deadline()
@@ -133,7 +177,47 @@ public sealed class CatalogMenuClient(MenuGrpc.MenuGrpcClient client, IOptions<A
             UnavailableReason = item.HasUnavailableReason ? item.UnavailableReason : null,
             Channel = channel,
             EvaluatedAt = at,
-            RequiresOptionSelection = item.OptionGroups.Any(group => group.MinSelection > 0)
+            RequiresOptionSelection = item.OptionGroups.Any(group => group.MinSelection > 0),
+            PreparationTimeMinutes = item.HasPreparationTimeMinutes && item.PreparationTimeMinutes > 0 ? item.PreparationTimeMinutes : null,
+            OptionSummary = FormatOptions(item.OptionGroups)
         };
+    }
+
+    private static string? FormatOptions(Google.Protobuf.Collections.RepeatedField<MenuOptionGroupInfo> groups)
+    {
+        if (groups.Count == 0)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        foreach (var group in groups)
+        {
+            var selectable = group.Options.Where(option => option.CanSelect && !string.IsNullOrWhiteSpace(option.OptionName)).Take(4).ToArray();
+            if (selectable.Length == 0)
+            {
+                continue;
+            }
+
+            var optionsText = string.Join(", ", selectable.Select(option =>
+            {
+                if (decimal.TryParse(option.ExtraPrice, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var extra) && extra > 0)
+                {
+                    return $"{option.OptionName.Trim()} (+{extra.ToString("#,0", CultureInfo.GetCultureInfo("vi-VN"))}₫)";
+                }
+
+                return option.OptionName.Trim();
+            }));
+
+            parts.Add($"{group.OptionGroupName.Trim()}: {optionsText}");
+        }
+
+        if (parts.Count == 0)
+        {
+            return null;
+        }
+
+        var summary = string.Join("; ", parts);
+        return summary.Length <= 160 ? summary : summary[..160];
     }
 }

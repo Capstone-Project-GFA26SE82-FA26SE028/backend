@@ -35,6 +35,97 @@ public sealed class PaymentGrpcService(IPaymentService service) : PaymentGrpc.Pa
         return Map(await service.GetById(Id(request.PaymentId), context.CancellationToken));
     }
 
+    public override async Task<PaymentListPage> GetAll(PaymentListRequest request, ServerCallContext context)
+    {
+        var result = await service.GetAll(new PaymentListQueryDTO
+        {
+            RestaurantId = request.HasRestaurantId ? Id(request.RestaurantId) : null,
+            Page = request.Page,
+            PageSize = request.PageSize,
+            Search = request.HasSearch ? request.Search : null,
+            MethodCode = request.HasMethodCode ? request.MethodCode : null,
+            Status = request.HasStatus ? request.Status : null,
+            From = request.HasFrom ? request.From : null,
+            To = request.HasTo ? request.To : null
+        }, context.CancellationToken);
+
+        var reply = new PaymentListPage
+        {
+            TotalCount = result.TotalCount,
+            Page = result.Page,
+            PageSize = result.PageSize,
+            Summary = new PaymentListSummaryInfo
+            {
+                TotalPaidAmount = result.Summary.TotalPaidAmount.ToString(CultureInfo.InvariantCulture),
+                PaidCount = result.Summary.PaidCount,
+                CashPaidAmount = result.Summary.CashPaidAmount.ToString(CultureInfo.InvariantCulture),
+                BankTransferPaidAmount = result.Summary.BankTransferPaidAmount.ToString(CultureInfo.InvariantCulture),
+                PendingAmount = result.Summary.PendingAmount.ToString(CultureInfo.InvariantCulture),
+                PendingCount = result.Summary.PendingCount
+            }
+        };
+
+        foreach (var item in result.Items)
+        {
+            var entry = new PaymentListItemInfo
+            {
+                Id = item.Id.ToString(),
+                RestaurantId = item.RestaurantId.ToString(),
+                Channel = item.Channel,
+                TableLabel = item.TableLabel,
+                MethodCode = item.MethodCode,
+                Status = item.Status,
+                RawStatus = item.RawStatus,
+                Currency = item.Currency,
+                Amount = item.Amount.ToString(CultureInfo.InvariantCulture),
+                CreatedAt = item.CreatedAt.ToString("O", CultureInfo.InvariantCulture)
+            };
+            if (item.BillId.HasValue)
+            {
+                entry.BillId = item.BillId.Value.ToString();
+            }
+            if (!string.IsNullOrWhiteSpace(item.BillNumber))
+            {
+                entry.BillNumber = item.BillNumber;
+            }
+            if (item.PaidAt.HasValue)
+            {
+                entry.PaidAt = item.PaidAt.Value.ToString("O", CultureInfo.InvariantCulture);
+            }
+            if (item.CashierUserRef.HasValue)
+            {
+                entry.CashierUserRef = item.CashierUserRef.Value.ToString();
+            }
+            if (!string.IsNullOrWhiteSpace(item.CashierName))
+            {
+                entry.CashierName = item.CashierName;
+            }
+            if (!string.IsNullOrWhiteSpace(item.ShiftLabel))
+            {
+                entry.ShiftLabel = item.ShiftLabel;
+            }
+            if (!string.IsNullOrWhiteSpace(item.Reference))
+            {
+                entry.Reference = item.Reference;
+            }
+            if (item.CashReceived.HasValue)
+            {
+                entry.CashReceived = item.CashReceived.Value.ToString(CultureInfo.InvariantCulture);
+            }
+            if (item.ChangeAmount.HasValue)
+            {
+                entry.ChangeAmount = item.ChangeAmount.Value.ToString(CultureInfo.InvariantCulture);
+            }
+            if (!string.IsNullOrWhiteSpace(item.Note))
+            {
+                entry.Note = item.Note;
+            }
+            reply.Items.Add(entry);
+        }
+
+        return reply;
+    }
+
     private static Guid Id(string value)
     {
         if (!Guid.TryParse(value, out var id) || id == Guid.Empty)

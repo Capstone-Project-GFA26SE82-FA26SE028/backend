@@ -2,12 +2,19 @@ using Backend.Contracts.Identity;
 using Grpc.Core;
 using ApiGateway.Settings;
 using ApiGateway.Extensions;
+using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.Configure<PaymentRedirectSettings>(builder.Configuration.GetSection("PaymentRedirects"));
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
     .AddEnvironmentVariables().AddCommandLine(args);
 ApiGateway.Extensions.AIServiceExtensions.AddAssistantClients(builder.Services, builder.Configuration);
 ApiGateway.Extensions.BillingServiceExtensions.AddBillingClients(builder.Services, builder.Configuration);
+builder.Services.AddGrpcClient<Backend.Contracts.Identity.StaffTransferGrpc.StaffTransferGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Identity"]
+        ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Identity."));
+});
 builder.Services.AddGrpcClient<Backend.Contracts.Inventory.StockLotGrpc.StockLotGrpcClient>(options =>
 {
     options.Address = new Uri(builder.Configuration["GrpcServices:Inventory"]!);
@@ -57,6 +64,16 @@ builder.Services.AddGrpcClient<Backend.Contracts.Ordering.KitchenStationGrpc.Kit
     options.Address = new Uri(builder.Configuration["GrpcServices:Ordering"]
         ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Ordering."));
 });
+builder.Services.AddGrpcClient<Backend.Contracts.Ordering.KitchenAssignmentGrpc.KitchenAssignmentGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Ordering"]
+        ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Ordering."));
+});
+builder.Services.AddGrpcClient<Backend.Contracts.Ordering.CancellationRequestGrpc.CancellationRequestGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Ordering"]
+        ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Ordering."));
+});
 builder.Services.AddGrpcClient<Backend.Contracts.Ordering.KitchenTaskGrpc.KitchenTaskGrpcClient>(options =>
 {
     options.Address = new Uri(builder.Configuration["GrpcServices:Ordering"]
@@ -98,6 +115,17 @@ builder.Services.AddGrpcClient<Backend.Contracts.Catalog.PriceGrpc.PriceGrpcClie
 });
 
 builder.Services.AddControllers().AddVietnameseValidation();
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<ApiGateway.Realtime.ICartRealtimePublisher, ApiGateway.Realtime.CartRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.ITableSessionRealtimePublisher, ApiGateway.Realtime.TableSessionRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.INotificationRealtimePublisher, ApiGateway.Realtime.NotificationRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IKitchenRealtimePublisher, ApiGateway.Realtime.KitchenRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IRestaurantStaffRealtimePublisher, ApiGateway.Realtime.RestaurantStaffRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.ITakeawayRealtimePublisher, ApiGateway.Realtime.TakeawayRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.ICustomerReservationRealtimePublisher, ApiGateway.Realtime.CustomerReservationRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IMenuRealtimePublisher, ApiGateway.Realtime.MenuRealtimePublisher>();
+builder.Services.AddSingleton<ApiGateway.Realtime.IPlatformRealtimePublisher, ApiGateway.Realtime.PlatformRealtimePublisher>();
+builder.Services.AddScoped<ApiGateway.Realtime.IRestaurantStaffScopeResolver, ApiGateway.Realtime.RestaurantStaffScopeResolver>();
 builder.Services.AddGrpcClient<Backend.Contracts.Catalog.ItemImageGrpc.ItemImageGrpcClient>(options =>
 {
     options.Address = catalogUri;
@@ -115,6 +143,14 @@ builder.Services.AddGrpcClient<Backend.Contracts.Catalog.ItemOptionGroupGrpc.Ite
     options.Address = catalogUri;
 });
 builder.Services.AddGrpcClient<Backend.Contracts.Catalog.RecipeGrpc.RecipeGrpcClient>(options =>
+{
+    options.Address = catalogUri;
+});
+builder.Services.AddOptions<Shared.Common.Images.RecipeMediaSettings>()
+    .Bind(builder.Configuration.GetSection("RecipeMedia"))
+    .Validate(value => value.IsValid(), "Giới hạn hoặc timeout media công thức không hợp lệ.")
+    .ValidateOnStart();
+builder.Services.AddGrpcClient<Backend.Contracts.Catalog.RecipeMediaGrpc.RecipeMediaGrpcClient>(options =>
 {
     options.Address = catalogUri;
 });
@@ -145,6 +181,7 @@ builder.Services.AddSwaggerGen(options =>
         Description = "Dán mã truy cập được trả về khi đăng nhập hoặc làm mới mã."
     });
     options.OperationFilter<ApiGateway.Swagger.BearerSecurityFilter>();
+    options.OperationFilter<ApiGateway.Swagger.RestaurantScopeFilter>();
 });
 
 var identityAddress =
@@ -168,6 +205,14 @@ builder.Services.AddGrpcClient<RoleGrpc.RoleGrpcClient>(
 
 var restaurantAddress = builder.Configuration["GrpcServices:Restaurant"]
     ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Restaurant.");
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantRegistrationGrpc.RestaurantRegistrationGrpcClient>(options =>
+{
+    options.Address = new Uri(restaurantAddress);
+});
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
+{
+    options.Address = new Uri(restaurantAddress);
+});
 builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantGrpc.RestaurantGrpcClient>(options =>
 {
     options.Address = new Uri(restaurantAddress);
@@ -206,6 +251,11 @@ builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantStaffGrpc.
     options.Address = new Uri(restaurantAddress);
 });
 
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.ServiceRequestGrpc.ServiceRequestGrpcClient>(options =>
+{
+    options.Address = new Uri(restaurantAddress);
+});
+
 var customerAddress = builder.Configuration["GrpcServices:Customer"]
     ?? "https://localhost:5005";
 
@@ -219,8 +269,33 @@ builder.Services.AddGrpcClient<Backend.Contracts.Customer.FeedbackGrpc.FeedbackG
     options.Address = new Uri(customerAddress);
 });
 
+builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationGrpc.NotificationGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Identity"]!);
+});
+builder.Services.AddGrpcClient<Backend.Contracts.Notifications.AnnouncementGrpc.AnnouncementGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Identity"]!);
+});
+builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationSettingGrpc.NotificationSettingGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Identity"]!);
+});
+
+
+builder.Services.AddGrpcClient<Backend.Contracts.Ordering.TableTransferGrpc.TableTransferGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Ordering"]!);
+});
 var app = builder.Build();
 
+var forwardedHeadersOptions = new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+};
+forwardedHeadersOptions.KnownNetworks.Clear();
+forwardedHeadersOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedHeadersOptions);
 
 if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
 {
@@ -230,6 +305,10 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 }
 app.UseCors("AllowReactApp");
 app.MapControllers();
+app.MapHub<ApiGateway.Realtime.TableSessionHub>("/api/hubs/table-session");
+app.MapHub<ApiGateway.Realtime.NotificationHub>("/api/hubs/notifications");
+app.MapHub<ApiGateway.Realtime.PublicMenuHub>("/api/hubs/public-menu");
+app.MapHub<ApiGateway.Realtime.RestaurantStaffHub>("/api/hubs/restaurant-staff");
 
 app.MapGet("/api/identity/ping", async (
     IdentityGrpc.IdentityGrpcClient client,

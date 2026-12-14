@@ -80,6 +80,69 @@ public sealed class CashPaymentGatewayTests
     }
 
     [Fact]
+    public async Task PaymentListForwardsFiltersAndMapsSummary()
+    {
+        var restaurantId = Guid.NewGuid();
+        var paymentId = Guid.NewGuid();
+        await using var app = await Start(new BillingUnaryInvoker((method, body, options) =>
+        {
+            Assert.EndsWith("/GetAll", method);
+            var request = Assert.IsType<Wire.PaymentListRequest>(body);
+            Assert.Equal(restaurantId.ToString(), request.RestaurantId);
+            Assert.Equal(2, request.Page);
+            Assert.Equal(10, request.PageSize);
+            Assert.Equal("BILL-1", request.Search);
+            Assert.Equal("Cash", request.MethodCode);
+            Assert.Equal("Paid", request.Status);
+            Assert.Equal("2026-12-01", request.From);
+            Assert.Equal("2026-12-05", request.To);
+            Assert.Equal("Bearer manager-session", Assert.Single(options.Headers!).Value);
+
+            var reply = new Wire.PaymentListPage
+            {
+                TotalCount = 1,
+                Page = 2,
+                PageSize = 10,
+                Summary = new Wire.PaymentListSummaryInfo
+                {
+                    TotalPaidAmount = "250000",
+                    PaidCount = 1,
+                    CashPaidAmount = "250000",
+                    BankTransferPaidAmount = "0",
+                    PendingAmount = "0",
+                    PendingCount = 0
+                }
+            };
+            reply.Items.Add(new Wire.PaymentListItemInfo
+            {
+                Id = paymentId.ToString(),
+                BillNumber = "BILL-1",
+                RestaurantId = restaurantId.ToString(),
+                Channel = "DineIn",
+                TableLabel = "Bàn A01",
+                MethodCode = "Cash",
+                Status = "Paid",
+                RawStatus = "Paid",
+                Currency = "VND",
+                Amount = "250000",
+                CreatedAt = "2026-12-05T10:00:00Z",
+                CashierName = "Nguyễn Văn A"
+            });
+            return reply;
+        }));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "manager-session");
+        using var response = await client.GetAsync(
+            $"/api/restaurants/{restaurantId}/payments?page=2&pageSize=10&search=BILL-1&method=Cash&status=Paid&from=2026-12-01&to=2026-12-05");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var result = json.RootElement.GetProperty("result");
+        Assert.Equal(1, result.GetProperty("totalCount").GetInt32());
+        Assert.Equal(250000m, result.GetProperty("summary").GetProperty("totalPaidAmount").GetDecimal());
+        Assert.Equal("Nguyễn Văn A", result.GetProperty("items")[0].GetProperty("cashierName").GetString());
+    }
+
+    [Fact]
     public async Task ClientCannotSupplyBillTotalOrCashierIdentity()
     {
         var calls = 0;

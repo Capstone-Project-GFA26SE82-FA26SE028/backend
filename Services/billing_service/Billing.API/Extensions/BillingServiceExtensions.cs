@@ -6,6 +6,8 @@ using Billing.API.Settings;
 using Billing.BLL.Interfaces;
 using Billing.BLL.Implements;
 using Billing.Common.Settings;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Options;
 
 namespace Billing.API.Extensions;
 
@@ -15,18 +17,33 @@ public static class BillingServiceExtensions
     {
         services.AddGrpc(options =>
         {
+            options.Interceptors.Add<RestaurantIsolation.RestaurantScopeInterceptor>();
             options.Interceptors.Add<BillingInterceptor>();
         });
         services.AddHttpContextAccessor();
         services.Configure<PayOsSettings>(configuration.GetSection("PayOs"));
-        services.AddHttpClient<IPayOsClient, PayOsClient>(http =>
+        services.Configure<PaymentProviderConfigurationSettings>(configuration.GetSection("PaymentProviderConfiguration"));
+        services.AddScoped<IOptions<PayOsSettings>, RestaurantPayOsOptions>();
+        services.AddScoped<IPaymentProviderSecrets, PaymentProviderSecrets>();
+        services.AddScoped<IPaymentProviderConfigService, PaymentProviderConfigService>();
+        var protection = services.AddDataProtection().SetApplicationName("RestaurantBilling");
+        var keyDirectory = configuration["PaymentProviderConfiguration:KeyDirectory"];
+        if (!string.IsNullOrWhiteSpace(keyDirectory))
+        {
+            protection.PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));
+        }
+
+        services.AddHttpClient<PayOsClient>(http =>
         {
             http.MaxResponseContentBufferSize = 262144;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
         {
             AllowAutoRedirect = false
         }).RedactLoggedHeaders(_ => true);
+        services.AddScoped<IPayOsClient>(sp => sp.GetRequiredService<PayOsClient>());
+        services.AddScoped<IPayOsTestClient>(sp => sp.GetRequiredService<PayOsClient>());
         services.AddScoped<IPayOsPaymentService, PayOsPaymentService>();
+        services.AddScoped<IOnlinePaymentService, OnlinePaymentService>();
         services.AddScoped<IPaymentWebhookService, PaymentWebhookService>();
         services.AddHostedService<PayOsReconciliationWorker>();
         services.AddOptions<CashRegisterAccessSettings>()
@@ -36,6 +53,10 @@ public static class BillingServiceExtensions
                 && value.CashierRoleIds.All(role => !string.IsNullOrWhiteSpace(role))
                 && !value.ManagerRoleIds.Intersect(value.CashierRoleIds, StringComparer.Ordinal).Any(),
                 "Vui lòng cấu hình ID vai trò quản lý và thu ngân riêng biệt để truy cập quầy thu ngân.")
+            .Validate(value => value.WaiterRoleIds.Length > 0
+                && value.WaiterRoleIds.All(role => !string.IsNullOrWhiteSpace(role))
+                && !value.WaiterRoleIds.Intersect(value.CashierRoleIds.Concat(value.ManagerRoleIds), StringComparer.Ordinal).Any(),
+                "Vui lòng cấu hình ID vai trò phục vụ riêng biệt cho nghiệp vụ thu hộ.")
             .ValidateOnStart();
         services.AddOptions<RestaurantAccessSettings>()
             .Bind(configuration.GetSection("RestaurantAccess"))
@@ -52,6 +73,58 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<ServiceRequestGrpc.ServiceRequestGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddScoped<IPaymentReviewClient, PaymentReviewClient>();
+        services.AddGrpcClient<BillingSessionGrpc.BillingSessionGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddScoped<IBillingSessionDisplayClient, BillingSessionDisplayClient>();
+        services.AddGrpcClient<PaidSessionClosureGrpc.PaidSessionClosureGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<GuestAccessGrpc.GuestAccessGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddScoped<IPaidSessionClosureClient, PaidSessionClosureClient>();
+        services.AddScoped<IGuestReceiptAccessClient, GuestReceiptAccessClient>();
+        services.AddScoped<IPaymentSettlementService, PaymentSettlementService>();
+        services.AddScoped<IPaymentSubmissionService, PaymentSubmissionService>();
+        services.AddGrpcClient<Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcClient>(options =>
+        {
+            var customerAddress = configuration["GrpcServices:Customer"] ?? "https://localhost:5005";
+            if (Uri.TryCreate(customerAddress, UriKind.Absolute, out var customerUri))
+            {
+                options.Address = customerUri;
+            }
+        });
+        services.AddGrpcClient<Backend.Contracts.Customer.FeedbackGrpc.FeedbackGrpcClient>(options =>
+        {
+            var customerAddress = configuration["GrpcServices:Customer"] ?? "https://localhost:5005";
+            if (Uri.TryCreate(customerAddress, UriKind.Absolute, out var customerUri))
+            {
+                options.Address = customerUri;
+            }
+        });
+        services.AddGrpcClient<Backend.Contracts.Identity.UserGrpc.UserGrpcClient>(options =>
+        {
+            var identityAddress = configuration["GrpcServices:Identity"] ?? "https://localhost:5001";
+            if (Uri.TryCreate(identityAddress, UriKind.Absolute, out var identityUri))
+            {
+                options.Address = identityUri;
+            }
+        });
+        services.AddScoped<IBillingStaffProfileClient, IdentityStaffProfileClient>();
+        services.AddScoped<ICustomerLoyaltyClient, CustomerLoyaltyClient>();
+        services.AddScoped<ILoyaltySettlementService, LoyaltySettlementService>();
+        services.AddHostedService<LoyaltySettlementWorker>();
+        services.AddScoped<IGuestFeedbackClient, GuestFeedbackClient>();
+        services.AddScoped<IGuestReceiptService, GuestReceiptService>();
         services.AddGrpcClient<Backend.Contracts.Ordering.BillingOrderGrpc.BillingOrderGrpcClient>(options =>
         {
             var orderingAddress = configuration["GrpcServices:Ordering"];
@@ -63,6 +136,10 @@ public static class BillingServiceExtensions
 
             options.Address = orderingUri;
         });
+        services.AddGrpcClient<Backend.Contracts.Ordering.JointCheckoutGrpc.JointCheckoutGrpcClient>(options =>
+        {
+            options.Address = new Uri(configuration["GrpcServices:Ordering"]!);
+        });
         services.AddGrpcClient<Backend.Contracts.Ordering.CheckoutLockGrpc.CheckoutLockGrpcClient>(options =>
         {
             options.Address = new Uri(configuration["GrpcServices:Ordering"]!);
@@ -72,6 +149,12 @@ public static class BillingServiceExtensions
         services.AddScoped<IBillSourceClient, BillSourceClient>();
         services.Configure<BillSettings>(configuration.GetSection("Billing"));
         services.AddScoped<IBillingAccess, RestaurantBillingAccess>();
+        services.AddScoped<IRestaurantReportContextClient, RestaurantReportContextClient>();
+        services.AddScoped<IRestaurantReportService, RestaurantReportService>();
+        services.AddScoped<IRestaurantSalesReportService, RestaurantSalesReportService>();
+        services.AddScoped<IRestaurantDishReportService, RestaurantDishReportService>();
+        services.AddScoped<IRestaurantReportItemsClient, RestaurantReportItemsClient>();
+        services.AddScoped<IRestaurantReportOrderClient, RestaurantReportOrderClient>();
         services.AddScoped<ICashRegisterService, CashRegisterService>();
         services.AddScoped<ICashShiftService, CashShiftService>();
         services.AddOptions<CashPaymentSettings>().Bind(configuration.GetSection("CashPayment"))
@@ -80,9 +163,19 @@ public static class BillingServiceExtensions
                 "Vui lòng cấu hình CashPayment:MethodCode.")
             .ValidateOnStart();
         services.AddScoped<IShiftReportService, ShiftReportService>();
+
+        services.AddScoped<IPaymentCollectionService, PaymentCollectionService>();
+        services.AddScoped<IJointBillService, JointBillService>();
+        services.AddScoped<IJointBillEditAccess, JointBillEditAccess>();
+        services.AddScoped<IJointCheckoutSourceClient, JointCheckoutSourceClient>();
+        services.AddScoped<IPaymentCollectionPaymentService, PaymentCollectionPaymentService>();
+
         services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<ICashHandoverService, CashHandoverService>();
         services.AddScoped<ICashMovementService, CashMovementService>();
         services.AddScoped<IBillService, BillService>();
+        services.AddScoped<IPromotionService, PromotionService>();
+        services.AddScoped<IVoucherService, VoucherService>();
         services.AddScoped<ITaxFeePolicyService, TaxFeePolicyService>();
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         return services;

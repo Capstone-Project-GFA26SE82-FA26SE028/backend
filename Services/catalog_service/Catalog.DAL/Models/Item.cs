@@ -7,6 +7,8 @@ namespace Catalog.DAL.Models;
 
 public partial class Item
 {
+    public Guid? RestaurantRef { get; set; }
+
     public Guid ItemId { get; set; }
 
     public Guid CategoryId { get; set; }
@@ -26,6 +28,8 @@ public partial class Item
     public int? PreparationTimeMinutes { get; set; }
 
     public byte[] Version { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public virtual Category Category { get; set; }
 

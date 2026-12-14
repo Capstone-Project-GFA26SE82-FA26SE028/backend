@@ -1,3 +1,4 @@
+using System.Globalization;
 using ApiGateway.Settings;
 using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
@@ -26,11 +27,16 @@ public abstract class BillingControllerBase(IOptions<BillingClientSettings> sett
         {
             { "authorization", authorization }
         };
+        var restaurantHeader = Request.Headers["x-restaurant-id"].ToString();
+        if (!string.IsNullOrWhiteSpace(restaurantHeader))
+        {
+            headers.Add("x-restaurant-id", restaurantHeader);
+        }
         var options = new CallOptions(headers, DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), ct);
         try
         {
             var result = await action(options);
-            return StatusCode(result.Status, new ResponseDTO("Thành công.", result.Status, true, result.Value));
+            return StatusCode(result.Status, new ResponseDTO("Thành công.", result.Status, result.Status < 400, result.Value));
         }
         catch (RpcException error) when (!ct.IsCancellationRequested)
         {
@@ -48,7 +54,11 @@ public abstract class BillingControllerBase(IOptions<BillingClientSettings> sett
             var message = code is 502 or 503 or 504
                 ? "Hệ thống hiện đang bận hoặc tạm thời không khả dụng, vui lòng thử lại sau."
                 : error.Status.Detail;
-            return StatusCode(code, new ResponseDTO(message, code));
+            var errorCode = error.Trailers.GetValue("billing-error-code");
+            var amount = decimal.TryParse(error.Trailers.GetValue("billing-error-amount"), NumberStyles.Number,
+                CultureInfo.InvariantCulture, out var parsed) ? parsed : (decimal?)null;
+            var result = errorCode is null ? null : new { Status = errorCode, Amount = amount };
+            return StatusCode(code, new ResponseDTO(message, code, result: result));
         }
     }
 }

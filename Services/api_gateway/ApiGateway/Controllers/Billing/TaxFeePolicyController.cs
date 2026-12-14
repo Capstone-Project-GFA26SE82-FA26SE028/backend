@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -13,8 +14,11 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/tax-fee-policies")]
 [RequireBearerToken]
-public sealed class TaxFeePolicyController(TaxFeePolicyGrpc.TaxFeePolicyGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+public sealed class TaxFeePolicyController(
+    TaxFeePolicyGrpc.TaxFeePolicyGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : BillingControllerBase(settings)
 {
     [HttpPost]
     [ProducesResponseType(typeof(ResponseDTO<TaxFeePolicyDTO>), StatusCodes.Status201Created)]
@@ -43,7 +47,21 @@ public sealed class TaxFeePolicyController(TaxFeePolicyGrpc.TaxFeePolicyGrpcClie
                 request.EffectiveFrom = body.EffectiveFrom;
             }
 
-            return Map(await client.CreateAsync(request, options));
+            var mapped = Map(await client.CreateAsync(request, options));
+            if (staffRealtimePublisher is not null && scopeResolver is not null)
+            {
+                var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+                if (restaurantId.HasValue)
+                {
+                    await staffRealtimePublisher.PublishCashierAsync(
+                        restaurantId.Value.ToString(),
+                        "tax-fees",
+                        "tax_fee_created",
+                        ct);
+                }
+            }
+
+            return mapped;
         }, ct, 201);
     }
 

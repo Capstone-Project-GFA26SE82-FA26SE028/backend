@@ -24,7 +24,13 @@ public sealed class ManagementInterceptor(ILogger<ManagementInterceptor> logger)
                 409 => StatusCode.FailedPrecondition,
                 _ => StatusCode.Unavailable
             };
-            throw new RpcException(new Status(status, ex.Message));
+            var trailers = new Metadata();
+            if (ex.Code is not null)
+            {
+                trailers.Add("management-error-code", ex.Code);
+            }
+
+            throw new RpcException(new Status(status, ex.Message), trailers);
         }
         catch (RpcException)
         {

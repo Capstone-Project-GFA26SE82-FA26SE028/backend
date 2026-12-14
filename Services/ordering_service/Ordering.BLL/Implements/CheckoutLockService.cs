@@ -9,7 +9,7 @@ namespace Ordering.BLL.Implements;
 
 public sealed class CheckoutLockService(ICheckoutLockRepository locks, IOrderRepository orders,
     IOrderingTransaction transaction, ICheckoutAccess access, ICheckoutReleaseAuthorization releaseAuthorization,
-    TimeProvider clock) : ICheckoutLockService
+    TimeProvider clock, ISplitBalanceClient? splits = null) : ICheckoutLockService
 {
     public Task Verify(Guid sessionId, string guestToken, CancellationToken ct)
     {
@@ -51,9 +51,15 @@ public sealed class CheckoutLockService(ICheckoutLockRepository locks, IOrderRep
             }
 
             var source = await orders.GetForBillingAsync(sessionId, ct);
+            if (source.SelectMany(order => order.OrderItems).SelectMany(item => item.CancellationRequests)
+                .Any(request => request.Status == "Pending"))
+            {
+                throw new OrderingException(409, "Còn yêu cầu hủy món đang chờ xử lý. Vui lòng duyệt hoặc từ chối trước khi chốt thanh toán.");
+            }
+
             if (source.All(order => order.Status != "PendingConfirmation"))
             {
-                value.SourceHash = Hash(source);
+                value.SourceHash = Hash(source, splits is null ? null : await splits.GetAsync(sessionId, false, ct));
                 value.Status = "Frozen";
             }
 
@@ -111,7 +117,7 @@ public sealed class CheckoutLockService(ICheckoutLockRepository locks, IOrderRep
         }, ct);
     }
 
-    private static string Hash(IEnumerable<Order> orders)
+    internal static string Hash(IEnumerable<Order> orders, Dictionary<Guid, int>? paid = null)
     {
         var items = orders.Where(order => order.Status is "Confirmed" or "Ready" or "Served")
             .SelectMany(order => order.OrderItems).ToArray();
@@ -120,9 +126,35 @@ public sealed class CheckoutLockService(ICheckoutLockRepository locks, IOrderRep
             throw new OrderingException(409, "Món ăn có số lượng hủy không hợp lệ.");
         }
 
-        return CheckoutHash.Compute(items.Where(item => item.Status != "Cancelled").Select(item =>
-            new CheckoutHashLine(item.OrderItemId, item.ItemRef, item.Quantity - item.CancelledQuantity,
+        return CheckoutHash.Compute(items.Where(item => item.Status != "Cancelled" && item.Quantity - item.CancelledQuantity > (paid?.GetValueOrDefault(item.OrderItemId) ?? 0)).Select(item =>
+            new CheckoutHashLine(item.OrderItemId, item.ItemRef, item.Quantity - item.CancelledQuantity - (paid?.GetValueOrDefault(item.OrderItemId) ?? 0),
                 item.UnitPriceSnapshot, item.OrderItemOptions.Select(option =>
+                    new CheckoutHashOption(option.OptionRef, option.Quantity, option.ExtraPriceSnapshot)).ToArray())));
+    }
+
+    internal static string HashWithCommittedReturns(IEnumerable<Order> orders, IReadOnlyDictionary<Guid, int> committedReturns, Dictionary<Guid, int>? paid = null)
+    {
+        var items = orders.Where(order => order.Status is "Confirmed" or "Ready" or "Served" or "Cancelled")
+            .SelectMany(order => order.OrderItems).ToArray();
+        if (items.Any(item => item.CancelledQuantity < 0 || item.CancelledQuantity > item.Quantity))
+        {
+            throw new OrderingException(409, "Món ăn có số lượng hủy không hợp lệ.");
+        }
+
+        return CheckoutHash.Compute(items
+            .Where(item => item.Status != "Cancelled" || committedReturns.ContainsKey(item.OrderItemId))
+            .Select(item => new
+            {
+                Item = item,
+                Qty = item.Quantity - item.CancelledQuantity + committedReturns.GetValueOrDefault(item.OrderItemId) - (paid?.GetValueOrDefault(item.OrderItemId) ?? 0)
+            })
+            .Where(entry => entry.Qty > 0)
+            .Select(entry => new CheckoutHashLine(
+                entry.Item.OrderItemId,
+                entry.Item.ItemRef,
+                entry.Qty,
+                entry.Item.UnitPriceSnapshot,
+                entry.Item.OrderItemOptions.Select(option =>
                     new CheckoutHashOption(option.OptionRef, option.Quantity, option.ExtraPriceSnapshot)).ToArray())));
     }
 

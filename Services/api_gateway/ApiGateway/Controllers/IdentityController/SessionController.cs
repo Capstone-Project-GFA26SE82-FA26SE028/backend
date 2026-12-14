@@ -1,5 +1,6 @@
 using Shared.Common.DTOs;
 using ApiGateway.DTOs;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +10,9 @@ namespace ApiGateway.Controllers.IdentityController;
 [ApiController]
 [Route("api/sessions")]
 [RequireBearerToken]
-public sealed class SessionController(SessionGrpc.SessionGrpcClient client) : IdentityControllerBase
+public sealed class SessionController(
+    SessionGrpc.SessionGrpcClient client,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : IdentityControllerBase
 {
     [HttpGet]
     public Task<IActionResult> GetAll(CancellationToken ct, [FromQuery] int page = 1,
@@ -90,6 +93,15 @@ public sealed class SessionController(SessionGrpc.SessionGrpcClient client) : Id
             {
                 SessionId = id.ToString()
             }, Options(ct));
+            if (reply.IsSuccess && platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "sessions",
+                    Action = "session_revoked"
+                }, ct);
+            }
+
             return StatusResponse(reply);
         }, ct);
     }
@@ -100,6 +112,15 @@ public sealed class SessionController(SessionGrpc.SessionGrpcClient client) : Id
         return Execute(async () =>
         {
             var reply = await client.DeleteAllAsync(new LogoutRequest(), Options(ct));
+            if (reply.IsSuccess && platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "sessions",
+                    Action = "sessions_revoked"
+                }, ct);
+            }
+
             return StatusResponse(reply);
         }, ct);
     }

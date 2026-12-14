@@ -20,6 +20,16 @@ public abstract class AssistantControllerBase(IOptions<AIClientSettings> setting
         };
     }
 
+    protected static GuestAccess TakeawayAccess(Guid restaurantId)
+    {
+        return new GuestAccess
+        {
+            TableSessionId = Guid.Empty.ToString(),
+            GuestToken = string.Empty,
+            RestaurantId = restaurantId.ToString()
+        };
+    }
+
     protected async Task<IActionResult> Execute(Func<CallOptions, Task<object>> action, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
@@ -27,7 +37,17 @@ public abstract class AssistantControllerBase(IOptions<AIClientSettings> setting
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.Value.TimeoutSeconds));
         try
         {
-            var value = await action(new CallOptions(deadline: DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), cancellationToken: timeout.Token));
+            Metadata? headers = null;
+            var authorization = Request.Headers.Authorization.ToString();
+            if (!string.IsNullOrWhiteSpace(authorization))
+            {
+                headers = new Metadata
+                {
+                    { "authorization", authorization }
+                };
+            }
+
+            var value = await action(new CallOptions(headers: headers, deadline: DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), cancellationToken: timeout.Token));
             return Ok(new ResponseDTO("Success.", 200, true, value));
         }
         catch (RpcException error) when (!ct.IsCancellationRequested)
@@ -47,17 +67,17 @@ public abstract class AssistantControllerBase(IOptions<AIClientSettings> setting
             };
             var message = status switch
             {
-                429 => "The assistant is busy. Please try again shortly.",
-                503 => "The assistant or a required service is not ready. Please try again or ask a staff member.",
-                504 => "The assistant request exceeded its time limit. Please try again.",
-                502 => "The assistant could not produce a verified response.",
+                429 => "Trợ lý AI đang bận. Bạn vui lòng thử lại sau ít phút.",
+                503 => "Trợ lý AI tạm thời chưa sẵn sàng. Bạn vui lòng thử lại sau hoặc hỏi nhân viên phục vụ.",
+                504 => "Trợ lý đang phản hồi chậm. Bạn vui lòng thử lại hoặc hỏi nhân viên phục vụ.",
+                502 => "Trợ lý chưa thể tạo phản hồi phù hợp lúc này. Bạn vui lòng thử lại.",
                 _ => error.Status.Detail
             };
             return StatusCode(status, new ResponseDTO(message, status));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return StatusCode(504, new ResponseDTO("The assistant request exceeded its time limit.", 504));
+            return StatusCode(504, new ResponseDTO("Trợ lý đang phản hồi chậm. Bạn vui lòng thử lại hoặc hỏi nhân viên phục vụ.", 504));
         }
     }
 

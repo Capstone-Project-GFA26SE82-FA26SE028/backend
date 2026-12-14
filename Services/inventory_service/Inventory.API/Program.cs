@@ -5,9 +5,14 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddGrpc(options =>
 {
+    options.Interceptors.Add<RestaurantIsolation.RestaurantScopeInterceptor>();
     options.Interceptors.Add<Inventory.API.GrpcServices.InventoryInterceptor>();
 });
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"]!);
+});
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddGrpcClient<Backend.Contracts.Identity.UserGrpc.UserGrpcClient>(options =>
 {
@@ -15,6 +20,7 @@ builder.Services.AddGrpcClient<Backend.Contracts.Identity.UserGrpc.UserGrpcClien
         ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Identity."));
 });
 builder.Services.AddScoped<Inventory.BLL.Interfaces.IInventoryAccess, Inventory.API.Clients.IdentityInventoryAccess>();
+builder.Services.AddScoped<Inventory.BLL.Interfaces.IInventoryStaffProfileClient, Inventory.API.Clients.IdentityStaffProfileClient>();
 builder.Services.AddScoped<Inventory.BLL.Services.IngredientService>();
 builder.Services.AddScoped<Inventory.BLL.Services.StockLotService>();
 builder.Services.AddScoped<Inventory.BLL.Services.StockIssueService>();

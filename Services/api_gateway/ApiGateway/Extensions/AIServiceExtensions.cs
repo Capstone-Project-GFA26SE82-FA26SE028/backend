@@ -18,6 +18,10 @@ public static class AIServiceExtensions
         {
             options.Address = Address(configuration);
         });
+        services.AddGrpcClient<AssistantToolsGrpc.AssistantToolsGrpcClient>(options =>
+        {
+            options.Address = Address(configuration);
+        });
         return services;
     }
 

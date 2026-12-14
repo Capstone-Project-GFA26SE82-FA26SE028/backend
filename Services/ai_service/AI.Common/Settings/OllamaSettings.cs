@@ -2,10 +2,12 @@ namespace AI.Common.Settings;
 
 public sealed class OllamaSettings
 {
-    public string Endpoint { get; set; } = string.Empty;
-    public string Model { get; set; } = string.Empty;
-    public int ContextLength { get; set; }
-    public int MaximumOutputTokens { get; set; }
-    public int MaximumPromptCharacters { get; set; }
-    public int KeepAliveMinutes { get; set; }
+    public string Endpoint { get; set; } = "http://ollama:11434";
+    public string Model { get; set; } = "qwen2.5:7b";
+    public int MaximumOutputTokens { get; set; } = 512;
+    public int MaximumPromptCharacters { get; set; } = 12000;
+    public int ReadinessTimeoutSeconds { get; set; } = 5;
+    public int RequestTimeoutSeconds { get; set; } = 45;
+    public double Temperature { get; set; } = 0.7;
+    public string KeepAlive { get; set; } = "30m";
 }

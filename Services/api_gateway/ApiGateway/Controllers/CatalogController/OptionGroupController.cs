@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Catalog;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
@@ -14,17 +15,27 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class OptionGroupController(
     OptionGroupGrpc.OptionGroupGrpcClient client,
-    IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
+    IOptions<CatalogClientSettings> settings,
+    IMenuRealtimePublisher? menuRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CatalogControllerBase(settings)
 {
     [HttpPost]
     public Task<IActionResult> Create(CreateOptionGroupDTO body, CancellationToken cancellationToken)
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.CreateAsync(new CreateOptionGroupRequest
+            var reply = await client.CreateAsync(new CreateOptionGroupRequest
             {
                 OptionGroupName = body.OptionGroupName ?? string.Empty
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                var optionGroupId = Guid.TryParse(reply.Result?.OptionGroupId, out var parsed) ? parsed : (Guid?)null;
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "option_group_updated", cancellationToken, optionGroupId: optionGroupId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -74,11 +85,18 @@ public sealed class OptionGroupController(
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.UpdateAsync(new UpdateOptionGroupRequest
+            var reply = await client.UpdateAsync(new UpdateOptionGroupRequest
             {
                 OptionGroupId = id.ToString(),
                 OptionGroupName = body.OptionGroupName ?? string.Empty
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "option_group_updated", cancellationToken, optionGroupId: id);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -87,10 +105,17 @@ public sealed class OptionGroupController(
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.DeleteAsync(new OptionGroupIdRequest
+            var reply = await client.DeleteAsync(new OptionGroupIdRequest
             {
                 OptionGroupId = id.ToString()
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "option_group_updated", cancellationToken, optionGroupId: id);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 

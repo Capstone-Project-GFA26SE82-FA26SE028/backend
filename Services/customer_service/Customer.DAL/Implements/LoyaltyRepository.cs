@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Customer.DAL.Implements;
 
-public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
+public sealed class LoyaltyRepository(CustomerDbContext db, TimeProvider? clock = null) : ILoyaltyRepository
 {
     public Task<List<LoyaltyTier>> GetAllTiersAsync(CancellationToken ct)
     {
@@ -17,6 +17,37 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
     public Task<LoyaltyTier?> GetTierByIdAsync(Guid tierId, CancellationToken ct)
     {
         return db.LoyaltyTiers.FirstOrDefaultAsync(t => t.LoyaltyTierId == tierId, ct);
+    }
+
+    public Task<LoyaltyTier?> GetTierByCodeAsync(string code, CancellationToken ct)
+    {
+        var trimmed = code.Trim();
+        return db.LoyaltyTiers.FirstOrDefaultAsync(t => t.LoyaltyTierCode == trimmed, ct);
+    }
+
+    public Task<bool> HasAssignedCustomersAsync(Guid tierId, CancellationToken ct)
+    {
+        return db.Customers.AnyAsync(c => c.LoyaltyTierId == tierId, ct);
+    }
+
+    public Task<int> CountTiersAsync(CancellationToken ct)
+    {
+        return db.LoyaltyTiers.CountAsync(ct);
+    }
+
+    public void CreateTier(LoyaltyTier tier)
+    {
+        db.LoyaltyTiers.Add(tier);
+    }
+
+    public void DeleteTier(LoyaltyTier tier)
+    {
+        db.LoyaltyTiers.Remove(tier);
+    }
+
+    public void CreatePolicy(LoyaltyPolicy policy)
+    {
+        db.LoyaltyPolicies.Add(policy);
     }
 
     public Task<LoyaltyTier?> GetDefaultTierAsync(CancellationToken ct)
@@ -40,6 +71,7 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
         return db.LoyaltyPolicies
             .Where(p => p.EffectiveFrom <= now)
             .OrderByDescending(p => p.EffectiveFrom)
+            .ThenByDescending(p => p.Version)
             .FirstOrDefaultAsync(ct);
     }
 
@@ -49,8 +81,9 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
             .Where(e => e.CustomerId == customerId)
             .SumAsync(e => (int?)e.SignedPoint, ct) ?? 0;
 
+        var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var reserved = await db.PointReservations
-            .Where(r => r.CustomerId == customerId && r.Status == "Pending" && r.ExpiredAt > DateTime.UtcNow)
+            .Where(r => r.CustomerId == customerId && r.Status == "Pending" && r.ExpiredAt > now)
             .SumAsync(r => (int?)r.Point, ct) ?? 0;
 
         var available = netPoints - reserved;
@@ -77,6 +110,30 @@ public sealed class LoyaltyRepository(CustomerDbContext db) : ILoyaltyRepository
     {
         return db.PointReservations
             .FirstOrDefaultAsync(r => r.PointReservationId == reservationId, ct);
+    }
+
+    public Task<LoyaltyEntry?> GetEarnEntryByBillAsync(Guid billId, CancellationToken ct)
+    {
+        var sourceEventId = $"BILL-{billId:N}";
+        return db.LoyaltyEntries
+            .FirstOrDefaultAsync(e => (e.BillRef == billId && e.Type == "Earn") || e.SourceEventId == sourceEventId, ct);
+    }
+
+    public Task<LoyaltyEntry?> GetRedeemEntryByBillAsync(Guid billId, CancellationToken ct)
+    {
+        var sourceEventId = $"REDEEM-{billId:N}";
+        return db.LoyaltyEntries
+            .FirstOrDefaultAsync(e => (e.BillRef == billId && e.Type == "Redeem") || e.SourceEventId == sourceEventId, ct);
+    }
+
+    public Task LockCustomerAsync(Guid customerId, CancellationToken ct)
+    {
+        return CustomerWriteLock.Acquire(db, $"Customer:{customerId:N}", ct);
+    }
+
+    public Task LockBillAsync(Guid billId, CancellationToken ct)
+    {
+        return CustomerWriteLock.Acquire(db, $"Bill:{billId:N}", ct);
     }
 
     public void CreateEntry(LoyaltyEntry entry)

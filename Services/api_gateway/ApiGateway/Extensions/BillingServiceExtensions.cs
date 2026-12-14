@@ -30,7 +30,23 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<JointBillGrpc.JointBillGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         services.AddGrpcClient<BillGrpc.BillGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<PromotionGrpc.PromotionGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<VoucherGrpc.VoucherGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<RestaurantReportGrpc.RestaurantReportGrpcClient>(options =>
         {
             options.Address = uri;
         });
@@ -38,7 +54,23 @@ public static class BillingServiceExtensions
         {
             options.Address = uri;
         });
+        services.AddGrpcClient<PaymentSubmissionGrpc.PaymentSubmissionGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
         services.AddGrpcClient<BillCheckoutGrpc.BillCheckoutGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<PaymentProviderConfigGrpc.PaymentProviderConfigGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<CashHandoverGrpc.CashHandoverGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<PaymentCollectionGrpc.PaymentCollectionGrpcClient>(options =>
         {
             options.Address = uri;
         });
@@ -59,6 +91,10 @@ public static class BillingServiceExtensions
             options.Address = uri;
         });
         services.AddGrpcClient<PaymentWebhookGrpc.PaymentWebhookGrpcClient>(options =>
+        {
+            options.Address = uri;
+        });
+        services.AddGrpcClient<GuestReceiptGrpc.GuestReceiptGrpcClient>(options =>
         {
             options.Address = uri;
         });

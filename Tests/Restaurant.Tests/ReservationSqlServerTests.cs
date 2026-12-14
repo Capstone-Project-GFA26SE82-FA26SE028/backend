@@ -65,12 +65,13 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         }
 
         var suffix = Guid.NewGuid().ToString("N");
-        _identityConnection = Connection(server, "CodexReservationIdentity_" + suffix);
-        _restaurantConnection = Connection(server, "CodexReservationRestaurant_" + suffix);
+        _identityConnection = Connection(server, "TestReservationIdentity_" + suffix);
+        _restaurantConnection = Connection(server, "TestReservationRestaurant_" + suffix);
         var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
         _identity = new WebApplicationFactory<IdentityMarker>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            builder.UseSetting("Notifications:ServiceKey", "");
             builder.UseSetting("ConnectionStrings:DefaultConnection", _identityConnection);
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -80,12 +81,17 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
                 ["Jwt:Audience"] = "https://gateway.sql.test",
                 ["UserManagement:AdminRoleIds:0"] = "admin"
             }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddGrpcClient<identityapi::Backend.Contracts.Restaurant.RestaurantGrpc.RestaurantGrpcClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
+            });
         });
         using (var scope = _identity.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
             await db.Database.EnsureCreatedAsync();
-            foreach (var role in new[] { "admin", "waiter", "cashier", "kitchen" })
+            foreach (var role in new[] { "admin", "manager", "waiter", "cashier", "kitchen", "customer" })
             {
                 db.Roles.Add(new Role
                 {
@@ -131,6 +137,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         _restaurant = new WebApplicationFactory<RestaurantMarker>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            builder.UseSetting("Notifications:ServiceKey", "");
             builder.UseSetting("ConnectionStrings:DefaultConnection", _restaurantConnection);
             builder.UseSetting("GrpcServices:Identity", "http://identity.test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -138,7 +145,8 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
                 ["Logging:LogLevel:Default"] = "Warning",
                 ["Reservations:ExpirationEnabled"] = "false",
                 ["Reservations:StaffRoleIds:0"] = "waiter",
-                ["Reservations:StaffRoleIds:1"] = "cashier"
+                ["Reservations:StaffRoleIds:1"] = "cashier",
+                ["TableTransfer:ServiceKey"] = "table-transfer-sql-test-key"
             }));
             builder.ConfigureTestServices(services =>
             {
@@ -163,6 +171,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         _gateway = new WebApplicationFactory<ApiGateway.ApiAssembly>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            builder.UseSetting("Notifications:ServiceKey", "");
             builder.UseSetting("Swagger:Enabled", "true");
             builder.UseSetting("GrpcServices:Identity", "http://identity.test");
             builder.UseSetting("GrpcServices:Restaurant", "http://restaurant.test");
@@ -176,6 +185,10 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
                 services.AddGrpcClient<RestaurantStaffGrpc.RestaurantStaffGrpcClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
+                services.AddGrpcClient<ServiceRequestGrpc.ServiceRequestGrpcClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
+                services.AddGrpcClient<GuestAccessGrpc.GuestAccessGrpcClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
                 services.AddGrpcClient<ReservationGrpc.ReservationGrpcClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
             });
@@ -186,7 +199,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
     private async Task InitializeRestaurantSchema()
     {
         var connection = new SqlConnectionStringBuilder(_restaurantConnection);
-        const string prefix = "CodexReservationRestaurant_";
+        const string prefix = "TestReservationRestaurant_";
         var databaseName = connection.InitialCatalog;
         if (!databaseName.StartsWith(prefix, StringComparison.Ordinal)
             || !Guid.TryParseExact(databaseName[prefix.Length..], "N", out _))
@@ -232,14 +245,14 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         Assert.Equal("Confirmed", confirmed.Status);
         Assert.Equal(_users["waiter"], confirmed.ApprovedByRef);
         Assert.Equal(pending.EndAt, confirmed.EndAt);
-        Assert.Equal(confirmed.StartAt.AddMinutes(30), confirmed.HoldUntil);
-        Assert.Equal(location.TableId, Assert.Single(confirmed.AssignedTableIds));
+        Assert.Equal(confirmed.StartAt.AddMinutes(15), confirmed.HoldUntil);
+        Assert.Empty(confirmed.AssignedTableIds);
         var read = await Read<ReservationDto>(await Send(HttpMethod.Get, $"/api/reservations/{pending.ReservationId}", "waiter"));
         Assert.Equal("Confirmed", read.Status);
         Assert.Equal(HttpStatusCode.Conflict, (await Confirm(pending, location.TableId)).StatusCode);
         using var scope = _restaurant.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
-        Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM ReservationTable").SingleAsync());
+        Assert.Equal(0, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM ReservationTable").SingleAsync());
         Assert.Empty(await db.TableSessions.ToListAsync());
         Assert.Empty(await db.GuestAccesses.ToListAsync());
         Assert.Equal("Confirmed", (await Read<ReservationDto>(await Send(HttpMethod.Get,
@@ -311,16 +324,16 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
     }
 
     [SqlServerFact]
-    public async Task ConfirmRechecksTheDeadlineAfterWaitingForTableLocks()
+    public async Task ConfirmRechecksTheDeadlineAfterWaitingForReservationLock()
     {
         var location = await Location();
         var pending = await Pending(location, _clock.Now.AddHours(1));
         await using var blocker = new SqlConnection(_restaurantConnection);
         await blocker.OpenAsync();
         await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync();
-        await using (var command = new SqlCommand("SELECT TableId FROM [Table] WITH (UPDLOCK, HOLDLOCK) WHERE TableId = @id", blocker, transaction))
+        await using (var command = new SqlCommand("SELECT ReservationId FROM Reservation WITH (UPDLOCK, HOLDLOCK) WHERE ReservationId = @id", blocker, transaction))
         {
-            command.Parameters.AddWithValue("@id", location.TableId);
+            command.Parameters.AddWithValue("@id", pending.ReservationId);
             await command.ExecuteScalarAsync();
         }
 
@@ -336,19 +349,17 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
     }
 
     [SqlServerFact]
-    public async Task TwoRequestsCannotAssignTheSameTableInOverlappingIntervals()
+    public async Task TwoRequestsCanBeConfirmedWithoutReservingTables()
     {
         var location = await Location();
         var first = await Pending(location);
         var second = await Pending(location);
-        var responses = await Contend(location.TableId, () => Confirm(first, location.TableId),
-            () => Confirm(second, location.TableId, "cashier"));
-        Assert.Single(responses, value => value.StatusCode == HttpStatusCode.OK);
-        Assert.Single(responses, value => value.StatusCode == HttpStatusCode.Conflict);
+        var responses = await Task.WhenAll(Confirm(first, location.TableId), Confirm(second, location.TableId, "cashier"));
+        Assert.All(responses, value => Assert.Equal(HttpStatusCode.OK, value.StatusCode));
         using var scope = _restaurant.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
-        Assert.Equal(1, await db.Reservations.CountAsync(value => value.Status == "Confirmed"));
-        Assert.Equal(1, await db.Reservations.CountAsync(value => value.Status == "Pending"));
+        Assert.Equal(2, await db.Reservations.CountAsync(value => value.Status == "Confirmed"));
+        Assert.Equal(0, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM ReservationTable").SingleAsync());
     }
 
     [SqlServerFact]
@@ -420,76 +431,51 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         }
 
         var immediate = await Pending(location, _clock.Now.AddMinutes(30));
-        Assert.Equal(HttpStatusCode.Conflict, (await Confirm(immediate, location.TableId)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Confirm(immediate, location.TableId)).StatusCode);
         var pending = await Pending(location);
         Assert.Equal(HttpStatusCode.OK, (await Confirm(pending, location.TableId)).StatusCode);
     }
 
     [SqlServerFact]
-    public async Task ConfirmChecksCapacityAreaActivityAndDoesNotPartiallyAssignTables()
+    public async Task LegacyTablePayloadCannotAssignTablesDuringApproval()
     {
         var location = await Location();
         var other = await Location();
-        var second = await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "admin", new
-        {
-            areaId = location.AreaId,
-            tableCode = "T2",
-            capacity = 4
-        }), HttpStatusCode.Created);
-        var pending = await Pending(location, partySize: 6);
-        Assert.Equal(HttpStatusCode.Conflict, (await Confirm(pending, location.TableId)).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await Confirm(pending, other.TableId)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Post,
-            $"/api/reservations/{pending.ReservationId}/confirm", "waiter",
-            new { tableIds = new[] { location.TableId, location.TableId } })).StatusCode);
+        var pending = await Pending(location, partySize: 12);
         using (var scope = _restaurant.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
-            (await db.Tables.SingleAsync(value => value.TableId == second.TableId)).IsActive = false;
-            await db.SaveChangesAsync();
-        }
-
-        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Post,
-            $"/api/reservations/{pending.ReservationId}/confirm", "waiter",
-            new { tableIds = new[] { location.TableId, second.TableId } })).StatusCode);
-        var stillPending = await Read<ReservationDto>(await Send(HttpMethod.Get,
-            $"/api/reservations/{pending.ReservationId}", "waiter"));
-        Assert.Equal("Pending", stillPending.Status);
-        Assert.Empty(stillPending.AssignedTableIds);
-        using (var scope = _restaurant.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
-            (await db.Tables.SingleAsync(value => value.TableId == second.TableId)).IsActive = true;
+            (await db.Areas.SingleAsync(value => value.AreaId == location.AreaId)).IsActive = false;
             await db.SaveChangesAsync();
         }
 
         var confirmed = await Read<ReservationDto>(await Send(HttpMethod.Post,
             $"/api/reservations/{pending.ReservationId}/confirm", "waiter",
-            new { tableIds = new[] { second.TableId, location.TableId } }));
-        Assert.Equal(2, confirmed.AssignedTableIds.Count);
+            new { tableIds = new[] { other.TableId, other.TableId } }));
+        Assert.Equal("Confirmed", confirmed.Status);
+        Assert.Null(confirmed.RequestedAreaId);
+        Assert.Empty(confirmed.AssignedTableIds);
     }
 
     [SqlServerFact]
-    public async Task ConfirmUsesHalfOpenIntervalsIncludingTheThirtyMinuteHold()
+    public async Task ApprovalDoesNotAllocateTablesEvenWhenLegacyBookingsOverlap()
     {
         var location = await Location();
-        var first = await Pending(location);
-        Assert.Equal(HttpStatusCode.OK, (await Confirm(first, location.TableId)).StatusCode);
-        var overlap = await Pending(location, first.EndAt.AddMinutes(30).AddSeconds(-1));
-        Assert.Equal(HttpStatusCode.Conflict, (await Confirm(overlap, location.TableId)).StatusCode);
-        var adjacent = await Pending(location, first.EndAt.AddMinutes(30));
-        Assert.Equal(HttpStatusCode.OK, (await Confirm(adjacent, location.TableId)).StatusCode);
+        await LegacyConfirmed(location);
+        var overlap = await Pending(location);
+        var confirmed = await Read<ReservationDto>(await Confirm(overlap, location.TableId));
+        Assert.Empty(confirmed.AssignedTableIds);
+        Assert.Equal("Confirmed", confirmed.Status);
     }
 
-    private async Task<HttpResponseMessage[]> Contend(Guid tableId, Func<Task<HttpResponseMessage>> first,
+    private async Task<HttpResponseMessage[]> Contend(Guid _, Func<Task<HttpResponseMessage>> first,
         Func<Task<HttpResponseMessage>> second)
     {
         await using var blocker = new SqlConnection(_restaurantConnection);
         await blocker.OpenAsync();
         await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync();
-        await using (var command = new SqlCommand("SELECT TableId FROM [Table] WITH (UPDLOCK, HOLDLOCK) WHERE TableId = @id", blocker, transaction))
+        await using (var command = new SqlCommand("SELECT ReservationId FROM Reservation WITH (UPDLOCK, HOLDLOCK)", blocker, transaction))
         {
-            command.Parameters.AddWithValue("@id", tableId);
             await command.ExecuteScalarAsync();
         }
 
@@ -534,7 +520,8 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
             timeZone = "UTC",
             openingHours = Enumerable.Range(0, 7).Select(day => new { dayOfWeek = day, openAt = "00:00", closeAt = "23:59" })
         }), HttpStatusCode.Created);
-        var area = await Read<AreaDto>(await Send(HttpMethod.Post, "/api/areas", "admin", new
+        await Grant(restaurant.RestaurantId, "manager");
+        var area = await Read<AreaDto>(await Send(HttpMethod.Post, "/api/areas", "manager", new
         {
             restaurantId = restaurant.RestaurantId,
             areaCode = "DINING",
@@ -542,7 +529,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
             serviceType = "DineIn",
             spaceType = "Indoor"
         }), HttpStatusCode.Created);
-        var table = await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "admin", new
+        var table = await Read<TableDto>(await Send(HttpMethod.Post, "/api/tables", "manager", new
         {
             areaId = area.AreaId,
             tableCode = "T1",
@@ -565,7 +552,7 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
 
     private async Task<ReservationDto> Pending(LocationIds location, DateTimeOffset? start = null, int partySize = 4)
     {
-        return await Read<ReservationDto>(await Send(HttpMethod.Post, "/api/reservations", null, new
+        return await Read<ReservationDto>(await Send(HttpMethod.Post, "/api/reservations", "customer", new
         {
             restaurantId = location.RestaurantId,
             requestedAreaId = location.AreaId,
@@ -576,9 +563,9 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         }), HttpStatusCode.Created);
     }
 
-    private Task<HttpResponseMessage> Confirm(ReservationDto reservation, Guid tableId, string role = "waiter")
+    private Task<HttpResponseMessage> Confirm(ReservationDto reservation, Guid _, string role = "waiter")
     {
-        return Send(HttpMethod.Post, $"/api/reservations/{reservation.ReservationId}/confirm", role, new { tableIds = new[] { tableId } });
+        return Send(HttpMethod.Post, $"/api/reservations/{reservation.ReservationId}/confirm", role);
     }
 
     private Task<HttpResponseMessage> Send(HttpMethod method, string path, string? role, object? body = null)
@@ -638,8 +625,8 @@ public sealed partial class ReservationSqlServerTests : IAsyncLifetime
         }
         finally
         {
-            await DeleteTestDatabase(_restaurantConnection, "CodexReservationRestaurant_");
-            await DeleteTestDatabase(_identityConnection, "CodexReservationIdentity_");
+            await DeleteTestDatabase(_restaurantConnection, "TestReservationRestaurant_");
+            await DeleteTestDatabase(_identityConnection, "TestReservationIdentity_");
         }
     }
 

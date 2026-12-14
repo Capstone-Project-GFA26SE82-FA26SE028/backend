@@ -60,3 +60,85 @@ jobs:
           path: TestResults/**/*.trx
           if-no-files-found: ignore
           retention-days: 14
+
+  unicode-sql:
+    name: Unicode SQL bootstrap and persistence
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.x'
+      - name: Verify fresh and existing SQL databases, repeat upgrades and EF Unicode parameters
+        shell: pwsh
+        run: ./scripts/Test-UnicodeDockerBootstrap.ps1 -VerifyEf
+
+
+  restaurant-reports:
+    name: Restaurant report Docker regression (acceptance gaps reported)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify reports through Gateway with two isolated restaurant datasets
+        shell: pwsh
+        run: ./scripts/Test-RestaurantReports.ps1 -OutputDirectory TestResults/RestaurantReports
+      - name: Upload execution results and acceptance limitations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-report-acceptance
+          path: TestResults/RestaurantReports/results.json
+          if-no-files-found: error
+          retention-days: 14
+
+  sen-viet-demo-seed:
+    name: Sen Viet demo seed and real API workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PARALLEL_LIMIT: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check static schema and cross-service references
+        run: node scratch/verify_seeds.js
+      - name: Verify fresh SQL, repeat initialization, reports, inventory and QR APIs
+        shell: pwsh
+        run: ./scripts/Test-DemoSeed.ps1 -OutputDirectory TestResults/DemoSeed
+      - name: Upload demo seed verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sen-viet-demo-seed-results
+          path: TestResults/DemoSeed/**/results.json
+          if-no-files-found: ignore
+
+  joint-bill-concurrency:
+    name: Joint bill SQL concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.x'
+      - name: Verify shared invoice creation and cash cancellation races
+        shell: pwsh
+        run: ./scripts/Test-JointBillConcurrency.ps1
+      - name: Upload concurrency test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: joint-bill-concurrency-results
+          path: TestResults/JointBillConcurrency/**/*.trx
+          if-no-files-found: error
+          retention-days: 14

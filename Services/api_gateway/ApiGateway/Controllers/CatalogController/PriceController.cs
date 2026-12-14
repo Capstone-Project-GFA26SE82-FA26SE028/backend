@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Catalog;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
@@ -15,7 +16,9 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class PriceController(
     PriceGrpc.PriceGrpcClient client,
-    IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
+    IOptions<CatalogClientSettings> settings,
+    IMenuRealtimePublisher? menuRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CatalogControllerBase(settings)
 {
     [HttpPost]
     public Task<IActionResult> Create(CreatePriceDTO body, CancellationToken cancellationToken)
@@ -44,7 +47,14 @@ public sealed class PriceController(
                 request.DailyEnd = body.DailyEnd;
             }
 
-            return ToResponse(await client.CreateAsync(request, Options(cancellationToken)));
+            var reply = await client.CreateAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "price_changed", cancellationToken, itemId: body.ItemId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -119,7 +129,15 @@ public sealed class PriceController(
                 request.DailyEnd = body.DailyEnd;
             }
 
-            return ToResponse(await client.UpdateAsync(request, Options(cancellationToken)));
+            var reply = await client.UpdateAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                var itemId = Guid.TryParse(reply.Result?.ItemId, out var parsed) ? parsed : (Guid?)null;
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "price_changed", cancellationToken, itemId: itemId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -129,10 +147,18 @@ public sealed class PriceController(
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.DeleteAsync(new DeletePriceRequest
+            var reply = await client.DeleteAsync(new DeletePriceRequest
             {
                 PriceId = id.ToString()
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                var itemId = Guid.TryParse(reply.Result?.ItemId, out var parsed) ? parsed : (Guid?)null;
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "price_changed", cancellationToken, itemId: itemId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -152,7 +178,15 @@ public sealed class PriceController(
                 request.EffectiveTo = body.EffectiveTo;
             }
 
-            return ToResponse(await client.ReplaceAsync(request, Options(cancellationToken)));
+            var reply = await client.ReplaceAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                var itemId = Guid.TryParse(reply.Result?.ItemId, out var parsed) ? parsed : (Guid?)null;
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "price_changed", cancellationToken, itemId: itemId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 

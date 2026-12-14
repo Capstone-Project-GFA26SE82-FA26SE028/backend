@@ -7,9 +7,11 @@ using Shared.Persistence.Interfaces;
 
 namespace Restaurant.BLL.Implements;
 
-public sealed class TableSessionService(IQrService qrService, ITableRepository tables,
+public sealed partial class TableSessionService(IQrService qrService, ITableRepository tables,
     ITableSessionRepository sessions, IGenericRepository<SessionTable> sessionTables,
-    IManagementTransaction transaction, IGuestAccessService guestAccess, ITableSessionOrderAccess orderAccess) : ITableSessionService
+    IManagementTransaction transaction, IGuestAccessService guestAccess, ITableSessionOrderAccess orderAccess,
+    IRestaurantDataScopeService dataScope, IVerifiedPaymentClient payments, IServiceRequestRepository requests,
+    IGuestAccessRepository guests, TimeProvider clock, IPaymentRequestOrderClient? orders = null) : ITableSessionService
 {
     public async Task<TableSessionScanDto> OpenForWaiter(Guid tableId, CancellationToken ct)
     {
@@ -22,6 +24,7 @@ public sealed class TableSessionService(IQrService qrService, ITableRepository t
         {
             var table = await tables.LockForSessionAsync(tableId, ct)
                 ?? throw new ManagementException(404, "Không tìm thấy bàn.");
+            await dataScope.Resolve(table.Area.RestaurantId, null, "", false, ct);
             if (!table.IsActive || !table.Area.IsActive)
             {
                 throw new ManagementException(409, "Bàn hoặc khu vực đang ngừng hoạt động.");
@@ -59,6 +62,9 @@ public sealed class TableSessionService(IQrService qrService, ITableRepository t
                 TableCode = table.TableCode,
                 AreaId = table.AreaId,
                 RestaurantId = table.Area.RestaurantId,
+                RestaurantName = table.Area.Restaurant.RestaurantName,
+                AreaName = table.Area.AreaName,
+                LogoUrl = string.IsNullOrWhiteSpace(table.Area.Restaurant.LogoUrl) ? null : table.Area.Restaurant.LogoUrl,
                 Status = session.Status,
                 OpenedAt = DateTime.SpecifyKind(session.OpenedAt, DateTimeKind.Utc),
                 IsNewSession = created
@@ -82,6 +88,8 @@ public sealed class TableSessionService(IQrService qrService, ITableRepository t
         {
             result.UserId = await orderAccess.RequireStaffAsync(ct);
         }
+
+        await dataScope.Resolve(null, sessionId, guestToken, true, ct);
 
         var session = await sessions.GetForOrderingAsync(sessionId, ct)
             ?? throw new ManagementException(404, "Không tìm thấy phiên phục vụ bàn.");
@@ -150,6 +158,9 @@ public sealed class TableSessionService(IQrService qrService, ITableRepository t
                 TableCode = resolved.TableCode,
                 AreaId = resolved.AreaId,
                 RestaurantId = resolved.RestaurantId,
+                RestaurantName = table.Area.Restaurant.RestaurantName,
+                AreaName = table.Area.AreaName,
+                LogoUrl = string.IsNullOrWhiteSpace(table.Area.Restaurant.LogoUrl) ? null : table.Area.Restaurant.LogoUrl,
                 Status = session.Status,
                 OpenedAt = DateTime.SpecifyKind(session.OpenedAt, DateTimeKind.Utc),
                 IsNewSession = created

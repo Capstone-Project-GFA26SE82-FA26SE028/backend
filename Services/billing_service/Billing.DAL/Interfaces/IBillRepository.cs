@@ -12,5 +12,6 @@ public interface IBillRepository : IGenericRepository<Bill>
     Task<bool> SessionHasBillAsync(Guid sessionId, CancellationToken ct);
     Task<Bill?> GetDetailsAsync(Guid id, CancellationToken ct);
     Task<Bill?> GetForRefreshAsync(Guid id, CancellationToken ct);
+    Task<Bill?> GetBySessionForReceiptAsync(Guid sessionId, CancellationToken ct);
     Task<PagedResult<Bill>> GetPageAsync(BillQueryDTO query, IReadOnlyList<Guid>? restaurantIds, CancellationToken ct);
 }

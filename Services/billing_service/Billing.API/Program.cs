@@ -17,18 +17,43 @@ if (string.IsNullOrWhiteSpace(connectionString))
 
 builder.Services.AddBillingPersistence(connectionString);
 
+builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationGrpc.NotificationGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Identity"] ?? "http://localhost:5001");
+});
+builder.Services.AddHostedService<RestaurantIsolation.NotificationOutboxWorker<Billing.DAL.Models.BillingDbContext>>();
+
+builder.Services.AddHostedService<RestaurantIsolation.CashierRealtimeOutboxWorker<Billing.DAL.Models.BillingDbContext>>();
+
+builder.Services.AddHttpClient("CashierRealtime", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).RedactLoggedHeaders(_ => true);
+
 var app = builder.Build();
+app.MapGrpcService<Billing.API.GrpcServices.TableTransferBillingGrpcService>();
 
 app.MapGrpcService<CashRegisterGrpcService>();
 app.MapGrpcService<CashShiftGrpcService>();
 app.MapGrpcService<BillGrpcService>();
+app.MapGrpcService<JointBillGrpcService>();
 app.MapGrpcService<ShiftReportGrpcService>();
 app.MapGrpcService<PaymentGrpcService>();
+app.MapGrpcService<PaymentCollectionGrpcService>();
+app.MapGrpcService<PaymentSettlementGrpcService>();
+app.MapGrpcService<GuestReceiptGrpcService>();
+app.MapGrpcService<CashHandoverGrpcService>();
 app.MapGrpcService<PayOsPaymentGrpcService>();
+app.MapGrpcService<OnlinePaymentGrpcService>();
+app.MapGrpcService<PaymentProviderConfigGrpcService>();
 app.MapGrpcService<PaymentWebhookGrpcService>();
 app.MapGrpcService<CashMovementGrpcService>();
 app.MapGrpcService<BillCheckoutGrpcService>();
+app.MapGrpcService<PromotionGrpcService>();
+app.MapGrpcService<VoucherGrpcService>();
+app.MapGrpcService<PaymentSubmissionGrpcService>();
 app.MapGrpcService<TaxFeePolicyGrpcService>();
+app.MapGrpcService<RestaurantReportGrpcService>();
 
 app.MapGet("/health/live", () =>
 {

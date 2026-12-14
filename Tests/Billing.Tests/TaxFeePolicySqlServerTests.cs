@@ -12,7 +12,7 @@ namespace Billing.Tests;
 
 public sealed class TaxFeePolicySqlServerTests : IAsyncLifetime
 {
-    private const string Prefix = "CodexBillingTax_";
+    private const string Prefix = "TestBillingTax_";
     private readonly string _database = Prefix + Guid.NewGuid().ToString("N");
     private string _master = string.Empty;
     private string _connection = string.Empty;
@@ -140,7 +140,7 @@ public sealed class TaxFeePolicySqlServerTests : IAsyncLifetime
             {
                 UserId = Guid.NewGuid(),
                 RoleId = "admin",
-                IsAdministrator = true
+                IsAdministrator = false
             }
         };
         return new TaxFeePolicyService(new TaxFeePolicyRepository(db), new UnitOfWork<BillingDbContext>(db), identity, TimeProvider.System);

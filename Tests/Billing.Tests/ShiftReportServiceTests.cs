@@ -12,10 +12,24 @@ namespace Billing.Tests;
 
 public sealed class ShiftReportServiceTests
 {
+    [Theory]
+    [InlineData("Thiếu tiền do trả nhầm tiền thừa")]
+    [InlineData("Chênh lệch kiểm đếm – 一")]
+    public async Task UnicodeDifferenceReasonIsPreserved(string reason)
+    {
+        await using var f = await CashPaymentServiceTests.Fixture.Create();
+        var service = Make(f.Db, f.Core.Actor);
+
+        var result = await service.Close(f.ShiftId, Body(999, 0, reason), default);
+
+        Assert.Equal(reason, result.Report.DifferenceReason);
+        Assert.Equal(reason, (await f.Db.ShiftReports.SingleAsync()).DifferenceReason);
+    }
+
     [Fact]
     public async Task ClosingSnapshotsCashBeforeHandoverWithoutPostingCashOut()
     {
-        await using var f = await CashPaymentServiceTests.Fixture.Create();
+        await using var f = await CashPaymentServiceTests.Fixture.Create(withHandover: true);
         await f.Pay(300);
         var ledger = CashMovementServiceTests.Make(f.Db, f.Core.Actor);
         await ledger.Create(f.ShiftId, Guid.NewGuid().ToString(), CashMovementServiceTests.Body("CashIn", 200), default);
@@ -54,7 +68,7 @@ public sealed class ShiftReportServiceTests
         await Status(409, () => service.Close(f.ShiftId, Body(999, 800, "Changed count"), default));
         Assert.Single(await f.Db.ShiftReports.ToListAsync());
         Assert.False((await service.Preview(f.ShiftId, default)).CanClose);
-        await Status(409, () => f.Pay(300));
+        await Status(409, () => f.RecordCash(300));
         await Status(409, () => CashMovementServiceTests.Make(f.Db, f.Core.Actor).Create(f.ShiftId,
             Guid.NewGuid().ToString(), CashMovementServiceTests.Body("CashIn", 1), default));
     }
@@ -79,7 +93,7 @@ public sealed class ShiftReportServiceTests
         var service = Make(f.Db, f.Core.Actor);
         foreach (var body in new[] { Body(null, 0), Body(1000, null), Body(-1, 0), Body(1.5m, 0),
             Body(1000, -1), Body(1000, 1001), Body(10000000000000000m, 0), Body(1000, 0, new string('a', 1001)),
-            Body(1000, 0, "Bad\nreason"), Body(1000, 0, "Unsupported \u4e00") })
+            Body(1000, 0, "Bad\nreason") })
         {
             await Status(400, () => service.Close(f.ShiftId, body, default));
         }
@@ -127,7 +141,7 @@ public sealed class ShiftReportServiceTests
     [Fact]
     public async Task UnresolvedPaymentAndMismatchedSalePreventClosingWithoutChangingTheirStatus()
     {
-        await using var f = await CashPaymentServiceTests.Fixture.Create();
+        await using var f = await CashPaymentServiceTests.Fixture.Create(withHandover: true);
         await f.Pay(300);
         var payment = await f.Db.Payments.SingleAsync();
         payment.Status = "Pending";
@@ -147,9 +161,43 @@ public sealed class ShiftReportServiceTests
     }
 
     [Fact]
+    public async Task PendingCashHandoverExcludesAnIncorrectlyPostedSaleAndBlocksClosing()
+    {
+        await using var f = await CashPaymentServiceTests.Fixture.Create(withHandover: true);
+        var payment = await f.Db.Payments.SingleAsync(value => value.PaymentId == f.PaymentId);
+        var movementId = Guid.NewGuid();
+        f.Db.CashMovements.Add(new CashMovement
+        {
+            CashMovementId = movementId,
+            CashShiftId = f.ShiftId,
+            PaymentId = payment.PaymentId,
+            Type = "Sale",
+            SignedAmount = payment.Amount,
+            IdempotencyKey = "test-inconsistent-pending-sale",
+            PostedAt = DateTime.UtcNow
+        });
+        await f.Db.SaveChangesAsync();
+
+        var service = Make(f.Db, f.Core.Actor);
+        var preview = await service.Preview(f.ShiftId, default);
+        Assert.Equal(1000m, preview.ExpectedCash);
+        Assert.Equal(0m, preview.SaleTotal);
+        Assert.Equal(0m, preview.MovementTotal);
+        Assert.False(preview.CanClose);
+        Assert.Contains(preview.Blockers, item => item.Code == "UnresolvedPayment" && item.PaymentId == payment.PaymentId
+            && item.Message.Contains("chưa xác nhận bàn giao", StringComparison.Ordinal));
+        Assert.Contains(preview.Blockers, item => item.Code == "InconsistentSale" && item.CashMovementId == movementId);
+        await Status(409, () => service.Close(f.ShiftId, Body(1000, 0), default));
+        Assert.Equal("PendingHandover", (await f.Db.Payments.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal("Active", (await f.Db.CashShifts.AsNoTracking().SingleAsync()).Status);
+        Assert.Empty(await f.Db.ShiftReports.ToListAsync());
+        Assert.Single(await f.Db.CashMovements.ToListAsync());
+    }
+
+    [Fact]
     public async Task UnsupportedMethodAndHandoverCannotBeAssumedCompleted()
     {
-        await using var f = await CashPaymentServiceTests.Fixture.Create();
+        await using var f = await CashPaymentServiceTests.Fixture.Create(withHandover: true);
         await f.Pay(300);
         f.Db.PaymentMethods.Add(new PaymentMethod
         {
@@ -163,13 +211,7 @@ public sealed class ShiftReportServiceTests
         Assert.Contains((await service.Preview(f.ShiftId, default)).Blockers, value => value.Code == "UnsupportedPaymentFlow");
         await Status(409, () => service.Close(f.ShiftId, Body(1232, 0), default));
         payment.MethodCode = "Cash";
-        f.Db.CashHandovers.Add(new CashHandover
-        {
-            PaymentId = payment.PaymentId,
-            WaiterUserRef = Guid.NewGuid(),
-            Status = "Pending",
-            CollectedAt = DateTime.UtcNow
-        });
+        (await f.Db.CashHandovers.SingleAsync()).Status = "Pending";
         await f.Db.SaveChangesAsync();
         Assert.Contains((await service.Preview(f.ShiftId, default)).Blockers, value => value.Code == "UnsupportedCashHandover");
         await Status(409, () => service.Close(f.ShiftId, Body(1232, 0), default));
@@ -224,7 +266,7 @@ public sealed class ShiftReportServiceTests
     [Fact]
     public async Task DuplicateBillPaymentsAndLedgerKeysRequireReview()
     {
-        await using var f = await CashPaymentServiceTests.Fixture.Create();
+        await using var f = await CashPaymentServiceTests.Fixture.Create(withHandover: true);
         await f.Pay(300);
         var original = await f.Db.Payments.SingleAsync();
         f.Db.Payments.Add(new Payment
@@ -290,7 +332,8 @@ public sealed class ShiftReportServiceTests
         Assert.Equal("Active", (await f.Db.CashShifts.SingleAsync()).Status);
     }
 
-    internal static ShiftReportService Make(BillingDbContext db, ShiftIdentity actor, Billing.BLL.Interfaces.IPayOsPaymentService? payOs = null)
+    internal static ShiftReportService Make(BillingDbContext db, ShiftIdentity actor, Billing.BLL.Interfaces.IPayOsPaymentService? payOs = null,
+        Billing.DAL.Interfaces.IPaymentCollectionRepository? collections = null)
     {
         return new ShiftReportService(new ShiftReportRepository(db), new CashShiftRepository(db),
             new CashRegisterRepository(db), new PaymentRepository(db), new CashMovementRepository(db),
@@ -301,7 +344,7 @@ public sealed class ShiftReportServiceTests
             }), Options.Create(new CashPaymentSettings
             {
                 MethodCode = "Cash"
-            }), TimeProvider.System, payOs!);
+            }), TimeProvider.System, payOs!, collections);
     }
 
     internal static CloseCashShiftDTO Body(decimal? actual, decimal? handover, string? reason = null)

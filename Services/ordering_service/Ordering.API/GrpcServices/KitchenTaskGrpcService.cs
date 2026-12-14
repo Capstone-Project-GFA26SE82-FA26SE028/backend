@@ -1,10 +1,14 @@
 using Backend.Contracts.Ordering;
 using Grpc.Core;
+using Microsoft.EntityFrameworkCore;
 using Ordering.BLL.Interfaces;
+using Ordering.DAL.Models;
 
 namespace Ordering.API.GrpcServices;
 
-public sealed class KitchenTaskGrpcService(IKitchenTaskService service) : KitchenTaskGrpc.KitchenTaskGrpcBase
+public sealed class KitchenTaskGrpcService(
+    IKitchenTaskService service,
+    OrderingDbContext? db = null) : KitchenTaskGrpc.KitchenTaskGrpcBase
 {
     public override async Task<KitchenTaskPage> GetAll(KitchenTaskListRequest request, ServerCallContext context)
     {
@@ -129,22 +133,66 @@ public sealed class KitchenTaskGrpcService(IKitchenTaskService service) : Kitche
     {
         var ids = request.TaskIds.Select(Guid.Parse).ToList();
         var (count, status) = await service.StartBatch(ids, context.CancellationToken);
-        return new KitchenBatchActionReply
+        var reply = new KitchenBatchActionReply
         {
             AffectedCount = count,
             Status = status
         };
+        await AppendTakeawayTargetsAsync(reply, ids, count, context.CancellationToken);
+        return reply;
     }
 
     public override async Task<KitchenBatchActionReply> CompleteBatch(KitchenBatchActionRequest request, ServerCallContext context)
     {
         var ids = request.TaskIds.Select(Guid.Parse).ToList();
         var (count, status) = await service.CompleteBatch(ids, context.CancellationToken);
-        return new KitchenBatchActionReply
+        var reply = new KitchenBatchActionReply
         {
             AffectedCount = count,
             Status = status
         };
+        await AppendTakeawayTargetsAsync(reply, ids, count, context.CancellationToken);
+        return reply;
+    }
+
+    private async Task AppendTakeawayTargetsAsync(
+        KitchenBatchActionReply reply,
+        IReadOnlyCollection<Guid> ids,
+        int affectedCount,
+        CancellationToken ct)
+    {
+        if (db is null || affectedCount <= 0 || ids.Count == 0)
+        {
+            return;
+        }
+
+        var targets = await db.KitchenTasks
+            .AsNoTracking()
+            .Where(task => ids.Contains(task.KitchenTaskId)
+                && task.OrderItem != null
+                && task.OrderItem.Order.Channel == "Takeaway"
+                && task.OrderItem.Order.CustomerUserRef.HasValue
+                && task.OrderItem.Order.RestaurantRef.HasValue)
+            .Select(task => new
+            {
+                task.OrderItem.Order.OrderId,
+                RestaurantId = task.OrderItem.Order.RestaurantRef!.Value,
+                CustomerUserId = task.OrderItem.Order.CustomerUserRef!.Value,
+                task.OrderItem.Order.Status
+            })
+            .Distinct()
+            .ToListAsync(ct);
+
+        foreach (var target in targets)
+        {
+            reply.TakeawayOrders.Add(new TakeawayOrderTargetInfo
+            {
+                OrderId = target.OrderId.ToString(),
+                RestaurantId = target.RestaurantId.ToString(),
+                CustomerUserId = target.CustomerUserId.ToString(),
+                Status = target.Status ?? string.Empty
+            });
+        }
     }
 
     public override async Task<KitchenTaskInfo> RemakeTask(KitchenTaskRemakeRequest request, ServerCallContext context)

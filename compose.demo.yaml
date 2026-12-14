@@ -1,0 +1,6 @@
+# Use together with compose.yaml, consistently, for the fresh Sen Việt demo database.
+# Existing SQL volumes are preserved. This is a synthetic dataset, not production data.
+name: backend-senviet
+volumes:
+  sql-data:
+    name: ${SEN_VIET_DEMO_SQL_VOLUME:-backend-senviet-demo-v2-sql-data}

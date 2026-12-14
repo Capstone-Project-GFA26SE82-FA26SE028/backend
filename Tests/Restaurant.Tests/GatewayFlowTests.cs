@@ -26,6 +26,7 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
 {
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
     private readonly TestQrImageStore _qrImages = new();
+    private readonly TestGuestLoyalty _guestLoyalty = new();
     private WebApplicationFactory<RestaurantMarker> _restaurant = null!;
     private WebApplicationFactory<ApiGateway.ApiAssembly> _gateway = null!;
     private HttpClient _http = null!;
@@ -36,6 +37,7 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         _restaurant = new WebApplicationFactory<RestaurantMarker>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            builder.UseSetting("Notifications:ServiceKey", "");
             // Program reads these before ConfigureAppConfiguration callbacks run.
             builder.UseSetting("ConnectionStrings:DefaultConnection", "Server=unused;Database=unused");
             builder.UseSetting("GrpcServices:Identity", "http://identity.test");
@@ -44,22 +46,36 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Qr:MenuBaseUrl"] = "https://menu.example.test/menu",
-                    ["Reservations:ExpirationEnabled"] = "false"
+                    ["Reservations:ExpirationEnabled"] = "false",
+                    ["TableTransfer:ServiceKey"] = "table-transfer-test-key"
                 });
             });
             builder.ConfigureTestServices(services =>
             {
+                services.RemoveAll<IGuestLoyaltyCustomerClient>();
+                services.AddSingleton<IGuestLoyaltyCustomerClient>(_guestLoyalty);
                 services.RemoveAll<RestaurantDbContext>();
                 services.RemoveAll<IQrImageStore>();
                 services.AddSingleton<IQrImageStore>(_qrImages);
+                services.RemoveAll<Shared.Common.Images.IImageStorage>();
+                services.AddSingleton<Shared.Common.Images.IImageStorage>(_logoImages);
+                services.AddSingleton(_logoImages);
                 services.AddScoped<RestaurantDbContext>(_ => new TestDb(_connection));
                 services.AddSingleton<TimeProvider>(_reservationClock);
                 services.RemoveAll<IManagementAccess>();
                 services.AddScoped<IManagementAccess, TestAccess>();
+                services.RemoveAll<ILayoutManagementAccess>();
+                services.AddScoped<ILayoutManagementAccess, TestAccess>();
                 services.RemoveAll<IStaffIdentity>();
                 services.AddScoped<IStaffIdentity, TestStaffIdentity>();
+                services.RemoveAll<IRestaurantApplicantClient>();
+                services.AddSingleton<IRestaurantApplicantClient, TestRegistrationApplicants>();
+                services.RemoveAll<IRestaurantRegistrationDocuments>();
+                services.AddSingleton<IRestaurantRegistrationDocuments, TestRegistrationDocuments>();
                 services.RemoveAll<restaurantapi::Backend.Contracts.Identity.UserGrpc.UserGrpcClient>();
                 services.AddSingleton<restaurantapi::Backend.Contracts.Identity.UserGrpc.UserGrpcClient, WaiterIdentityClient>();
+                services.RemoveAll<Restaurant.BLL.Interfaces.IPaymentRequestOrderClient>();
+                services.AddScoped<Restaurant.BLL.Interfaces.IPaymentRequestOrderClient, TestOrderClient>();
             });
         });
         using (var scope = _restaurant.Services.CreateScope())
@@ -70,11 +86,14 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         _gateway = new WebApplicationFactory<ApiGateway.ApiAssembly>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            builder.UseSetting("Notifications:ServiceKey", "");
             builder.UseSetting("GrpcServices:Identity", "http://identity.test");
             builder.UseSetting("GrpcServices:Restaurant", "http://restaurant.test");
             builder.ConfigureTestServices(services =>
             {
                 services.AddGrpcClient<RestaurantGrpc.RestaurantGrpcClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
+                services.AddGrpcClient<RestaurantRegistrationGrpc.RestaurantRegistrationGrpcClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
                 services.AddGrpcClient<AreaGrpc.AreaGrpcClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
@@ -85,6 +104,8 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
                 services.AddGrpcClient<GuestAccessGrpc.GuestAccessGrpcClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
                 services.AddGrpcClient<RestaurantStaffGrpc.RestaurantStaffGrpcClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
+                services.AddGrpcClient<ServiceRequestGrpc.ServiceRequestGrpcClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
                 services.AddGrpcClient<ReservationGrpc.ReservationGrpcClient>()
                     .ConfigurePrimaryHttpMessageHandler(() => _restaurant.Server.CreateHandler());
@@ -106,7 +127,7 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         Assert.False(settings.ExpirationEnabled);
         Assert.Equal(120, settings.DefaultDurationMinutes);
         Assert.Equal(30, settings.HoldBeforeMinutes);
-        Assert.Equal(30, settings.HoldAfterMinutes);
+        Assert.Equal(15, settings.HoldAfterMinutes);
     }
 
     [Fact]
@@ -289,6 +310,51 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         }), HttpStatusCode.Created);
     }
 
+    private async Task<QrCreatedDto> CreateQr(Guid restaurantId, Guid tableId, bool keepManagerAssignment = false)
+    {
+        var previous = _http.DefaultRequestHeaders.Authorization;
+        var createdStaff = false;
+        var staffId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        using (var scope = _restaurant.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+            if (!await db.RestaurantStaffs.AnyAsync(staff =>
+                    staff.RestaurantId == restaurantId && staff.UserIdRef == staffId && staff.IsActive))
+            {
+                db.RestaurantStaffs.Add(new RestaurantStaff
+                {
+                    RestaurantId = restaurantId,
+                    UserIdRef = staffId,
+                    IsActive = true
+                });
+                await db.SaveChangesAsync();
+                createdStaff = true;
+            }
+        }
+
+        try
+        {
+            _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "manager");
+            return await Read<QrCreatedDto>(await _http.PostAsync($"/api/qr/tables/{tableId}", null), HttpStatusCode.Created);
+        }
+        finally
+        {
+            _http.DefaultRequestHeaders.Authorization = previous;
+            if (createdStaff && !keepManagerAssignment)
+            {
+                using var scope = _restaurant.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<RestaurantDbContext>();
+                var row = await db.RestaurantStaffs.FirstOrDefaultAsync(staff =>
+                    staff.RestaurantId == restaurantId && staff.UserIdRef == staffId && staff.IsActive);
+                if (row is not null)
+                {
+                    db.RestaurantStaffs.Remove(row);
+                    await db.SaveChangesAsync();
+                }
+            }
+        }
+    }
+
     private static RestaurantWriteDto RestaurantBody()
     {
         return new RestaurantWriteDto
@@ -345,7 +411,7 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         await _connection.DisposeAsync();
     }
 
-    private sealed class TestStaffIdentity(IHttpContextAccessor accessor) : IStaffIdentity
+    private sealed class TestStaffIdentity(IHttpContextAccessor accessor, LogoImageStorage logoImages) : IStaffIdentity
     {
         public Task<Restaurant.Common.DTOs.StaffActorDto> GetUserAsync(Guid userId, CancellationToken ct)
         {
@@ -359,26 +425,84 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
         public Task<Restaurant.Common.DTOs.StaffActorDto> GetCurrentAsync(CancellationToken ct)
         {
             var token = accessor.HttpContext!.Request.Headers.Authorization.ToString();
-            if (token is "" or "Bearer revoked")
+            if (token is "" or "Bearer revoked" || logoImages.Revoked)
             {
                 throw new ManagementException(401, "Invalid session.");
             }
 
+            var isAdmin = token == "Bearer admin";
+            var userId = token == "Bearer customer-2"
+                ? Guid.Parse("22222222-2222-2222-2222-222222222222")
+                : Guid.Parse("11111111-1111-1111-1111-111111111111");
+            var roleId = isAdmin
+                ? "platform_admin"
+                : token == "Bearer restaurant-admin"
+                    ? "admin"
+                    : token.StartsWith("Bearer customer", StringComparison.Ordinal)
+                        ? "customer"
+                        : token.Replace("Bearer ", string.Empty);
             return Task.FromResult(new Restaurant.Common.DTOs.StaffActorDto
             {
-                UserId = Guid.Parse("11111111-1111-1111-1111-111111111111"),
-                RoleId = token.Replace("Bearer ", string.Empty),
-                IsAdministrator = token == "Bearer admin"
+                UserId = userId,
+                RoleId = roleId,
+                IsAdministrator = isAdmin
             });
         }
     }
 
-    private sealed class TestAccess(IHttpContextAccessor accessor) : IManagementAccess
+    private sealed class TestRegistrationApplicants : IRestaurantApplicantClient
     {
+        public Task<RestaurantApplicant> Reserve(Guid registrationId,
+            RestaurantApplicantCredentials credentials, CancellationToken ct)
+        {
+            return Task.FromResult(new RestaurantApplicant(
+                Guid.Parse("11111111-1111-1111-1111-111111111111"),
+                credentials.Email,
+                true));
+        }
+
+        public Task Activate(Guid registrationId, Guid userId, Guid restaurantId, bool newAccount, CancellationToken ct)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class TestRegistrationDocuments : IRestaurantRegistrationDocuments
+    {
+        public Task<string> UploadAsync(byte[] image, string publicId, CancellationToken ct)
+        {
+            return Task.FromResult($"asset-{publicId}");
+        }
+
+        public Task<byte[]> ReadAsync(string assetId, CancellationToken ct)
+        {
+            return Task.FromResult(LogoPng());
+        }
+    }
+
+    private sealed class TestAccess(IHttpContextAccessor accessor, LogoImageStorage logoImages) : IManagementAccess, ILayoutManagementAccess
+    {
+        public Task<Guid> RevalidateAdmin(CancellationToken ct)
+        {
+            return RequireAdmin(ct);
+        }
+
+        // Existing CRUD fixtures stub authorization; LayoutManagementAccessTests cover the real policy.
+        public async Task RequireManager(CancellationToken ct)
+        {
+            await RequireAdmin(ct);
+        }
+
+        public async Task<Guid> RequireRestaurant(Guid? restaurantId, CancellationToken ct)
+        {
+            await RequireManager(ct);
+            return restaurantId ?? Guid.Empty;
+        }
+
         public Task<Guid> RequireAdmin(CancellationToken ct)
         {
             var auth = accessor.HttpContext!.Request.Headers.Authorization.ToString();
-            if (auth is "" or "Bearer revoked")
+            if (auth is "" or "Bearer revoked" || logoImages.Revoked)
             {
                 throw new ManagementException(401, "Invalid session.");
             }
@@ -389,6 +513,19 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
             }
 
             return Task.FromResult(Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        }
+    }
+
+    private sealed class TestOrderClient : Restaurant.BLL.Interfaces.IPaymentRequestOrderClient
+    {
+        public static bool HasOrders { get; set; }
+
+        public Task<Restaurant.Common.DTOs.PaymentRequestReviewDto> GetReviewAsync(Guid sessionId, Guid restaurantId, CancellationToken ct)
+        {
+            var items = HasOrders
+                ? [new Restaurant.Common.DTOs.PaymentRequestReviewItemDto(Guid.NewGuid(), Guid.NewGuid(), "Món ăn", 1, "Confirmed")]
+                : new List<Restaurant.Common.DTOs.PaymentRequestReviewItemDto>();
+            return Task.FromResult(new Restaurant.Common.DTOs.PaymentRequestReviewDto(restaurantId, 0, items));
         }
     }
 
@@ -410,6 +547,27 @@ public sealed partial class GatewayFlowTests : IAsyncLifetime
             }
 
             return base.SaveChangesAsync(ct);
+        }
+    }
+    private sealed class TestGuestLoyalty : IGuestLoyaltyCustomerClient
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid Restaurant, string Phone), Guid> customers = new();
+        public Guid? CustomerIdOverride { get; set; }
+        public bool Unavailable { get; set; }
+        public int Calls { get; private set; }
+        public Guid? LastRestaurantId { get; private set; }
+
+        public Task<Restaurant.Common.DTOs.GuestLoyaltyCustomerDto> GetOrCreate(Guid sessionId, Guid restaurantId, string phone, CancellationToken ct)
+        {
+            Calls++;
+            LastRestaurantId = restaurantId;
+            if (Unavailable)
+            {
+                throw new ManagementException(503, "Chưa thể gắn số điện thoại tích điểm. Vui lòng thử lại.", "LoyaltyLinkUnavailable");
+            }
+
+            var id = CustomerIdOverride ?? customers.GetOrAdd((restaurantId, phone), _ => Guid.NewGuid());
+            return Task.FromResult(new Restaurant.Common.DTOs.GuestLoyaltyCustomerDto(id, "Khách thử", 37, "Đồng"));
         }
     }
 }

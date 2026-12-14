@@ -43,6 +43,7 @@ internal static class OrderingMapping
         {
             ItemId = Guid.Parse(value.ItemId),
             Name = value.Name,
+            ImageUrl = value.HasImageUrl ? value.ImageUrl : null,
             RecipeVersionId = Guid.Parse(value.RecipeVersionId),
             KitchenStationId = value.HasKitchenStationId ? Guid.Parse(value.KitchenStationId) : null,
             Quantity = value.Quantity,
@@ -78,8 +79,9 @@ internal static class OrderingMapping
     {
         return new CartDTO
         {
+            RestaurantId = string.IsNullOrEmpty(value.RestaurantId) ? null : Guid.Parse(value.RestaurantId),
             CartId = Guid.Parse(value.CartId),
-            TableSessionId = Guid.Parse(value.TableSessionId),
+            TableSessionId = string.IsNullOrEmpty(value.TableSessionId) ? null : (Guid?)Guid.Parse(value.TableSessionId),
             ExpiresAt = DateTimeOffset.Parse(value.ExpiresAt, CultureInfo.InvariantCulture),
             Version = value.Version,
             Items = value.Items.Select(Map).ToList(),
@@ -89,13 +91,20 @@ internal static class OrderingMapping
 
     public static OrderLineDTO Map(OrderLineInfo value)
     {
-        return new OrderLineDTO
+        return MapOrderLine<OrderLineDTO>(value);
+    }
+
+    public static T MapOrderLine<T>(OrderLineInfo value) where T : OrderLineDTO, new()
+    {
+        return new T
         {
             OrderItemId = Guid.Parse(value.OrderItemId),
             ItemId = Guid.Parse(value.ItemId),
             RecipeVersionId = value.HasRecipeVersionId ? Guid.Parse(value.RecipeVersionId) : null,
             NameSnapshot = value.NameSnapshot,
             Quantity = value.Quantity,
+            CancelledQuantity = value.CancelledQuantity,
+            RemainingQuantity = value.RemainingQuantity,
             UnitPriceSnapshot = decimal.Parse(value.UnitPriceSnapshot, CultureInfo.InvariantCulture),
             LineTotal = decimal.Parse(value.LineTotal, CultureInfo.InvariantCulture),
             Note = value.HasNote ? value.Note : null,
@@ -110,7 +119,19 @@ internal static class OrderingMapping
         {
             OrderId = Guid.Parse(value.OrderId),
             OrderNumber = value.OrderNumber,
-            TableSessionId = Guid.Parse(value.TableSessionId),
+            PickupName = string.IsNullOrEmpty(value.PickupName) ? null : value.PickupName,
+            PickupPhone = string.IsNullOrEmpty(value.PickupPhone) ? null : value.PickupPhone,
+            PickupCode = string.IsNullOrEmpty(value.PickupCode) ? null : value.PickupCode,
+            PaymentStatus = string.IsNullOrEmpty(value.PaymentStatus) ? null : value.PaymentStatus,
+            CheckoutUrl = string.IsNullOrEmpty(value.CheckoutUrl) ? null : value.CheckoutUrl,
+            CancellationReason = string.IsNullOrEmpty(value.CancellationReason) ? null : value.CancellationReason,
+            RefundReference = string.IsNullOrEmpty(value.RefundReference) ? null : value.RefundReference,
+            RefundEvidence = string.IsNullOrEmpty(value.RefundEvidence) ? null : value.RefundEvidence,
+            ReadyForPickupAt = string.IsNullOrEmpty(value.ReadyForPickupAt) ? null : DateTimeOffset.Parse(value.ReadyForPickupAt, CultureInfo.InvariantCulture),
+            RefundedAt = string.IsNullOrEmpty(value.RefundedAt) ? null : DateTimeOffset.Parse(value.RefundedAt, CultureInfo.InvariantCulture),
+            CancellationRequested = value.CancellationRequested,
+            RestaurantId = string.IsNullOrEmpty(value.RestaurantId) ? null : Guid.Parse(value.RestaurantId),
+            TableSessionId = string.IsNullOrEmpty(value.TableSessionId) ? null : Guid.Parse(value.TableSessionId),
             Channel = value.HasChannel ? value.Channel : "DineIn",
             Source = value.Source,
             Status = value.Status,
@@ -120,7 +141,35 @@ internal static class OrderingMapping
             ConfirmedBy = value.HasConfirmedBy ? Guid.Parse(value.ConfirmedBy) : null,
             ConfirmedAt = value.HasConfirmedAt ? DateTimeOffset.Parse(value.ConfirmedAt, CultureInfo.InvariantCulture) : null,
             TotalAmount = decimal.Parse(value.TotalAmount, CultureInfo.InvariantCulture),
+            FulfillmentType = string.IsNullOrEmpty(value.FulfillmentType) ? "Pickup" : value.FulfillmentType,
+            DeliveryAddress = value.HasDeliveryAddress ? value.DeliveryAddress : null,
+            DeliveryLatitude = value.HasDeliveryLatitude && decimal.TryParse(value.DeliveryLatitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var dLat) ? dLat : null,
+            DeliveryLongitude = value.HasDeliveryLongitude && decimal.TryParse(value.DeliveryLongitude, NumberStyles.Any, CultureInfo.InvariantCulture, out var dLng) ? dLng : null,
+            DeliveryNote = value.HasDeliveryNote ? value.DeliveryNote : null,
+            DeliveryFee = string.IsNullOrEmpty(value.DeliveryFee) ? 0m : decimal.Parse(value.DeliveryFee, CultureInfo.InvariantCulture),
+            Delivery = value.Delivery is null ? null : MapDelivery(value.Delivery),
             Items = value.Items.Select(Map).ToList()
+        };
+    }
+
+    public static OrderDeliveryDTO MapDelivery(OrderDeliveryInfo value)
+    {
+        return new OrderDeliveryDTO
+        {
+            Provider = value.Provider,
+            QuotationId = value.HasQuotationId ? value.QuotationId : null,
+            ExternalOrderId = value.HasExternalOrderId ? value.ExternalOrderId : null,
+            ServiceType = value.ServiceType,
+            Status = value.Status,
+            FeeAmount = string.IsNullOrEmpty(value.FeeAmount) ? 0m : decimal.Parse(value.FeeAmount, CultureInfo.InvariantCulture),
+            Currency = value.Currency,
+            ShareLink = value.HasShareLink ? value.ShareLink : null,
+            DriverId = value.HasDriverId ? value.DriverId : null,
+            DriverName = value.HasDriverName ? value.DriverName : null,
+            DriverPhone = value.HasDriverPhone ? value.DriverPhone : null,
+            DriverPlate = value.HasDriverPlate ? value.DriverPlate : null,
+            LastError = value.HasLastError ? value.LastError : null,
+            UpdatedAt = value.HasUpdatedAt && DateTimeOffset.TryParse(value.UpdatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var updatedAt) ? updatedAt : null
         };
     }
 
@@ -144,18 +193,22 @@ internal static class OrderingMapping
         return result;
     }
 
-    public static object Map(KitchenTaskInfo value)
+    public static object Map(KitchenTaskInfo value, IReadOnlyDictionary<string, string>? tableCodes = null)
     {
+        var taskId = Guid.Parse(value.KitchenTaskId);
         return new
         {
-            KitchenTaskId = Guid.Parse(value.KitchenTaskId),
+            value.Channel,
+            KitchenTaskId = taskId,
+            TaskCode = $"KT-{ShortSuffix(taskId)}",
             KitchenStationId = Guid.Parse(value.KitchenStationId),
             value.KitchenStationCode,
             value.KitchenStationName,
             OrderItemId = Guid.Parse(value.OrderItemId),
             OrderId = Guid.Parse(value.OrderId),
-            value.OrderNumber,
-            TableSessionId = Guid.Parse(value.TableSessionId),
+            OrderNumber = ShortOrderNumber(value.OrderNumber),
+            TableCode = tableCodes?.GetValueOrDefault(value.OriginalTableId),
+            TableSessionId = string.IsNullOrEmpty(value.TableSessionId) ? null : (Guid?)Guid.Parse(value.TableSessionId),
             OriginalTableId = value.HasOriginalTableId ? Guid.Parse(value.OriginalTableId) : (Guid?)null,
             ItemId = Guid.Parse(value.ItemId),
             value.NameSnapshot,
@@ -177,6 +230,23 @@ internal static class OrderingMapping
                 o.Quantity
             }).ToList()
         };
+    }
+
+    private static string ShortOrderNumber(string number)
+    {
+        var separator = number.IndexOf('-');
+        if (separator < 0 || number[..separator] is not ("ORD" or "TR")
+            || !Guid.TryParseExact(number[(separator + 1)..], "N", out var code))
+        {
+            return number;
+        }
+
+        return $"{number[..separator]}-{ShortSuffix(code)}";
+    }
+
+    private static string ShortSuffix(Guid id)
+    {
+        return id.ToString("N")[^12..].ToUpperInvariant();
     }
 
     public static object Map(KitchenSummaryReply value)

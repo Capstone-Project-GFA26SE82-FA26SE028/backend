@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using Backend.Contracts.Billing;
 using Grpc.Core;
@@ -11,12 +12,16 @@ namespace ApiGateway.Controllers.Billing;
 
 [ApiController]
 [Route("api/payments/payos/webhook")]
-public sealed class PaymentWebhookController(PaymentWebhookGrpc.PaymentWebhookGrpcClient client,
-    IOptions<PayOsGatewaySettings> settings) : ControllerBase
+[Route("api/restaurants/{restaurantId:guid}/payments/payos/webhook")]
+public sealed class PaymentWebhookController(
+    PaymentWebhookGrpc.PaymentWebhookGrpcClient client,
+    IOptions<PayOsGatewaySettings> settings,
+    ITakeawayRealtimePublisher? takeawayRealtimePublisher = null,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : ControllerBase
 {
     [HttpPost]
     [RequestSizeLimit(65536)]
-    public async Task<IActionResult> Process([FromBody] JsonElement body, CancellationToken ct)
+    public async Task<IActionResult> Process([FromBody] JsonElement body, CancellationToken ct, [FromRoute] Guid? restaurantId = null)
     {
         Response.Headers.CacheControl = "no-store";
         var payload = body.GetRawText();
@@ -29,8 +34,57 @@ public sealed class PaymentWebhookController(PaymentWebhookGrpc.PaymentWebhookGr
         {
             var result = await client.ProcessAsync(new PaymentWebhookRequest
             {
-                Payload = payload
+                Payload = payload,
+                RestaurantId = restaurantId?.ToString() ?? string.Empty
             }, deadline: DateTime.UtcNow.AddSeconds(settings.Value.TimeoutSeconds), cancellationToken: ct);
+            if (result.Received)
+            {
+                var takeawayOrderId = result.HasTakeawayOrderId
+                    ? CashierRealtimeExtensions.ParseGuidOrNull(result.TakeawayOrderId)
+                    : null;
+                var takeawayRestaurantId = result.HasTakeawayRestaurantId
+                    ? CashierRealtimeExtensions.ParseGuidOrNull(result.TakeawayRestaurantId)
+                    : null;
+                var takeawayCustomerId = result.HasTakeawayCustomerId
+                    ? CashierRealtimeExtensions.ParseGuidOrNull(result.TakeawayCustomerId)
+                    : null;
+
+                if (takeawayRealtimePublisher is not null
+                    && takeawayCustomerId.HasValue
+                    && takeawayRestaurantId.HasValue
+                    && takeawayOrderId.HasValue)
+                {
+                    await takeawayRealtimePublisher.PublishOrderUpdatedAsync(new TakeawayOrderRealtimeEvent
+                    {
+                        CustomerUserId = takeawayCustomerId.Value,
+                        RestaurantId = takeawayRestaurantId.Value,
+                        OrderId = takeawayOrderId.Value,
+                        Action = "payment_updated"
+                    }, ct);
+                }
+
+                if (takeawayRestaurantId.HasValue && takeawayOrderId.HasValue)
+                {
+                    await staffRealtimePublisher.PublishCashierAsync(
+                        takeawayRestaurantId.Value.ToString(),
+                        "takeaway",
+                        "payment_updated",
+                        ct,
+                        orderId: takeawayOrderId);
+                }
+
+                if (result.HasBillingRestaurantId)
+                {
+                    await staffRealtimePublisher.PublishCashierAsync(
+                        result.BillingRestaurantId,
+                        "billing",
+                        "payos_webhook",
+                        ct,
+                        billId: result.HasBillingBillId ? CashierRealtimeExtensions.ParseGuidOrNull(result.BillingBillId) : null,
+                        paymentId: result.HasBillingPaymentId ? CashierRealtimeExtensions.ParseGuidOrNull(result.BillingPaymentId) : null);
+                }
+            }
+
             return Ok(new ResponseDTO("Đã nhận webhook thành công.", 200, true, new
             {
                 received = result.Received

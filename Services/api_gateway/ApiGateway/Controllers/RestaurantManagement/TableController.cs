@@ -1,5 +1,7 @@
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Restaurant;
+using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using ApiGateway.DTOs.Restaurant;
 
@@ -8,7 +10,10 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [ApiController]
 [Route("api/tables")]
 [RequireBearerToken]
-public sealed class TableController(TableGrpc.TableGrpcClient client) : ManagementControllerBase
+public sealed class TableController(
+    TableGrpc.TableGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    AreaGrpc.AreaGrpcClient? areas = null) : ManagementControllerBase
 {
     [HttpGet("service")]
     public Task<IActionResult> GetServiceTables([FromQuery] ListQuery query, CancellationToken ct)
@@ -70,6 +75,7 @@ public sealed class TableController(TableGrpc.TableGrpcClient client) : Manageme
         {
             var result = await client.CreateAsync(ToRequest(Guid.Empty, body), Options(ct));
             Response.Headers.Location = $"/api/tables/{result.TableId}";
+            await PublishTableUpdateAsync("table_created", result.AreaId, result.TableId, ct);
             return ManagementMapping.ToDto(result);
         }, ct, 201);
     }
@@ -79,7 +85,9 @@ public sealed class TableController(TableGrpc.TableGrpcClient client) : Manageme
     {
         return Execute(async () =>
         {
-            return ManagementMapping.ToDto(await client.UpdateAsync(ToRequest(id, body), Options(ct)));
+            var result = await client.UpdateAsync(ToRequest(id, body), Options(ct));
+            await PublishTableUpdateAsync("table_updated", result.AreaId, result.TableId, ct);
+            return ManagementMapping.ToDto(result);
         }, ct);
     }
 
@@ -88,12 +96,14 @@ public sealed class TableController(TableGrpc.TableGrpcClient client) : Manageme
     {
         return Execute(async () =>
         {
-            return ManagementMapping.ToDto(await client.SetStatusAsync(new StatusRequest
+            var result = await client.SetStatusAsync(new StatusRequest
             {
                 Id = id.ToString(),
                 IsActive = body.IsActive,
                 Version = body.Version ?? ""
-            }, Options(ct)));
+            }, Options(ct));
+            await PublishTableUpdateAsync("table_status_changed", result.AreaId, result.TableId, ct);
+            return ManagementMapping.ToDto(result);
         }, ct);
     }
 
@@ -102,11 +112,25 @@ public sealed class TableController(TableGrpc.TableGrpcClient client) : Manageme
     {
         return Execute(async () =>
         {
+            string? areaId = null;
+            if (staffRealtimePublisher is not null && areas is not null)
+            {
+                try
+                {
+                    areaId = (await client.GetByIdAsync(new IdRequest { Id = id.ToString() }, Options(ct))).AreaId;
+                }
+                catch (RpcException) when (!ct.IsCancellationRequested)
+                {
+                    // Proceed with DeleteAsync so normal validation/404 handling runs cleanly.
+                }
+            }
+
             await client.DeleteAsync(new IdRequest
             {
                 Id = id.ToString(),
                 Version = version
             }, Options(ct));
+            await PublishTableUpdateAsync("table_deleted", areaId, id.ToString(), ct);
             return null;
         }, ct);
     }
@@ -116,13 +140,26 @@ public sealed class TableController(TableGrpc.TableGrpcClient client) : Manageme
     {
         return Execute(async () =>
         {
-            return ManagementMapping.ToDto(await client.AssignAreaAsync(new AssignAreaRequest
+            var result = await client.AssignAreaAsync(new AssignAreaRequest
             {
                 Id = id.ToString(),
                 AreaId = body.AreaId.ToString(),
                 Version = body.Version ?? ""
-            }, Options(ct)));
+            }, Options(ct));
+            await PublishTableUpdateAsync("table_area_assigned", result.AreaId, result.TableId, ct);
+            return ManagementMapping.ToDto(result);
         }, ct);
+    }
+
+    private Task PublishTableUpdateAsync(string action, string? areaId, string? tableId, CancellationToken ct)
+    {
+        return PublishTableScopeUpdateAsync(
+            staffRealtimePublisher,
+            areas,
+            areaId,
+            Guid.TryParse(tableId, out var parsedTableId) && parsedTableId != Guid.Empty ? parsedTableId : null,
+            action,
+            ct);
     }
 
     private static TableInfo ToRequest(Guid id, TableWriteDto body)

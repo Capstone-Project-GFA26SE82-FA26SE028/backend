@@ -15,6 +15,7 @@ public static class OrderingServiceExtensions
     {
         services.AddGrpc(options =>
         {
+            options.Interceptors.Add<RestaurantIsolation.RestaurantScopeInterceptor>();
             options.Interceptors.Add<OrderingInterceptor>();
         });
         services.AddHttpContextAccessor();
@@ -25,6 +26,12 @@ public static class OrderingServiceExtensions
         });
         services.AddScoped<IKitchenStationAccess, IdentityKitchenStationAccess>();
         services.AddScoped<IKitchenStationService, KitchenStationService>();
+        services.AddScoped<IKitchenAssignmentService, KitchenAssignmentService>();
+        services.AddScoped<IKitchenAssignmentAccess, KitchenAssignmentAccess>();
+        services.AddGrpcClient<RestaurantStaffGrpc.RestaurantStaffGrpcClient>(options =>
+        {
+            options.Address = Address(configuration, "Restaurant");
+        });
         services.AddScoped<IKitchenTaskService, KitchenTaskService>();
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.AddOptions<OrderingSettings>().Bind(configuration.GetSection("Ordering"))
@@ -54,12 +61,41 @@ public static class OrderingServiceExtensions
         services.AddScoped<ICatalogOrderClient, CatalogOrderClient>();
         services.AddScoped<ICartService, CartService>();
         services.AddScoped<IOrderService, OrderService>();
+        services.AddScoped<ICancellationRequestService, CancellationRequestService>();
+        services.AddScoped<ICancellationRequestStaffAccess, CancellationRequestStaffAccess>();
+        services.AddScoped<ITakeawayAccess, TakeawayAccess>();
+        services.AddScoped<ITakeawayPaymentClient, TakeawayPaymentClient>();
+        services.Configure<LalamoveSettings>(configuration.GetSection("Lalamove"));
+        services.AddHttpClient<ILalamoveClient, LalamoveClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).RedactLoggedHeaders(_ => true);
+        services.AddGrpcClient<RestaurantGrpc.RestaurantGrpcClient>(options =>
+        {
+            options.Address = Address(configuration, "Restaurant");
+        });
+        services.AddScoped<IRestaurantLocationClient, RestaurantLocationClient>();
+        services.AddSingleton(configuration.GetSection("Cloudinary")
+            .Get<Shared.Common.Images.CloudinarySettings>() ?? new Shared.Common.Images.CloudinarySettings());
+        services.AddHttpClient<Shared.Common.Images.IImageStorage, Shared.Common.Images.CloudinaryImageStorage>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false
+        });
+        services.AddHostedService<Ordering.API.Workers.TakeawayReconciliationWorker>();
+        services.AddGrpcClient<Backend.Contracts.Billing.OnlinePaymentGrpc.OnlinePaymentGrpcClient>(options =>
+        {
+            options.Address = Address(configuration, "Billing");
+        });
         services.AddGrpcClient<BillingSessionGrpc.BillingSessionGrpcClient>(options =>
         {
             options.Address = Address(configuration, "Restaurant");
         });
         services.AddScoped<IBillingSessionClient, BillingSessionClient>();
         services.AddScoped<IBillingOrderService, BillingOrderService>();
+        services.AddScoped<IOrderReportAccess, OrderReportAccess>();
         services.AddGrpcClient<RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
         {
             options.Address = Address(configuration, "Restaurant");
@@ -71,6 +107,7 @@ public static class OrderingServiceExtensions
         services.AddScoped<ICheckoutAccess, CheckoutAccess>();
         services.AddScoped<ICheckoutReleaseAuthorization, CheckoutReleaseAuthorization>();
         services.AddScoped<ICheckoutLockService, CheckoutLockService>();
+        services.AddScoped<IJointCheckoutService, JointCheckoutService>();
         return services;
     }
 

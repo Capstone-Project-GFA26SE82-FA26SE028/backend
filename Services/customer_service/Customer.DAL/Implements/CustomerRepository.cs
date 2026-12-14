@@ -37,7 +37,8 @@ public sealed class CustomerRepository(CustomerDbContext db) : ICustomerReposito
         var total = await query.CountAsync(ct);
 
         var items = await query
-            .OrderBy(c => c.CustomerName)
+            .OrderByDescending(c => c.CreatedAt)
+            .ThenByDescending(c => c.CustomerId)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
@@ -50,6 +51,17 @@ public sealed class CustomerRepository(CustomerDbContext db) : ICustomerReposito
         return db.Customers.AnyAsync(
             c => c.CustomerId != excludedId && c.NormalizedPhone == normalizedPhone,
             ct);
+    }
+
+    public Task<List<Models.Customer>> GetByPhonesAsync(string[] phones, CancellationToken ct)
+    {
+        return db.Customers.Include(customer => customer.LoyaltyTier)
+            .Where(customer => phones.Contains(customer.NormalizedPhone)).Take(2).ToListAsync(ct);
+    }
+
+    public Task LockPhoneAsync(string normalizedPhone, CancellationToken ct)
+    {
+        return CustomerWriteLock.Acquire(db, $"Phone:{db.CurrentRestaurantId}:{normalizedPhone}", ct);
     }
 
     public void Create(Models.Customer customer)

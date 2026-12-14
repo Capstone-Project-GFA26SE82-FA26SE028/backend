@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Catalog;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
@@ -13,7 +14,9 @@ namespace ApiGateway.Controllers.CatalogController;
 [RequireBearerToken]
 public sealed class ItemOptionGroupController(
     ItemOptionGroupGrpc.ItemOptionGroupGrpcClient client,
-    IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
+    IOptions<CatalogClientSettings> settings,
+    IMenuRealtimePublisher? menuRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CatalogControllerBase(settings)
 {
     [HttpPost]
     public Task<IActionResult> Create(Guid itemId, CreateItemOptionGroupDTO body, CancellationToken cancellationToken)
@@ -35,7 +38,15 @@ public sealed class ItemOptionGroupController(
                 request.MaxSelection = body.MaxSelection.Value;
             }
 
-            return ToResponse(await client.CreateAsync(request, Options(cancellationToken)));
+            var reply = await client.CreateAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "item_options_updated", cancellationToken,
+                    itemId: itemId, optionGroupId: body.OptionGroupId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -92,7 +103,15 @@ public sealed class ItemOptionGroupController(
                 request.MaxSelection = body.MaxSelection.Value;
             }
 
-            return ToResponse(await client.UpdateAsync(request, Options(cancellationToken)));
+            var reply = await client.UpdateAsync(request, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "item_options_updated", cancellationToken,
+                    itemId: itemId, optionGroupId: groupId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 
@@ -101,11 +120,19 @@ public sealed class ItemOptionGroupController(
     {
         return Execute(async () =>
         {
-            return ToResponse(await client.DeleteAsync(new ItemOptionGroupIdRequest
+            var reply = await client.DeleteAsync(new ItemOptionGroupIdRequest
             {
                 ItemId = itemId.ToString(),
                 OptionGroupId = groupId.ToString()
-            }, Options(cancellationToken)));
+            }, Options(cancellationToken));
+            if (reply.IsSuccess)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(
+                    scopeResolver, HttpContext, "item_options_updated", cancellationToken,
+                    itemId: itemId, optionGroupId: groupId);
+            }
+
+            return ToResponse(reply);
         }, cancellationToken);
     }
 

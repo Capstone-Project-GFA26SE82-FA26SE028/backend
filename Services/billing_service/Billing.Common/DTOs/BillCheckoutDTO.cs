@@ -8,4 +8,5 @@ public sealed class BillCheckoutDTO
     public string Status { get; set; } = string.Empty;
     public string? SourceHash { get; set; }
     public bool OrderingReopened { get; set; }
+    public bool CanPreview { get; set; }
 }

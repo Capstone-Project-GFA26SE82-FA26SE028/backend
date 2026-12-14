@@ -70,7 +70,13 @@ public sealed class CookingInventoryClientTests
             }
         };
 
-        await client.DeductCookingIngredientsAsync(cookingEventId, [task], default);
+        invoker.DeductionReply.TaskCosts.Add(new CookingTaskCost
+        {
+            TaskId = task.KitchenTaskId.ToString(),
+            Cost = "35000"
+        });
+        var costs = await client.DeductCookingIngredientsAsync(cookingEventId, [task], default);
+        Assert.Equal(35000m, costs[task.KitchenTaskId]);
 
         Assert.NotNull(invoker.LastDeductionRequest);
         Assert.Equal(cookingEventId.ToString(), invoker.LastDeductionRequest.CookingEventId);

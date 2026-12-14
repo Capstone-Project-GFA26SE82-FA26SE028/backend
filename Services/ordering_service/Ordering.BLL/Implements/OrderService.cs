@@ -5,10 +5,11 @@ using Ordering.Common.Exceptions;
 using Ordering.Common.Settings;
 using Ordering.DAL.Interfaces;
 using Ordering.DAL.Models;
+using Shared.Common.Images;
 
 namespace Ordering.BLL.Implements;
 
-public sealed class OrderService(
+public sealed partial class OrderService(
     IOrderRepository orders,
     ICartRepository carts,
     IKitchenTaskRepository kitchen,
@@ -17,8 +18,54 @@ public sealed class OrderService(
     ICatalogOrderClient catalog,
     IOptions<OrderingSettings> settings,
     TimeProvider clock,
-    ICheckoutLockRepository checkouts) : IOrderService
+    ICheckoutLockRepository checkouts,
+    ITakeawayAccess takeawayAccess,
+    ITakeawayPaymentClient takeawayPayments,
+    IImageStorage? images = null,
+    ILalamoveClient? lalamove = null,
+    IRestaurantLocationClient? restaurantLocations = null) : IOrderService
 {
+    public async Task<PopularItemsResultDTO> GetPopularItems(
+        Guid sessionId,
+        string guestToken,
+        Guid? scopedRestaurantId,
+        Guid? customerRef,
+        int limit,
+        int days,
+        CancellationToken ct)
+    {
+        Guid restaurantId;
+        if (sessionId == Guid.Empty && scopedRestaurantId.HasValue && scopedRestaurantId.Value != Guid.Empty)
+        {
+            restaurantId = scopedRestaurantId.Value;
+        }
+        else
+        {
+            var actor = await access.RequireAsync(sessionId, null, guestToken, ct);
+            restaurantId = scopedRestaurantId ?? actor.RestaurantId
+                ?? throw new OrderingException(403, "Không xác định được phạm vi nhà hàng.");
+        }
+        var safeLimit = Math.Clamp(limit <= 0 ? 10 : limit, 1, 20);
+        var safeDays = Math.Clamp(days <= 0 ? 30 : days, 1, 365);
+        var nowUtc = clock.GetUtcNow().UtcDateTime;
+        var items = await orders.GetPopularItemsAsync(restaurantId, nowUtc.AddDays(-safeDays), safeLimit, ct);
+
+        var loggedInCustomer = await takeawayAccess.TryGetLoggedInCustomerAsync(ct);
+        var customerUserId = loggedInCustomer?.UserId;
+        var effectiveCustomerRef = sessionId == Guid.Empty ? null : customerRef;
+        var isCustomerAuthenticated = customerUserId.HasValue || effectiveCustomerRef.HasValue;
+        var favorites = isCustomerAuthenticated
+            ? await orders.GetCustomerFavoriteItemsAsync(restaurantId, customerUserId, effectiveCustomerRef, nowUtc.AddDays(-180), safeLimit, ct)
+            : [];
+
+        return new PopularItemsResultDTO(
+            restaurantId,
+            items,
+            favorites,
+            isCustomerAuthenticated,
+            loggedInCustomer?.FullName);
+    }
+
     public async Task<(OrderDTO Order, bool Created)> Create(
         Guid sessionId,
         string key,
@@ -27,6 +74,11 @@ public sealed class OrderService(
         CancellationToken ct)
     {
         var actor = await access.RequireAsync(sessionId, request.TableId, guestToken, ct);
+        var channel = string.IsNullOrWhiteSpace(request.Channel) ? "DineIn"
+            : string.Equals(request.Channel, "DineIn", StringComparison.OrdinalIgnoreCase) ? "DineIn"
+            : string.Equals(request.Channel, "Takeaway", StringComparison.OrdinalIgnoreCase) ? "Takeaway"
+            : throw new OrderingException(400, "Kênh đặt món không hợp lệ.");
+        actor = actor with { Channel = channel };
         if (string.IsNullOrWhiteSpace(key) || key.Length > 128 || key.Any(char.IsControl) || key != key.Trim())
         {
             throw new OrderingException(400, "Idempotency-Key là bắt buộc, tối đa 128 ký tự và không chứa khoảng trắng ở hai đầu.");
@@ -81,7 +133,8 @@ public sealed class OrderService(
             var existing = await orders.GetByKeyAsync(scopedKey, ct);
             if (existing is not null)
             {
-                if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
+                if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal)
+                    || !string.Equals(existing.Channel, channel, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new OrderingException(409, "Idempotency-Key đã được sử dụng với một yêu cầu khác trước đó.");
                 }
@@ -121,6 +174,7 @@ public sealed class OrderService(
 
             // Recheck the session immediately before persisting. No distributed lock is held in Restaurant.
             await access.RequireAsync(sessionId, actor.TableId, guestToken, ct);
+            var loggedInCustomer = actor.IsGuest ? await takeawayAccess.TryGetLoggedInCustomerAsync(ct) : null;
             var now = clock.GetUtcNow().UtcDateTime;
             var orderId = Guid.NewGuid();
             var order = new Order
@@ -128,7 +182,8 @@ public sealed class OrderService(
                 OrderId = orderId,
                 OrderNumber = $"ORD-{orderId:N}",
                 TableSessionRef = sessionId,
-                Channel = !string.IsNullOrWhiteSpace(request.Channel) ? request.Channel : "DineIn",
+                CustomerUserRef = loggedInCustomer?.UserId,
+                Channel = channel,
                 CreatedByRef = actor.UserId,
                 IdempotencyKey = scopedKey,
                 RequestHash = requestHash,
@@ -189,7 +244,9 @@ public sealed class OrderService(
 
     public async Task<OrderDTO> GetById(Guid sessionId, Guid id, string guestToken, CancellationToken ct)
     {
-        var actor = await access.RequireAsync(sessionId, null, guestToken, ct);
+        var actor = string.IsNullOrEmpty(guestToken)
+            ? await access.RequireForServingAsync(sessionId, ct)
+            : await access.RequireAsync(sessionId, null, guestToken, ct);
         var order = await transaction.ExecuteAsync(async () =>
         {
             var found = await orders.GetByIdAsync(id, ct);
@@ -202,7 +259,15 @@ public sealed class OrderService(
 
     public async Task<List<OrderDTO>> GetAll(Guid sessionId, int page, int pageSize, string guestToken, CancellationToken ct)
     {
-        var actor = await access.RequireAsync(sessionId, null, guestToken, ct);
+        if (string.IsNullOrEmpty(guestToken))
+        {
+            await access.RequireForServingAsync(sessionId, ct);
+        }
+        else
+        {
+            await access.RequireAsync(sessionId, null, guestToken, ct);
+        }
+
         if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue)
         {
             throw new OrderingException(400, "Phân trang không hợp lệ.");
@@ -253,10 +318,16 @@ public sealed class OrderService(
                 throw new OrderingException(409, "Đơn hàng không còn ở trạng thái chờ duyệt hoặc dữ liệu đã bị thay đổi.");
             }
 
-            var lines = found.OrderItems.OrderBy(item => item.OrderItemId).Select(item => new SelectionDTO
+            if (found.OrderItems.SelectMany(item => item.CancellationRequests).Any(request => request.Status == "Pending"))
+            {
+                throw new OrderingException(409, "Cần xử lý yêu cầu hủy món trước khi xác nhận đơn.");
+            }
+
+            var lines = found.OrderItems.Where(item => item.Quantity > item.CancelledQuantity)
+                .OrderBy(item => item.OrderItemId).Select(item => new SelectionDTO
             {
                 ItemId = item.ItemRef,
-                Quantity = item.Quantity,
+                Quantity = item.Quantity - item.CancelledQuantity,
                 Options = item.OrderItemOptions.Select(option => new OptionSelectionDTO
                 {
                     OptionId = option.OptionRef,
@@ -264,7 +335,7 @@ public sealed class OrderService(
                 }).ToList()
             }).ToList();
 
-            var quote = await catalog.ValidateAsync(actor, string.Empty, lines, ct);
+            var quote = await catalog.ValidateAsync(actor with { Channel = found.Channel }, string.Empty, lines, ct);
             if (!quote.IsValid)
             {
                 throw new OrderingException(409, quote.Message);
@@ -284,7 +355,7 @@ public sealed class OrderService(
             found.Status = "Confirmed";
             found.ConfirmedAt = now;
             found.ConfirmedByRef = actor.UserId;
-            foreach (var item in found.OrderItems)
+            foreach (var item in found.OrderItems.Where(item => item.Quantity > item.CancelledQuantity))
             {
                 var (initialStatus, priority) = DetermineCourseAndPriority(item.NameSnapshot, found.Channel);
                 item.Status = initialStatus;
@@ -302,7 +373,7 @@ public sealed class OrderService(
 
     public async Task<OrderDTO> ServeItem(Guid sessionId, Guid id, Guid orderItemId, string? version, CancellationToken ct)
     {
-        var actor = await access.RequireAsync(sessionId, null, string.Empty, ct);
+        var actor = await access.RequireForServingAsync(sessionId, ct);
         if (actor.IsGuest || !actor.UserId.HasValue)
         {
             throw new OrderingException(403, "Yêu cầu quyền nhân viên để phục vụ món ăn.");
@@ -310,6 +381,17 @@ public sealed class OrderService(
 
         var order = await transaction.ExecuteAsync(async () =>
         {
+            await checkouts.LockSessionAsync(sessionId, ct);
+            if (actor.PaidCheckoutId.HasValue)
+            {
+                var checkout = await checkouts.GetActiveAsync(sessionId, ct);
+                if (checkout is null || checkout.CheckoutId != actor.PaidCheckoutId.Value
+                    || checkout.Status != "Frozen" || !checkout.BillIdRef.HasValue)
+                {
+                    throw new OrderingException(409, "Không tìm thấy lượt chốt món của hóa đơn đã thanh toán.");
+                }
+            }
+
             var found = await orders.GetByIdAsync(id, ct);
             CheckOrder(found, actor);
 
@@ -331,6 +413,12 @@ public sealed class OrderService(
             if (item is null)
             {
                 throw new OrderingException(404, "Không tìm thấy món ăn trong đơn hàng.");
+            }
+
+            if (actor.PaidCheckoutId.HasValue && (found.Status is not ("Confirmed" or "Ready" or "Served")
+                || item.CancelledQuantity < 0 || item.Quantity <= item.CancelledQuantity))
+            {
+                throw new OrderingException(409, "Món ăn không thuộc phần đã tính tiền của phiên đã đóng.");
             }
 
             if (!string.Equals(item.Status, "Ready", StringComparison.OrdinalIgnoreCase))
@@ -392,7 +480,7 @@ public sealed class OrderService(
             OrderItem = item,
             OrderItemId = item.OrderItemId,
             BatchNumber = 1,
-            Quantity = item.Quantity,
+            Quantity = item.Quantity - item.CancelledQuantity,
             Status = status,
             Priority = priority,
             EstimatedMinutes = estimatedMinutes,
@@ -472,8 +560,10 @@ public sealed class OrderService(
             RecipeVersionId = item.RecipeVersionRef,
             NameSnapshot = item.NameSnapshot,
             Quantity = item.Quantity,
+            CancelledQuantity = item.CancelledQuantity,
+            RemainingQuantity = item.Status == "Cancelled" ? 0 : item.Quantity - item.CancelledQuantity,
             UnitPriceSnapshot = item.UnitPriceSnapshot,
-            LineTotal = (item.UnitPriceSnapshot + item.OrderItemOptions.Sum(option => option.ExtraPriceSnapshot * option.Quantity)) * item.Quantity,
+            LineTotal = (item.UnitPriceSnapshot + item.OrderItemOptions.Sum(option => option.ExtraPriceSnapshot * option.Quantity)) * (item.Status == "Cancelled" ? 0 : item.Quantity - item.CancelledQuantity),
             Note = item.Note,
             Status = item.Status,
             Options = item.OrderItemOptions.OrderBy(option => option.OptionRef).Select(option => new QuotedOptionDTO
@@ -489,7 +579,8 @@ public sealed class OrderService(
         {
             OrderId = order.OrderId,
             OrderNumber = order.OrderNumber,
-            TableSessionId = order.TableSessionRef!.Value,
+            TableSessionId = order.TableSessionRef,
+            RestaurantId = order.RestaurantRef,
             Channel = order.Channel,
             Source = order.CreatedByRef.HasValue ? "Staff" : "Guest",
             Status = order.Status,
@@ -499,7 +590,40 @@ public sealed class OrderService(
             ConfirmedBy = order.ConfirmedByRef,
             ConfirmedAt = order.ConfirmedAt.HasValue ? OrderingRules.Utc(order.ConfirmedAt.Value) : null,
             Items = items,
-            TotalAmount = items.Sum(item => item.LineTotal)
+            FulfillmentType = string.IsNullOrEmpty(order.FulfillmentType) ? "Pickup" : order.FulfillmentType,
+            DeliveryAddress = order.DeliveryAddress,
+            DeliveryLatitude = order.DeliveryLatitude,
+            DeliveryLongitude = order.DeliveryLongitude,
+            DeliveryNote = order.DeliveryNote,
+            DeliveryFee = order.DeliveryFee,
+            Delivery = order.OrderDelivery is null ? null : MapDelivery(order.OrderDelivery),
+            TotalAmount = items.Sum(item => item.LineTotal) + order.DeliveryFee,
+            KitchenStationIds = order.OrderItems
+                .SelectMany(item => item.KitchenTasks)
+                .Select(task => task.KitchenStationId)
+                .Distinct()
+                .ToList()
+        };
+    }
+
+    private static OrderDeliveryDTO MapDelivery(OrderDelivery delivery)
+    {
+        return new OrderDeliveryDTO
+        {
+            Provider = delivery.Provider,
+            QuotationId = delivery.QuotationId,
+            ExternalOrderId = delivery.ExternalOrderId,
+            ServiceType = delivery.ServiceType,
+            Status = delivery.Status,
+            FeeAmount = delivery.FeeAmount,
+            Currency = delivery.Currency,
+            ShareLink = delivery.ShareLink,
+            DriverId = delivery.DriverId,
+            DriverName = delivery.DriverName,
+            DriverPhone = delivery.DriverPhone,
+            DriverPlate = delivery.DriverPlate,
+            LastError = delivery.LastError,
+            UpdatedAt = OrderingRules.Utc(delivery.UpdatedAt)
         };
     }
 }

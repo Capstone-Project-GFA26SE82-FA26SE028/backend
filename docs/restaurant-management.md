@@ -131,3 +131,55 @@ dotnet test Tests/Identity.Tests/Identity.Tests.csproj
 ```
 
 Restaurant.Tests kiểm tra HTTP Gateway → gRPC Restaurant → BLL → SQLite bằng TestServer. Quyền Identity được giả lập trong test luồng; test riêng của IdentityManagementAccess kiểm tra chuyển token và không cấp quyền khi Identity từ chối/mất kết nối. SQLite mô phỏng version trong test, không thay thế kiểm thử rowversion và khóa của SQL Server.
+
+
+## Đặt bàn: khách gửi yêu cầu, nhân viên liên hệ và xác nhận
+
+Khách đăng nhập tài khoản customer, không chọn khu vực/bàn. POST /api/reservations nhận:
+
+```json
+{
+  "restaurantId": "20000000-0000-0000-0000-000000000001",
+  "contactName": "Khách đặt bàn",
+  "phone": "0900000000",
+  "partySize": 4,
+  "startAt": "2026-11-26T14:00:00+07:00"
+}
+```
+
+Thời gian trên chỉ minh họa định dạng, không dùng nguyên ngày/giờ để kiểm thử: phải chọn giờ thuộc ngày hiện tại theo múi giờ nhà hàng, cách thời điểm gửi ít nhất 30 phút và còn đủ thời lượng trước giờ đóng cửa. Không nhận ngày mai hoặc dùng khoảng 24 giờ lăn. Backend kiểm tra nhà hàng, giờ mở cửa, thông tin liên hệ, số khách và thời gian; không yêu cầu nhà hàng đã có khu vực/bàn để tiếp nhận Pending. Nhà hàng chưa có giờ mở cửa hợp lệ vẫn bị từ chối, không tự đặt giờ giả.
+
+Phản hồi 201: status=Pending, requestedAreaId=null, assignedAreaId=null, assignedTableIds=[]. requestedAreaId của request cũ còn được chấp nhận về mặt DTO/wire để tương thích nhưng bị bỏ qua khi tạo; khách không được gán khu vực qua trường này. Bản ghi cũ giữ nguyên giá trị sẵn có sau nâng cấp.
+
+Waiter/cashier đăng nhập và có phân công hoạt động tại nhà hàng:
+1. `GET /api/reservations?status=Pending&page=1&pageSize=100` nhận yêu cầu trong phạm vi được phân công.
+2. Nhân viên kiểm tra khả năng tiếp nhận và gọi điện cho khách. Không có bước chọn khu vực hay gán bàn trong quy trình xác nhận; hệ thống không tự gọi điện hoặc tự kiểm chứng cuộc gọi.
+3. `POST /api/reservations/{id}/confirm` không cần body, chuyển Pending sang Confirmed và ghi người duyệt/thời điểm duyệt. Giữ kiểm tra quyền, nhà hàng, giờ mở cửa, hạn duyệt và khóa chống duyệt hai lần. Không kiểm tra sức chứa hay giữ lịch của một bàn cụ thể.
+4. Bản ghi mới vẫn có `requestedAreaId=null`, `assignedAreaId=null`, `assignedTableIds=[]`. Các trường chỉ định còn trong response để đọc dữ liệu lịch sử; `hasConsistentAssignment=false` nghĩa là chưa có liên kết bàn, không phải xác nhận thất bại. Payload `tableIds` cũ ở bước confirm bị bỏ qua và không tạo liên kết bàn.
+5. `PUT /api/reservations/{id}` chỉ nhận `{"startAt":"..."}` để đổi giờ. Không nhận `tableIds`; dữ liệu có trường thừa trả 400. Bản ghi cũ có bàn được giữ nguyên liên kết, vẫn kiểm tra lịch/địa điểm của những bàn đó khi đổi giờ; không cho đổi bàn qua API này.
+6. `POST /api/reservations/{id}/check-in` ghi nhận CheckedIn trong khung giờ cho phép dù không có bàn chỉ định. Không tạo phiên bàn, không gán bàn. Bản ghi lịch sử có bàn vẫn kiểm tra các liên kết cũ. Từ chối, hủy, Expired/NoShow và thông báo realtime giữ nguyên quy tắc hiện có.
+
+Frontend cần bỏ popup chọn khu vực/bàn khi duyệt; hiển thị thông tin liên hệ, số khách, giờ đến và thao tác xác nhận/từ chối sau khi nhân viên liên hệ. Không chặn yêu cầu/xác nhận khi danh sách khu vực hoặc bàn rỗng. API availability vẫn là công cụ riêng cho nhân viên đọc lịch cũ, không phải điều kiện bắt buộc để xác nhận. Lượt này chỉ sửa backend.
+
+Thay đổi này không thêm bảng/cột và không xóa dữ liệu cũ. Triển khai restaurant và gateway từ cùng source bằng cấu hình Docker hiện có, giữ volume database.
+
+Kiểm thử HTTP Gateway trong `ReservationAreaSelectionFlowTests`: customer có đăng nhập, nhà hàng chưa có khu vực/bàn, 12 khách vẫn được waiter xác nhận không cần body; payload chọn bàn cũ không gán bàn; đổi giờ không cần bàn, từ chối tableIds; check-in không tạo phiên; đổi giờ dữ liệu cũ giữ liên kết và chặn lịch trùng. TestServer dùng Identity giả lập và SQLite, không thay thế SQL Server. Các bài SQL Server riêng kiểm tra quyền, hạn duyệt, khóa đồng thời và dữ liệu lịch sử khi có cấu hình môi trường kiểm thử.
+
+
+### Giới hạn đặt bàn trong ngày
+
+Tạo yêu cầu mới, đổi lịch và xem trước bàn trống chỉ nhận StartAt thuộc ngày hiện tại của Restaurant.TimeZone lưu tại backend. Ngày theo múi giờ của thiết bị hoặc offset client gửi không quyết định điều kiện này; backend chuyển StartAt và thời điểm hiện tại về cùng múi giờ nhà hàng rồi so sánh ngày. Timestamp vẫn lưu UTC như trước.
+
+Đã bỏ MaximumAdvanceDays khỏi ReservationSettings và cấu hình local/Docker; cấu hình cũ đặt 30 ngày không mở lại quyền đặt tương lai. Giữ MinimumAdvanceMinutes=30, DefaultDurationMinutes=120, khoảng giữ bàn và worker hết hạn. Cuối ngày không còn đủ 30 phút chờ + thời lượng trong giờ mở cửa thì từ chối, không tự chuyển sang ngày mai.
+
+Không xóa/hủy hoặc thay thời gian các yêu cầu tương lai đã tồn tại từ trước. Các thao tác không đổi lịch như đọc danh sách, duyệt yêu cầu cũ, check-in/hủy vẫn tuân theo trạng thái/quyền/hạn xử lý hiện có. Khi đổi lịch, mốc mới bắt buộc trong ngày và lỗi phải rollback giữ nguyên lịch cũ. Frontend nên giới hạn lịch chọn ngày hiện tại theo múi giờ nhà hàng; backend vẫn kiểm tra độc lập.
+
+### Thời lượng dự kiến và hạn khách đến
+
+Cấu hình local và Docker dùng `DefaultDurationMinutes=120`, `HoldAfterMinutes=15`. `EndAt=StartAt+120 phút` là giờ kết thúc dự kiến; `HoldUntil=StartAt+15 phút` là hạn ghi nhận khách đến, tính từ giờ hẹn, không cộng vào EndAt. Ví dụ đặt 18:00 thì EndAt dự kiến 20:00, HoldUntil 18:15.
+
+Nhân viên kiểm tra và gọi điện xác nhận; backend không tự gọi điện. Yêu cầu mới không gán bàn/khu vực nên xác nhận không khóa bàn cụ thể. Khách đến trước hạn thì nhân viên check-in, sau đó sắp xếp bàn thực tế theo luồng phục vụ riêng. Nhân viên vẫn được check-in sớm tối đa 30 phút; yêu cầu đặt trước ít nhất 30 phút là điều kiện riêng, không đổi trong đợt này.
+
+Theo cơ chế hết hạn hiện có, từ đúng HoldUntil, yêu cầu vẫn Confirmed mà chưa check-in được đánh dấu NoShow khi worker chạy (hoặc khi gọi check-in quá hạn); không tự gia hạn. Nhân viên nên liên hệ khách trước hạn khi cần xử lý trường hợp đến muộn. CheckedIn không bị chuyển NoShow hay đóng phiên khi đã quá EndAt; 120 phút không phải giới hạn bắt buộc khách kết thúc dùng bữa.
+
+Chỉ yêu cầu mới/được đổi giờ nhận hạn 15 phút. Bản ghi cũ giữ HoldUntil đã lưu, không chạy SQL sửa dữ liệu cũ. Liên kết bàn lịch sử tiếp tục được bảo toàn. Sau triển khai cần recreate Restaurant để nạp cấu hình Docker mới; biến môi trường Reservations__HoldAfterMinutes nếu được đặt riêng cần đồng bộ thành 15.

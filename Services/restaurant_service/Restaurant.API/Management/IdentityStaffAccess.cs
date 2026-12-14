@@ -13,6 +13,12 @@ public sealed class IdentityStaffAccess(UserGrpc.UserGrpcClient users, IManageme
     {
         var reply = await users.GetMeAsync(new GetMeRequest(), Options(ct));
         var actor = Parse(reply);
+        if (actor.RoleId == "customer")
+        {
+            actor.IsAdministrator = false;
+            return actor;
+        }
+
         try
         {
             await management.RequireAdmin(ct);
@@ -69,6 +75,7 @@ public sealed class IdentityStaffAccess(UserGrpc.UserGrpcClient users, IManageme
         return new StaffActorDto
         {
             UserId = userId,
+            RestaurantId = Guid.TryParse(reply.Result.RestaurantId, out var restaurantId) ? restaurantId : null,
             RoleId = reply.Result.RoleId
         };
     }

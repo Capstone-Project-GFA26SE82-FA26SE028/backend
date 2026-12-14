@@ -5,7 +5,21 @@ using Customer.DAL.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddGrpc();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddGrpc(options =>
+{
+    options.Interceptors.Add<RestaurantIsolation.RestaurantScopeInterceptor>();
+});
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"]!);
+});
+
+builder.Services.AddScoped<Customer.BLL.Interfaces.IGuestCustomerScopeClient, Customer.API.Clients.GuestCustomerScopeClient>();
+builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.GuestAccessGrpc.GuestAccessGrpcClient>(options =>
+{
+    options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"]!);
+});
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 if (string.IsNullOrWhiteSpace(connectionString))
@@ -15,6 +29,7 @@ if (string.IsNullOrWhiteSpace(connectionString))
 
 builder.Services.AddCustomerPersistence(connectionString);
 builder.Services.AddCustomerBusinessServices();
+builder.Services.AddScoped<Customer.BLL.Interfaces.ILoyaltyManagerAccess, Customer.API.Clients.LoyaltyManagerAccess>();
 
 var app = builder.Build();
 

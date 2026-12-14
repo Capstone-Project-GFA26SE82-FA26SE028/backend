@@ -15,7 +15,9 @@ public partial class KitchenStation
 
     public bool IsActive { get; set; }
 
-    public virtual KitchenAssignment KitchenAssignment { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public virtual ICollection<KitchenAssignment> KitchenAssignments { get; set; } = new List<KitchenAssignment>();
 
     public virtual ICollection<KitchenTask> KitchenTasks { get; set; } = new List<KitchenTask>();
 }

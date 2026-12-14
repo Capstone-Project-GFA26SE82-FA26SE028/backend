@@ -1,3 +1,4 @@
+using System.Globalization;
 using Billing.Common.Exceptions;
 using Grpc.Core;
 using Grpc.Core.Interceptors;
@@ -24,7 +25,38 @@ public sealed class BillingInterceptor(ILogger<BillingInterceptor> logger) : Int
                 409 => StatusCode.AlreadyExists,
                 _ => StatusCode.Unavailable
             };
-            throw new RpcException(new Status(status, error.Message));
+            var trailers = new Metadata();
+            if (error.Code is not null)
+            {
+                trailers.Add("billing-error-code", error.Code);
+            }
+
+            if (error.Amount.HasValue)
+            {
+                trailers.Add("billing-error-amount", error.Amount.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            throw new RpcException(new Status(status, error.Message), trailers);
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
+        {
+            throw new RpcException(new Status(StatusCode.Aborted, "Dữ liệu vừa thay đổi. Vui lòng tải lại và thử lại cùng khóa."),
+                new Metadata { { "billing-error-code", "ConcurrentChange" } });
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException error) when
+            (error.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 or 1205 })
+        {
+            throw new RpcException(new Status(StatusCode.Aborted, "Yêu cầu đang được xử lý đồng thời. Thử lại cùng khóa."),
+                new Metadata { { "billing-error-code", "ConcurrentChange" } });
+        }
+        catch (Microsoft.Data.SqlClient.SqlException error) when (error.Number is 1205 or 1222)
+        {
+            throw new RpcException(new Status(StatusCode.Aborted, "Yêu cầu đang được xử lý đồng thời. Thử lại cùng khóa."),
+                new Metadata { { "billing-error-code", "ConcurrentChange" } });
+        }
+        catch (Shared.Persistence.RestaurantIsolation.RestaurantScopeException error)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, error.Message));
         }
         catch (RpcException)
         {

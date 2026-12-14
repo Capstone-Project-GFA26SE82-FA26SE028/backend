@@ -11,7 +11,7 @@ public partial class Reservation
 
     public Guid RestaurantId { get; set; }
 
-    public Guid RequestedAreaId { get; set; }
+    public Guid? RequestedAreaId { get; set; }
 
     public string ContactName { get; set; }
 
@@ -34,6 +34,8 @@ public partial class Reservation
     public DateTime? CancelledAt { get; set; }
 
     public Guid? CancelledByRef { get; set; }
+
+    public Guid? CustomerUserRef { get; set; }
 
     public virtual TableSession TableSession { get; set; }
 

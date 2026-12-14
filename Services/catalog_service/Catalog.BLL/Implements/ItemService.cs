@@ -12,7 +12,7 @@ using Shared.Common.Pagination;
 
 namespace Catalog.BLL.Implements;
 
-public sealed class ItemService(
+public sealed partial class ItemService(
     IItemRepository items,
     ICategoryRepository categories,
     IItemTransaction transaction,
@@ -24,8 +24,42 @@ public sealed class ItemService(
     IOptions<PricingSettings> pricingSettings,
     TimeProvider timeProvider,
     IKitchenStationLookup kitchenStations,
-    ILogger<ItemService> logger) : IItemService
+    ILogger<ItemService> logger, IRestaurantMenuAccess restaurantAccess,
+    Shared.Common.Images.CloudinarySettings imageSettings) : IItemService
 {
+    public async Task<ResponseDTO> SetRestaurant(Guid id, Guid restaurantId, string versionText, CancellationToken ct)
+    {
+        await access.RequireMenuManagerAsync(ct);
+        await restaurantAccess.RequireManagerAsync(restaurantId, ct);
+        if (restaurantId == Guid.Empty || !TryParseVersion(versionText, out var version))
+        {
+            return new ResponseDTO("Vui lòng cung cấp nhà hàng và phiên bản dữ liệu.", 400);
+        }
+
+        return await WriteAsync(async () =>
+        {
+            var item = await items.GetByIdAsync(id, ct);
+            if (item is null)
+            {
+                return (ItemNotFound(), (Item?)null);
+            }
+
+            if (item.RestaurantRef.HasValue && item.RestaurantRef != restaurantId)
+            {
+                return (new ResponseDTO("Không được chuyển món ăn thuộc nhà hàng khác.", 403), (Item?)null);
+            }
+
+            if (!item.Version.SequenceEqual(version))
+            {
+                return (ConcurrentUpdate(), (Item?)null);
+            }
+
+            items.SetOriginalVersion(item, version);
+            item.RestaurantRef = restaurantId;
+            return (new ResponseDTO("Đã gán nhà hàng thành công.", 200, true), item);
+        }, ct);
+    }
+
     public async Task<ResponseDTO> SetKitchenStation(Guid id, SetItemKitchenStationDTO request, CancellationToken cancellationToken)
     {
         await access.RequireMenuManagerAsync(cancellationToken);
@@ -100,6 +134,12 @@ public sealed class ItemService(
         if (validation is not null)
         {
             return validation;
+        }
+
+        var imageValidation = ValidateNewImageUrl(imageUrl);
+        if (imageValidation is not null)
+        {
+            return imageValidation;
         }
 
         var code = ItemCodeGenerator.Create(name);
@@ -192,6 +232,19 @@ public sealed class ItemService(
             if (!item.Version.SequenceEqual(version))
             {
                 return (ConcurrentUpdate(), null);
+            }
+
+            if (request?.ImageUrl is null)
+            {
+                imageUrl = item.ImageUrl;
+            }
+            else if (!string.Equals(imageUrl, item.ImageUrl, StringComparison.Ordinal))
+            {
+                var imageValidation = ValidateNewImageUrl(imageUrl);
+                if (imageValidation is not null)
+                {
+                    return (imageValidation, null);
+                }
             }
 
             var category = await categories.GetByIdAsync(request!.CategoryId, cancellationToken);

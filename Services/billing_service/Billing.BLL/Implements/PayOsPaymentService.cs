@@ -20,7 +20,9 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
     IBillCheckoutRepository checkouts, ICashShiftRepository shifts, ICashRegisterRepository registers,
     IPaymentMethodRepository methods, IPaymentWebhookRepository webhooks, IUnitOfWork unitOfWork,
     IBillingAccess access, IBillService billService, ICheckoutSourceClient ordering, IPayOsClient provider,
-    IOptions<CashRegisterAccessSettings> roles, IOptions<PayOsSettings> settings, TimeProvider clock) : IPayOsPaymentService
+    IOptions<CashRegisterAccessSettings> roles, IOptions<PayOsSettings> settings, TimeProvider clock,
+    IPaymentReviewClient reviews, IPaidSessionClosureClient closure,
+    ICustomerLoyaltyClient? loyaltyClient = null, IPaymentCollectionRepository? collections = null) : IPayOsPaymentService
 {
     public async Task<(PayOsPaymentDTO Payment, bool Created)> Create(Guid billId, string key, CreatePayOsPaymentDTO request, CancellationToken ct)
     {
@@ -83,15 +85,22 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
             var unclosed = await shifts.GetUnclosedAsync(register.CashRegisterId, ct);
             var active = await checkouts.GetActiveAsync(sessionId, ct);
             if (shift.Status != CashShiftStatuses.Active || shift.ClosedAt.HasValue || unclosed.Count != 1
-                || unclosed[0].CashShiftId != shift.CashShiftId || checkout?.Status != "Ready"
-                || checkout.BillId != billId || checkout.TableSessionRef != sessionId || checkout.ReleasedAt.HasValue
+                || unclosed[0].CashShiftId != shift.CashShiftId || checkout is null
+                || !PayOsPaymentRules.CanUsePreparedBill(checkout) || checkout.CashRegisterId != register.CashRegisterId
+                || checkout.BillId != billId || checkout.TableSessionRef != sessionId
                 || active?.CheckoutId != checkout.CheckoutId)
             {
-                throw new BillingException(409, "Yêu cầu trạng thái checkout Ready và ca làm việc duy nhất đang mở của bạn.");
+                throw new BillingException(409, "Chỉ tạo QR PayOS cho hóa đơn đã chốt, trong ca đang mở của bạn tại quầy nhận.");
             }
 
             var bill = await bills.GetForRefreshAsync(billId, ct) ?? throw new BillingException(404, "Không tìm thấy hóa đơn.");
-            if (bill.Status != "Unpaid" || bill.PaidAt.HasValue || bill.Payments.Any(PayOsPaymentRules.IsBlocking)
+            if (collections is not null && (await collections.GetAllocationsAsync([billId], ct)).Count > 0)
+            {
+                throw new BillingException(409, "Hóa đơn thuộc phiếu trả hộ/gộp. Thu qua phiếu hoặc hủy phiếu chưa thu trước.", "CollectionReserved");
+            }
+
+            if (bill.Status != "Unpaid" || bill.PaidAt.HasValue || bill.Payments.Any(payment =>
+                PayOsPaymentRules.IsBlocking(payment) && !PayOsPaymentRules.IsPendingCashHandover(payment))
                 || bill.Currency != "VND" || bill.TotalAmount <= 0 || bill.TotalAmount > 9999999999999999.99m
                 || decimal.Truncate(bill.TotalAmount) != bill.TotalAmount)
             {
@@ -254,16 +263,10 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
 
     private static Guid Session(Bill value)
     {
-        var ids = value.BillLines.Select(line => line.TableSessionRef).Distinct().ToArray();
-        if (ids.Length != 1 || ids[0] == Guid.Empty)
-        {
-            throw new BillingException(409, "Thanh toán yêu cầu hóa đơn của một phiên bàn có thể xác minh.");
-        }
-
-        return ids[0];
+        return BillSessions.Primary(value);
     }
 
-    private static string Hash(Bill value)
+    internal static string Hash(Bill value)
     {
         try
         {
@@ -285,8 +288,9 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
         return DateTime.SpecifyKind(new SqlDateTime(value.UtcDateTime).Value, DateTimeKind.Utc);
     }
 
-    private static PayOsPaymentDTO Map(Payment value)
+    private PayOsPaymentDTO Map(Payment value)
     {
+        var showQr = PayOsPaymentRules.CanPresentQr(value, clock.GetUtcNow());
         return new PayOsPaymentDTO
         {
             PaymentId = value.PaymentId,
@@ -297,14 +301,14 @@ public sealed partial class PayOsPaymentService(IPaymentRepository payments, IBi
             Amount = value.Amount,
             ProviderOrderCode = value.ProviderOrderCode,
             ProviderPaymentLinkId = value.ProviderPaymentLinkId,
-            CheckoutUrl = value.ProviderCheckoutUrl,
-            QrCode = value.ProviderQrCode,
+            CheckoutUrl = showQr ? value.ProviderCheckoutUrl : null,
+            QrCode = showQr ? value.ProviderQrCode : null,
             ProviderTransactionId = value.ProviderTransactionId,
             ExpiresAt = value.ExpiredAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(value.ExpiredAt.Value, DateTimeKind.Utc)) : null,
             PaidAt = value.PaidAt.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(value.PaidAt.Value, DateTimeKind.Utc)) : null,
             IsVerifiedZero = PayOsPaymentRules.IsVerifiedZero(value),
             RequiresReview = value.Status == PayOsStates.ReviewRequired,
-            LinkDetailsAvailable = !string.IsNullOrEmpty(value.ProviderCheckoutUrl) && !string.IsNullOrEmpty(value.ProviderQrCode)
+            LinkDetailsAvailable = showQr
         };
     }
 

@@ -20,5 +20,7 @@ public partial class InventoryDbContext
         });
         modelBuilder.Entity<StockMovement>().HasIndex(x => x.StockIssueId);
         modelBuilder.Entity<StockMovement>().HasIndex(x => x.GoodsReceiptItemId);
+        modelBuilder.Entity<StockMovement>().Property(x => x.CookingCostSnapshot).HasPrecision(24, 8);
+        modelBuilder.Entity<StockMovement>().HasIndex(x => new { x.KitchenTaskRef, x.StockMovementId });
     }
 }
