@@ -132,6 +132,106 @@ public sealed class ClientContractTests
         Assert.Empty(page.Items);
     }
 
+    [Fact]
+    public async Task PopularMenuClientTakeawayWalkInOmitsAccessAndSendsRestaurantHeader()
+    {
+        var context = new AssistantTestContext();
+        var itemId = Guid.NewGuid();
+        var invoker = new UnaryInvoker((method, request, options) =>
+        {
+            Assert.Equal("/ordering.OrderGrpc/GetPopularItems", method);
+            Assert.Equal(context.RestaurantId.ToString(), options.Headers!.GetValue("x-restaurant-id"));
+            Assert.Null(options.Headers.GetValue("authorization"));
+            var popularRequest = Assert.IsType<PopularItemsRequest>(request);
+            Assert.Null(popularRequest.Access);
+            Assert.False(popularRequest.HasCustomerRef);
+            var reply = new PopularItemsReply
+            {
+                RestaurantId = context.RestaurantId.ToString()
+            };
+            reply.Items.Add(new PopularItemInfo
+            {
+                ItemId = itemId.ToString(),
+                TotalQuantity = 132,
+                OrderCount = 60
+            });
+            return reply;
+        });
+
+        var takeawayGuest = new GuestContext(Guid.Empty, string.Empty)
+        {
+            RestaurantId = context.RestaurantId
+        };
+        var verified = new VerifiedGuest(Guid.Empty, Guid.Empty, context.RestaurantId, DateTimeOffset.UtcNow.AddHours(2));
+        var client = new OrderingPopularMenuClient(
+            new OrderGrpc.OrderGrpcClient(invoker),
+            new Microsoft.AspNetCore.Http.HttpContextAccessor(),
+            Options.Create(context.Settings),
+            NullLogger<OrderingPopularMenuClient>.Instance);
+
+        var insights = await client.GetMenuInsightsAsync(takeawayGuest, verified, 12, 30, default);
+
+        var item = Assert.Single(insights.RestaurantPopular);
+        Assert.Equal(itemId, item.ItemId);
+        Assert.Equal(132, item.TotalQuantity);
+        Assert.Empty(insights.CustomerFavorites);
+    }
+
+    [Fact]
+    public async Task PopularMenuClientTakeawayExpiredBearerRetriesPublicWithoutAuthorization()
+    {
+        var context = new AssistantTestContext();
+        var itemId = Guid.NewGuid();
+        var calls = 0;
+        var invoker = new UnaryInvoker((method, request, options) =>
+        {
+            Assert.Equal("/ordering.OrderGrpc/GetPopularItems", method);
+            calls++;
+            var auth = options.Headers?.GetValue("authorization");
+            if (calls == 1)
+            {
+                Assert.Equal("Bearer expired-token", auth);
+                throw new RpcException(new Status(StatusCode.Unauthenticated, "Expired token"));
+            }
+
+            Assert.Null(auth);
+            var reply = new PopularItemsReply
+            {
+                RestaurantId = context.RestaurantId.ToString()
+            };
+            reply.Items.Add(new PopularItemInfo
+            {
+                ItemId = itemId.ToString(),
+                TotalQuantity = 95,
+                OrderCount = 40
+            });
+            return reply;
+        });
+
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        httpContext.Request.Headers.Authorization = "Bearer expired-token";
+        var takeawayGuest = new GuestContext(Guid.Empty, string.Empty)
+        {
+            RestaurantId = context.RestaurantId
+        };
+        var verified = new VerifiedGuest(Guid.Empty, Guid.Empty, context.RestaurantId, DateTimeOffset.UtcNow.AddHours(2));
+        var client = new OrderingPopularMenuClient(
+            new OrderGrpc.OrderGrpcClient(invoker),
+            new Microsoft.AspNetCore.Http.HttpContextAccessor
+            {
+                HttpContext = httpContext
+            },
+            Options.Create(context.Settings),
+            NullLogger<OrderingPopularMenuClient>.Instance);
+
+        var insights = await client.GetMenuInsightsAsync(takeawayGuest, verified, 12, 30, default);
+
+        Assert.Equal(2, calls);
+        var item = Assert.Single(insights.RestaurantPopular);
+        Assert.Equal(itemId, item.ItemId);
+        Assert.Equal(95, item.TotalQuantity);
+    }
+
     [Theory]
     [InlineData("not-json")]
     [InlineData("{\"candidates\":[]}")]

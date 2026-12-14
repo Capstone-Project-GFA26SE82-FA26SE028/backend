@@ -14,7 +14,8 @@ public sealed class RecommendationService(
     IAssistantModelClient model,
     IOptions<AISettings> options,
     TimeProvider clock,
-    IPopularMenuClient? popularMenu = null) : IRecommendationService
+    IPopularMenuClient? popularMenu = null,
+    ICartRecommendationHistory? recommendationHistory = null) : IRecommendationService
 {
     public async Task<RecommendationResponseDTO> Recommend(RecommendationRequestDTO request, CancellationToken ct)
     {
@@ -23,6 +24,11 @@ public sealed class RecommendationService(
         if (request.CartId == Guid.Empty || request.Limit < 1 || request.Limit > settings.MaximumSuggestions)
         {
             throw new AIException(400, "A valid cart ID and a recommendation limit within the configured maximum are required.");
+        }
+
+        if (request.ExcludeItemIds is not null && request.ExcludeItemIds.Count > 50)
+        {
+            throw new AIException(400, "Danh sách món loại trừ tối đa 50 mục.");
         }
 
         if (settings.DuplicatePolicy != "ItemId")
@@ -58,7 +64,12 @@ public sealed class RecommendationService(
             ? await popularMenu.GetMenuInsightsAsync(request.Guest, guest, 10, 30, ct)
             : new PopularMenuContextDTO([], [], guest.CustomerId.HasValue, guest.CustomerName);
 
-        var candidates = MealCourseClassifier.SelectComplementaryCandidates(eligible, cartContext, insights, settings.ModelCandidateCount);
+        var recentlySuggested = recommendationHistory is not null
+            ? recommendationHistory.GetRecentlySuggested(guest.RestaurantId, cart.CartId, cart.Version)
+            : [];
+        var candidatePool = SelectCandidatePool(eligible, recentlySuggested, request.ExcludeItemIds, request.Limit, out var resetCycle);
+
+        var candidates = MealCourseClassifier.SelectComplementaryCandidates(candidatePool, cartContext, insights, settings.ModelCandidateCount);
 
         var limited = source.TotalCount > source.Items.Count || eligible.Length > candidates.Count;
         if (candidates.Count == 0)
@@ -67,7 +78,7 @@ public sealed class RecommendationService(
         }
 
         var keyed = AssistantRules.Keyed(candidates);
-        var modelRequest = BuildModelRequest(cartContext, keyed, eligible, insights, request.Limit, settings.NaturalReply);
+        var modelRequest = BuildModelRequest(cartContext, keyed, candidatePool, insights, request.Limit, settings.NaturalReply);
         var suggestions = await model.RecommendAsync(modelRequest, ct);
         if (suggestions is null || suggestions.Count > request.Limit || suggestions.Any(choice => choice is null
                 || string.IsNullOrWhiteSpace(choice.Key) || !keyed.ContainsKey(choice.Key)
@@ -104,9 +115,87 @@ public sealed class RecommendationService(
             }
         }
 
+        if (selected.Count > 0 && recommendationHistory is not null)
+        {
+            recommendationHistory.RecordSuggested(
+                guest.RestaurantId,
+                refreshedCart.CartId,
+                refreshedCart.Version,
+                selected.Select(choice => choice.Item.ItemId),
+                resetCycle);
+        }
+
         return Result(refreshedCart, selected.Count == 0
             ? "Chưa có gợi ý phù hợp có thể đặt. Bạn vui lòng làm mới giỏ để xem lại."
             : "Bạn có thể thêm các món gợi ý vào giỏ. Hãy chọn đủ tùy chọn bắt buộc trước khi thêm.", selected, limited);
+    }
+
+    private static IReadOnlyList<MenuItemDTO> SelectCandidatePool(
+        IReadOnlyList<MenuItemDTO> eligible,
+        IReadOnlyList<Guid> recentlySuggested,
+        IReadOnlyList<Guid>? explicitExclusions,
+        int limit,
+        out bool resetCycle)
+    {
+        resetCycle = false;
+        if (eligible.Count == 0)
+        {
+            return eligible;
+        }
+
+        var softExcluded = new HashSet<Guid>();
+        foreach (var id in recentlySuggested)
+        {
+            if (id != Guid.Empty)
+            {
+                softExcluded.Add(id);
+            }
+        }
+
+        if (explicitExclusions is not null)
+        {
+            foreach (var id in explicitExclusions)
+            {
+                if (id != Guid.Empty)
+                {
+                    softExcluded.Add(id);
+                }
+            }
+        }
+
+        if (softExcluded.Count == 0)
+        {
+            return eligible;
+        }
+
+        var fresh = eligible
+            .Where(item => !softExcluded.Contains(item.ItemId))
+            .ToArray();
+        if (fresh.Length > 0)
+        {
+            return fresh;
+        }
+
+        resetCycle = true;
+        var lastSource = recentlySuggested.Count > 0
+            ? recentlySuggested
+            : explicitExclusions ?? [];
+        var lastBatch = lastSource
+            .Where(id => id != Guid.Empty)
+            .TakeLast(limit)
+            .ToHashSet();
+        if (lastBatch.Count > 0)
+        {
+            var withoutLastBatch = eligible
+                .Where(item => !lastBatch.Contains(item.ItemId))
+                .ToArray();
+            if (withoutLastBatch.Length > 0)
+            {
+                return withoutLastBatch;
+            }
+        }
+
+        return eligible;
     }
 
     private static RecommendationModelRequestDTO BuildModelRequest(
@@ -305,6 +394,31 @@ public sealed class RecommendationService(
         }
 
         // 3. Fallback to diverse orderable menu items matched for current meal period
+        foreach (var item in orderable)
+        {
+            if (selected.Count >= limit)
+            {
+                break;
+            }
+
+            var course = MealCourseClassifier.Classify(item.CategoryName, item.ItemName);
+            if (usedCourses.Contains(course) && orderable.Any(other =>
+                    !usedIds.Contains(other.ItemId)
+                    && !usedCourses.Contains(MealCourseClassifier.Classify(other.CategoryName, other.ItemName))))
+            {
+                continue;
+            }
+
+            if (!usedIds.Add(item.ItemId))
+            {
+                continue;
+            }
+
+            usedCourses.Add(course);
+            var reason = $"Lựa chọn phù hợp cho {mealPeriod} tại nhà hàng.";
+            selected.Add(new PersonalizedMenuItemDTO(item, reason, $"Gợi ý {mealPeriod}", "meal_period", 0));
+        }
+
         foreach (var item in orderable)
         {
             if (selected.Count >= limit)

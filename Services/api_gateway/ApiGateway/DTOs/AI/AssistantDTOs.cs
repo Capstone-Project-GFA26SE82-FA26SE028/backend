@@ -30,6 +30,9 @@ public sealed class RecommendationRequestDTO
 {
     [Range(1, 3)]
     public int Limit { get; set; } = 3;
+
+    [MaxLength(50)]
+    public List<Guid>? ExcludeItemIds { get; set; }
 }
 
 public sealed class MenuCardDTO

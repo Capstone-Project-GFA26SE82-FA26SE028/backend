@@ -124,4 +124,102 @@ public sealed class RecommendationServiceTests
         var error = await Assert.ThrowsAsync<AIException>(() => context.Recommendations().Recommend(context.Request(), default));
         Assert.Equal(409, error.StatusCode);
     }
+
+    [Fact]
+    public async Task RepeatedRefreshOnSameCartVersionRotatesToFreshDishesAndWrapsCleanly()
+    {
+        var context = new AssistantTestContext();
+        context.Menu.Clear();
+        var cartDrink = NewDish("Trà sen vàng kem cheese", "Đồ uống", 40000);
+        var main1 = NewDish("Bún chả nướng than hoa", "Món chính", 60000);
+        var main2 = NewDish("Phở bò tái lăn đặc biệt", "Món chính", 65000);
+        var starter1 = NewDish("Gỏi cuốn tôm thịt", "Khai vị", 45000);
+        var starter2 = NewDish("Nem rán Hà Nội", "Khai vị", 55000);
+        var dessert1 = NewDish("Chè hạt sen long nhãn", "Tráng miệng", 35000);
+        var dessert2 = NewDish("Kem dừa Côn Đảo", "Tráng miệng", 35000);
+        context.Menu.AddRange([cartDrink, main1, main2, starter1, starter2, dessert1, dessert2]);
+        context.Cart = context.Cart with
+        {
+            Items = [new CartLineDTO(cartDrink.ItemId, 1)],
+            Version = "v1"
+        };
+
+        var options = Microsoft.Extensions.Options.Options.Create(context.Settings);
+        var history = new AI.BLL.Implements.CartRecommendationHistory(TimeProvider.System);
+        var service = new AI.BLL.Implements.RecommendationService(
+            context,
+            context,
+            new AI.BLL.Implements.MenuContextReader(context, options),
+            context,
+            options,
+            TimeProvider.System,
+            null,
+            history);
+
+        var first = await service.Recommend(context.Request(3), default);
+        var second = await service.Recommend(context.Request(3), default);
+        var third = await service.Recommend(context.Request(3), default);
+
+        var firstIds = first.Items.Select(item => item.Item.ItemId).ToHashSet();
+        var secondIds = second.Items.Select(item => item.Item.ItemId).ToHashSet();
+        var thirdIds = third.Items.Select(item => item.Item.ItemId).ToHashSet();
+
+        Assert.Equal(3, firstIds.Count);
+        Assert.Equal(3, secondIds.Count);
+        Assert.Equal(3, thirdIds.Count);
+        Assert.Empty(firstIds.Intersect(secondIds));
+        Assert.Empty(secondIds.Intersect(thirdIds));
+        Assert.Equal(firstIds, thirdIds);
+
+        context.Cart = context.Cart with
+        {
+            Version = "v2"
+        };
+        var afterCartChange = await service.Recommend(context.Request(3), default);
+        var afterChangeIds = afterCartChange.Items.Select(item => item.Item.ItemId).ToHashSet();
+        Assert.Equal(firstIds, afterChangeIds);
+    }
+
+    [Fact]
+    public async Task ExplicitExcludeItemIdsExcludesSuppliedDishesAndFallsBackWhenExhausted()
+    {
+        var context = new AssistantTestContext();
+        context.Menu.Clear();
+        var cartDrink = NewDish("Trà đào cam sả", "Đồ uống", 35000);
+        var main1 = NewDish("Bún chả", "Món chính", 60000);
+        var main2 = NewDish("Phở bò", "Món chính", 65000);
+        var starter1 = NewDish("Gỏi cuốn", "Khai vị", 45000);
+        context.Menu.AddRange([cartDrink, main1, main2, starter1]);
+        context.Cart = context.Cart with
+        {
+            Items = [new CartLineDTO(cartDrink.ItemId, 1)]
+        };
+
+        var excludedRequest = new RecommendationRequestDTO(context.Guest, context.Cart.CartId, 2, [main1.ItemId, starter1.ItemId]);
+        var freshResult = await context.Recommendations().Recommend(excludedRequest, default);
+        var singleFresh = Assert.Single(freshResult.Items);
+        Assert.Equal(main2.ItemId, singleFresh.Item.ItemId);
+
+        var allExcludedRequest = new RecommendationRequestDTO(context.Guest, context.Cart.CartId, 2, [main1.ItemId, main2.ItemId, starter1.ItemId]);
+        var fallbackResult = await context.Recommendations().Recommend(allExcludedRequest, default);
+        Assert.NotEmpty(fallbackResult.Items);
+        Assert.DoesNotContain(fallbackResult.Items, item => item.Item.ItemId == cartDrink.ItemId);
+    }
+
+    private static MenuItemDTO NewDish(string name, string category, decimal price)
+    {
+        return new MenuItemDTO
+        {
+            ItemId = Guid.NewGuid(),
+            CategoryId = Guid.NewGuid(),
+            ItemName = name,
+            CategoryName = category,
+            Price = price,
+            PriceId = Guid.NewGuid(),
+            Availability = "Available",
+            CanOrder = true,
+            Channel = "DineIn",
+            EvaluatedAt = DateTimeOffset.UtcNow
+        };
+    }
 }

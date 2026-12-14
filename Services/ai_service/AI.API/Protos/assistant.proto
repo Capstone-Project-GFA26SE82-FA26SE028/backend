@@ -18,6 +18,7 @@ message RecommendationRequest {
   GuestAccess access = 1;
   string cart_id = 2;
   int32 limit = 3;
+  repeated string exclude_item_ids = 4;
 }
 message MenuCard {
   string item_id = 1;

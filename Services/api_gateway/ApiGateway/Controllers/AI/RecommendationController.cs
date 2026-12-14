@@ -62,12 +62,22 @@ public sealed class RecommendationController(RecommendationGrpc.RecommendationGr
     {
         return Execute(async options =>
         {
-            var result = await client.RecommendAsync(new RecommendationRequest
+            var request = new RecommendationRequest
             {
                 Access = access,
                 CartId = cartId.ToString(),
                 Limit = body.Limit
-            }, options);
+            };
+            if (body.ExcludeItemIds is not null)
+            {
+                request.ExcludeItemIds.AddRange(body.ExcludeItemIds
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .Take(50)
+                    .Select(id => id.ToString()));
+            }
+
+            var result = await client.RecommendAsync(request, options);
             return new RecommendationResponseDTO(Guid.Parse(result.CartId), result.CartVersion, result.Message,
                 result.Items.Select(item => new SuggestedItemDTO(Card(item.Item), item.Reason)).ToArray(),
                 result.SearchLimited, DateTimeOffset.Parse(result.EvaluatedAt, System.Globalization.CultureInfo.InvariantCulture));

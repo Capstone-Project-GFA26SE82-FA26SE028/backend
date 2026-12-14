@@ -13,11 +13,14 @@ public sealed class OrderGrpcService(IOrderService service, RestaurantDataScope 
     public override async Task<PopularItemsReply> GetPopularItems(PopularItemsRequest request, ServerCallContext context)
     {
         var access = request.Access ?? new OrderingAccess();
+        var tableSessionId = string.IsNullOrWhiteSpace(access.TableSessionId)
+            ? Guid.Empty
+            : Guid.Parse(access.TableSessionId);
         Guid? customerRef = request.HasCustomerRef && Guid.TryParse(request.CustomerRef, out var parsedRef) && parsedRef != Guid.Empty
             ? parsedRef
             : null;
         var result = await service.GetPopularItems(
-            Guid.Parse(access.TableSessionId),
+            tableSessionId,
             access.GuestToken,
             scope.RestaurantId,
             customerRef,
