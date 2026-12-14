@@ -46,6 +46,8 @@ public static class PersistenceExtensions
         services.AddScoped<IOrderItemReturnRepository, OrderItemReturnRepository>();
         services.AddScoped<IGenericRepository<CheckoutLock>, GenericRepository<CheckoutLock, OrderingDbContext>>();
         services.AddScoped<IGenericRepository<OrderItemReturn>, GenericRepository<OrderItemReturn, OrderingDbContext>>();
+        services.AddScoped<IGenericRepository<OrderDelivery>, GenericRepository<OrderDelivery, OrderingDbContext>>();
+        services.AddScoped<IGenericRepository<DeliveryWebhook>, GenericRepository<DeliveryWebhook, OrderingDbContext>>();
         return services;
     }
 }

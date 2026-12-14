@@ -12,13 +12,14 @@ public sealed class MenuContextReader(ICatalogMenuClient catalog, IOptions<AISet
     public async Task<MenuPageDTO> Read(GuestContext guest, Guid restaurantId, CancellationToken ct)
     {
         var settings = options.Value;
+        var channel = ResolveChannel(guest, settings);
         var items = new List<MenuItemDTO>();
         var total = 0;
         for (var page = 1; items.Count < settings.MaximumMenuItems; page++)
         {
-            var result = await catalog.GetAllAsync(guest, restaurantId, settings.Channel, page, settings.MenuPageSize, ct);
+            var result = await catalog.GetAllAsync(guest, restaurantId, channel, page, settings.MenuPageSize, ct);
             total = result.TotalCount;
-            if (total < 0 || result.Items.Any(item => item.ItemId == Guid.Empty || item.Channel != settings.Channel))
+            if (total < 0 || result.Items.Any(item => item.ItemId == Guid.Empty || item.Channel != channel))
             {
                 throw new AIException(503, "The public menu response is invalid.");
             }
@@ -64,12 +65,18 @@ public sealed class MenuContextReader(ICatalogMenuClient catalog, IOptions<AISet
 
     public async Task<MenuItemDTO?> Refresh(GuestContext guest, Guid restaurantId, Guid itemId, CancellationToken ct)
     {
-        var item = await catalog.GetByIdAsync(guest, restaurantId, options.Value.Channel, itemId, ct);
-        if (item is not null && (item.ItemId != itemId || item.Channel != options.Value.Channel))
+        var channel = ResolveChannel(guest, options.Value);
+        var item = await catalog.GetByIdAsync(guest, restaurantId, channel, itemId, ct);
+        if (item is not null && (item.ItemId != itemId || item.Channel != channel))
         {
             throw new AIException(503, "The refreshed menu response does not match the requested item.");
         }
 
         return item;
+    }
+
+    private static string ResolveChannel(GuestContext guest, AISettings settings)
+    {
+        return guest.IsTakeaway ? "Takeaway" : settings.Channel;
     }
 }

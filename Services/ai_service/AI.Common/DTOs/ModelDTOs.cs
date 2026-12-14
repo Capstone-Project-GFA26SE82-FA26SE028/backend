@@ -35,7 +35,13 @@ public sealed record ChatModelRequestDTO(string Message, IReadOnlyList<Conversat
 public sealed record RecommendationModelRequestDTO(
     IReadOnlyList<ModelCartLineDTO> Cart,
     IReadOnlyList<ModelItemDTO> Candidates,
-    int Limit);
+    int Limit)
+{
+    public IReadOnlyList<string> PresentCourses { get; init; } = [];
+    public IReadOnlyList<string> MissingCourses { get; init; } = [];
+    public IReadOnlyList<string> CustomerFavorites { get; init; } = [];
+    public IReadOnlyList<string> TopOrdered { get; init; } = [];
+}
 
 public sealed class ChatPlanDTO
 {

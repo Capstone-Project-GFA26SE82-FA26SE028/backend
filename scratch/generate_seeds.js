@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const dateArgument = process.argv.find(value => value.startsWith('--date='));
-const DEMO_DATE = dateArgument ? dateArgument.slice(7) : '2026-12-07';
+const DEMO_DATE = dateArgument ? dateArgument.slice(7) : '2026-12-14';
 if (!/^\d{4}-\d{2}-\d{2}$/.test(DEMO_DATE) || new Date(DEMO_DATE).toISOString().slice(0, 10) !== DEMO_DATE) {
   throw new Error('Use --date=YYYY-MM-DD with a valid demo date.');
 }
@@ -227,18 +227,18 @@ function unitIdForCode(code) {
 
 // Inventory Ingredients (unitCost is VND per BaseUnit!)
 const ING = [
-  { id: '20000000-0000-0000-0000-000000000031', code: 'RICE',        name: 'Gạo ST25',             unit: 'g',   low: 5000,  unitCost: 35,   weeklyQty: 15000 },
-  { id: '20000000-0000-0000-0000-000000000032', code: 'BEEF',        name: 'Thịt bò Úc tươi',      unit: 'g',   low: 4000,  unitCost: 320,  weeklyQty: 12000 },
-  { id: '20000000-0000-0000-0000-000000000033', code: 'PORK',        name: 'Thịt ba chỉ heo',      unit: 'g',   low: 4000,  unitCost: 145,  weeklyQty: 14000 },
-  { id: '20000000-0000-0000-0000-000000000034', code: 'CHICKEN',     name: 'Gà ta làm sạch',       unit: 'g',   low: 4000,  unitCost: 135,  weeklyQty: 15000 },
-  { id: '20000000-0000-0000-0000-000000000035', code: 'SHRIMP',      name: 'Tôm sú tươi',          unit: 'g',   low: 3000,  unitCost: 290,  weeklyQty: 10000 },
-  { id: '20000000-0000-0000-0000-000000000036', code: 'NOODLE',      name: 'Bún phở tươi',         unit: 'g',   low: 5000,  unitCost: 22,   weeklyQty: 20000 },
-  { id: '20000000-0000-0000-0000-000000000037', code: 'VEG',         name: 'Rau sống & củ quả',    unit: 'g',   low: 6000,  unitCost: 40,   weeklyQty: 12000 },
-  { id: '20000000-0000-0000-0000-000000000038', code: 'HOTPOT_BASE', name: 'Cốt nước dùng lẩu',    unit: 'g',   low: 2000,  unitCost: 90,   weeklyQty: 8000 },
-  { id: '20000000-0000-0000-0000-000000000039', code: 'LOTUS_SEED',  name: 'Hạt sen Huế',          unit: 'g',   low: 1500,  unitCost: 160,  weeklyQty: 5000 },
-  { id: '20000000-0000-0000-0000-00000000003A', code: 'TEA_LEAF',    name: 'Trà búp xanh',         unit: 'g',   low: 1000,  unitCost: 180,  weeklyQty: 380 },
-  { id: '20000000-0000-0000-0000-00000000003B', code: 'MILK',        name: 'Sữa tươi thanh trùng', unit: 'ml',  low: 3000,  unitCost: 38,   weeklyQty: 10000 },
-  { id: '20000000-0000-0000-0000-00000000003C', code: 'COCA',        name: 'Coca/Pepsi lon 330ml', unit: 'lon', low: 40,    unitCost: 8500, weeklyQty: 100 },
+  { id: '20000000-0000-0000-0000-000000000031', code: 'RICE',        name: 'Gạo ST25',             unit: 'g',   low: 5000,  unitCost: 35,   weeklyQty: 35000 },
+  { id: '20000000-0000-0000-0000-000000000032', code: 'BEEF',        name: 'Thịt bò Úc tươi',      unit: 'g',   low: 4000,  unitCost: 320,  weeklyQty: 36000 },
+  { id: '20000000-0000-0000-0000-000000000033', code: 'PORK',        name: 'Thịt ba chỉ heo',      unit: 'g',   low: 4000,  unitCost: 145,  weeklyQty: 36000 },
+  { id: '20000000-0000-0000-0000-000000000034', code: 'CHICKEN',     name: 'Gà ta làm sạch',       unit: 'g',   low: 4000,  unitCost: 135,  weeklyQty: 32000 },
+  { id: '20000000-0000-0000-0000-000000000035', code: 'SHRIMP',      name: 'Tôm sú tươi',          unit: 'g',   low: 3000,  unitCost: 290,  weeklyQty: 26000 },
+  { id: '20000000-0000-0000-0000-000000000036', code: 'NOODLE',      name: 'Bún phở tươi',         unit: 'g',   low: 5000,  unitCost: 22,   weeklyQty: 55000 },
+  { id: '20000000-0000-0000-0000-000000000037', code: 'VEG',         name: 'Rau sống & củ quả',    unit: 'g',   low: 6000,  unitCost: 40,   weeklyQty: 32000 },
+  { id: '20000000-0000-0000-0000-000000000038', code: 'HOTPOT_BASE', name: 'Cốt nước dùng lẩu',    unit: 'g',   low: 2000,  unitCost: 90,   weeklyQty: 18000 },
+  { id: '20000000-0000-0000-0000-000000000039', code: 'LOTUS_SEED',  name: 'Hạt sen Huế',          unit: 'g',   low: 1500,  unitCost: 160,  weeklyQty: 12000 },
+  { id: '20000000-0000-0000-0000-00000000003A', code: 'TEA_LEAF',    name: 'Trà búp xanh',         unit: 'g',   low: 1000,  unitCost: 180,  weeklyQty: 1100 },
+  { id: '20000000-0000-0000-0000-00000000003B', code: 'MILK',        name: 'Sữa tươi thanh trùng', unit: 'ml',  low: 3000,  unitCost: 38,   weeklyQty: 26000 },
+  { id: '20000000-0000-0000-0000-00000000003C', code: 'COCA',        name: 'Coca/Pepsi lon 330ml', unit: 'lon', low: 40,    unitCost: 8500, weeklyQty: 260 },
 ];
 const ING_BY_ID = Object.fromEntries(ING.map(i => [i.id, i]));
 
@@ -923,12 +923,11 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     });
   }
 
-  // 3.3. Build DineIn + Takeaway operations for the day
-  // Morning: 1-2 DineIn sessions (all Cash or mixed)
-  // Evening: 1-2 DineIn sessions + occasional Takeaway order
+  // 3.3. Build DineIn + Takeaway operations for the day across realistic peak & off-peak hours
+  // Peak lunch: 11:00-13:30 VN | Peak dinner: 18:00-20:30 VN | Off-peak: 09:30, 14:30, 20:30
   const dineInSlots = [
     {
-      openTime: '11:30:00', cookTime: '11:35:00', serveTime: '11:55:00', payTime: '12:30:00',
+      openTime: '11:05:00', cookTime: '11:10:00', serveTime: '11:25:00', payTime: '11:50:00',
       shiftId: mShiftId, cashier: U_C1, waiter: U_W1,
       table: TABLES[dayOffset % 6],
       payMethod: (dayOffset % 2 === 0) ? 'Cash' : 'BankTransfer',
@@ -936,30 +935,77 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
       withRedeemPoints: (dayOffset % 10 === 5)
     },
     {
-      openTime: '18:30:00', cookTime: '18:35:00', serveTime: '18:55:00', payTime: '19:45:00',
+      openTime: '11:55:00', cookTime: '12:00:00', serveTime: '12:18:00', payTime: '12:45:00',
+      shiftId: mShiftId, cashier: U_C1, waiter: U_W2,
+      table: TABLES[(dayOffset + 1) % 6],
+      payMethod: (dayOffset % 2 === 1) ? 'Cash' : 'BankTransfer',
+      withPromo: (dayOffset % 6 === 0),
+      withRedeemPoints: false
+    },
+    {
+      openTime: '18:05:00', cookTime: '18:10:00', serveTime: '18:28:00', payTime: '18:55:00',
       shiftId: eShiftId, cashier: U_C2, waiter: U_W2,
       table: TABLES[(dayOffset + 3) % 10],
       payMethod: (dayOffset % 2 === 1) ? 'Cash' : 'BankTransfer',
       withPromo: (dayOffset % 5 === 1),
       withRedeemPoints: false
+    },
+    {
+      openTime: '19:00:00', cookTime: '19:06:00', serveTime: '19:22:00', payTime: '19:50:00',
+      shiftId: eShiftId, cashier: U_C2, waiter: U_W1,
+      table: TABLES[(dayOffset + 5) % 10],
+      payMethod: (dayOffset % 2 === 0) ? 'Cash' : 'BankTransfer',
+      withPromo: (dayOffset % 7 === 2),
+      withRedeemPoints: false
     }
   ];
 
-  // On Today (isLastDay = Dec 05), keep evening slot at 16:00 VN (Cash) & 17:15 VN (PayOS) so both are inside active evening shift
-  if (isLastDay) {
-    dineInSlots[1].openTime  = '16:00:00';
-    dineInSlots[1].cookTime  = '16:05:00';
-    dineInSlots[1].serveTime = '16:25:00';
-    dineInSlots[1].payTime   = '17:00:00';
-    dineInSlots[1].payMethod = 'Cash';
+  // Add off-peak morning, afternoon, and late-dinner sessions for realistic hourly curve
+  if (dayOffset % 3 === 0) {
     dineInSlots.push({
-      openTime: '17:10:00', cookTime: '17:15:00', serveTime: '17:35:00', payTime: '18:05:00',
-      shiftId: eShiftId, cashier: U_C2, waiter: U_W1,
-      table: TABLES[6], // VIP01
-      payMethod: 'BankTransfer',
-      withPromo: true,
+      openTime: '09:15:00', cookTime: '09:20:00', serveTime: '09:35:00', payTime: '10:05:00',
+      shiftId: mShiftId, cashier: U_C1, waiter: U_W1,
+      table: TABLES[(dayOffset + 2) % 6],
+      payMethod: 'Cash',
+      withPromo: false,
       withRedeemPoints: false
     });
+  }
+  if (dayOffset % 4 === 1) {
+    dineInSlots.push({
+      openTime: '13:30:00', cookTime: '13:35:00', serveTime: '13:50:00', payTime: '14:20:00',
+      shiftId: mShiftId, cashier: U_C1, waiter: U_W2,
+      table: TABLES[(dayOffset + 4) % 6],
+      payMethod: 'BankTransfer',
+      withPromo: false,
+      withRedeemPoints: false
+    });
+  }
+  if (dayOffset % 2 === 0 && !isLastDay) {
+    dineInSlots.push({
+      openTime: '19:50:00', cookTime: '19:55:00', serveTime: '20:10:00', payTime: '20:40:00',
+      shiftId: eShiftId, cashier: U_C2, waiter: U_W2,
+      table: TABLES[(dayOffset + 7) % 10],
+      payMethod: 'BankTransfer',
+      withPromo: false,
+      withRedeemPoints: false
+    });
+  }
+
+  // On last historical day, keep evening slots neatly inside evening shift window
+  if (isLastDay) {
+    dineInSlots[2].openTime  = '16:00:00';
+    dineInSlots[2].cookTime  = '16:05:00';
+    dineInSlots[2].serveTime = '16:25:00';
+    dineInSlots[2].payTime   = '17:00:00';
+    dineInSlots[2].payMethod = 'Cash';
+    dineInSlots[3].openTime  = '17:10:00';
+    dineInSlots[3].cookTime  = '17:15:00';
+    dineInSlots[3].serveTime = '17:35:00';
+    dineInSlots[3].payTime   = '18:05:00';
+    dineInSlots[3].table     = TABLES[6]; // VIP01
+    dineInSlots[3].payMethod = 'BankTransfer';
+    dineInSlots[3].withPromo = true;
   }
 
   dineInSlots.forEach((slot, slotIdx) => {
@@ -1103,13 +1149,32 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
       RestaurantRef: R1_ID
     });
 
-    // Pick 3 dishes; give VIP01 dinners (table VIP01 / dayOffset 15) larger party quantities so Diamond/Gold tiers occur naturally
+    // Pick 3 dishes with distinct signature favorites for loyal demo customers (Nguyễn Văn An & Trần Thị Bình)
     const foodPool = ITEMS.filter(x => x.cat !== CAT_DRINK);
     const drinkPool = ITEMS.filter(x => x.cat === CAT_DRINK);
-    const item1 = (dayOffset === 15 && slotIdx === 1) ? ITEMS[6] : foodPool[(orderGlobalIndex * 2) % foodPool.length];
-    const item2 = (dayOffset === 15 && slotIdx === 1) ? ITEMS[7] : foodPool[(orderGlobalIndex * 2 + 3) % foodPool.length];
-    const item3 = drinkPool[orderGlobalIndex % drinkPool.length];
-    const qtyMult = (dayOffset === 15 && slotIdx === 1) ? 4 : (dayOffset === 18 && slotIdx === 1) ? 4 : 1;
+    let item1;
+    let item2;
+    let item3;
+    if (dayOffset === 15 && slotIdx === 2) {
+      item1 = ITEMS[6];
+      item2 = ITEMS[7];
+      item3 = ITEMS[11];
+    } else if (cust && cust.id === CUSTOMERS[0].id) {
+      // Nguyễn Văn An (0901234567 / cust_1): signature favorites = Phở bò tái lăn, Gỏi cuốn tôm thịt, Trà đào cam sả
+      item1 = ITEMS[2]; // Phở bò tái lăn đặc biệt
+      item2 = (orderGlobalIndex % 3 === 0) ? ITEMS[5] : ITEMS[0]; // Gỏi cuốn tôm thịt (chính) / Bò lúc lắc
+      item3 = ITEMS[11]; // Trà đào cam sả thanh nhiệt
+    } else if (cust && cust.id === CUSTOMERS[1].id) {
+      // Trần Thị Bình (0912345678 / cust_2): signature favorites = Bún chả nướng, Nem rán Hà Nội, Trà sen vàng
+      item1 = ITEMS[3]; // Bún chả nướng than hoa
+      item2 = ITEMS[1]; // Nem rán Hà Nội giòn rụm
+      item3 = ITEMS[10]; // Trà sen vàng kem cheese
+    } else {
+      item1 = foodPool[(orderGlobalIndex * 2) % foodPool.length];
+      item2 = foodPool[(orderGlobalIndex * 2 + 3) % foodPool.length];
+      item3 = drinkPool[orderGlobalIndex % drinkPool.length];
+    }
+    const qtyMult = (dayOffset === 15 && slotIdx === 2) ? 4 : (dayOffset === 18 && slotIdx === 2) ? 3 : 1;
 
     const selItems = [
       { it: item1, qty: 2 * qtyMult, cancelledQty: 0, opt: (item1.cat === CAT_MAIN ? OPTIONS[0] : null) },
@@ -1615,20 +1680,39 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
     sessionGlobalIndex++;
   });
 
-  // 3.4. Takeaway Orders (every 3rd day + Today; NO TableSession, NO Bill/Payment!)
-  if (dayOffset % 3 === 1 || isLastDay) {
-    const cust = CUSTOMERS[dayOffset % 5]; // Must have userRef!
+  // 3.4. Takeaway Orders (daily across lunch & evening peak hours; clear customer favorites for Demo 2)
+  const takeawaySlots = [
+    { created: '11:40:00', paid: '11:42:00', cook: '11:45:00', ready: '12:00:00', done: '12:10:00', exp: '11:55:00' },
+    { created: '12:15:00', paid: '12:17:00', cook: '12:20:00', ready: '12:35:00', done: '12:45:00', exp: '12:30:00' },
+    { created: '17:35:00', paid: '17:37:00', cook: '17:40:00', ready: '17:55:00', done: '18:05:00', exp: '17:50:00' },
+    { created: '18:35:00', paid: '18:37:00', cook: '18:40:00', ready: '18:55:00', done: '19:05:00', exp: '18:50:00' },
+  ];
+  if (dayOffset % 2 === 0 || isLastDay) {
+    const taSlot = isLastDay ? takeawaySlots[2] : takeawaySlots[dayOffset % takeawaySlots.length];
+    const cust = (dayOffset % 3 === 0) ? CUSTOMERS[0] : (dayOffset % 3 === 1 ? CUSTOMERS[1] : CUSTOMERS[dayOffset % 5]); // Must have userRef!
     const taOrdId = uuid('70000000-0000-0000-0002-', orderGlobalIndex);
-    const taCreatedUtc = vnToUtc(dayStr, isLastDay ? '17:30:00' : '14:00:00');
-    const taPaidUtc    = vnToUtc(dayStr, isLastDay ? '17:32:00' : '14:02:00');
-    const taCookUtc    = vnToUtc(dayStr, isLastDay ? '17:35:00' : '14:05:00');
-    const taReadyUtc   = vnToUtc(dayStr, isLastDay ? '17:50:00' : '14:20:00');
-    const taDoneUtc    = vnToUtc(dayStr, isLastDay ? '17:55:00' : '14:30:00');
+    const taCreatedUtc = vnToUtc(dayStr, taSlot.created);
+    const taPaidUtc    = vnToUtc(dayStr, taSlot.paid);
+    const taCookUtc    = vnToUtc(dayStr, taSlot.cook);
+    const taReadyUtc   = vnToUtc(dayStr, taSlot.ready);
+    const taDoneUtc    = vnToUtc(dayStr, taSlot.done);
 
-    const taItems = [
-      { it: ITEMS[2], qty: 2, opt: OPTIONS[0] }, // Phở bò tái + thịt bò
-      { it: ITEMS[10], qty: 2, opt: OPTIONS[8] } // Trà sen vàng + ít đá
-    ];
+    const taItems = cust.id === CUSTOMERS[0].id
+      ? [
+          { it: ITEMS[2], qty: 2, opt: OPTIONS[0] },  // Phở bò tái lăn đặc biệt + thêm thịt bò
+          { it: ITEMS[0], qty: 1, opt: null },        // Gỏi cuốn tôm thịt
+          { it: ITEMS[11], qty: 2, opt: OPTIONS[8] }  // Trà đào cam sả thanh nhiệt + ít đá
+        ]
+      : cust.id === CUSTOMERS[1].id
+        ? [
+            { it: ITEMS[3], qty: 2, opt: OPTIONS[3] }, // Bún chả nướng than hoa + thêm chả
+            { it: ITEMS[1], qty: 1, opt: null },       // Nem rán Hà Nội giòn rụm
+            { it: ITEMS[10], qty: 2, opt: OPTIONS[8] } // Trà sen vàng kem cheese + ít đá
+          ]
+        : [
+            { it: ITEMS[4], qty: 2, opt: OPTIONS[1] }, // Cơm sườn nướng mật ong
+            { it: ITEMS[12], qty: 2, opt: OPTIONS[8] } // Cà phê sữa đá Sài Gòn
+          ];
 
     let taTotal = 0;
     taItems.forEach(ti => {
@@ -1759,7 +1843,7 @@ for (let dayOffset = 0; dayOffset < TOTAL_DAYS; dayOffset++) {
       Status: 'Paid',
       LinkId: `LINK_TA_${taCodeNum}`,
       CheckoutUrl: `https://pay.payos.vn/web/senviet-ta-${taCodeNum}`,
-      ExpiresAt: vnToUtc(dayStr, isLastDay ? '17:45:00' : '14:15:00'),
+      ExpiresAt: vnToUtc(dayStr, taSlot.exp),
       PaidAt: taPaidUtc,
       TransactionReference: `TX-ONLINE-${taCodeNum}`,
       RefundReason: null,

@@ -17,7 +17,7 @@ public sealed class GeminiModelClient(
     ModelCapacity capacity,
     IOptions<GeminiSettings> settings,
     IOptions<AISettings> limits,
-    ILogger<GeminiModelClient> logger) : IAssistantModelClient, IModelStatusProvider
+    ILogger<GeminiModelClient> logger) : IAssistantModelClient, IAssistantToolsModelClient, IModelStatusProvider
 {
     private const string ApiKeyHeader = "x-goog-api-key";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -356,8 +356,96 @@ public sealed class GeminiModelClient(
         return error is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException or FormatException;
     }
 
+    public async Task<(string Description, string ShortTag)?> GenerateDishDescriptionAsync(DishDescriptionRequestDTO request, CancellationToken ct)
+    {
+        var schema = new
+        {
+            type = "object",
+            properties = new
+            {
+                description = new { type = "string" },
+                shortTag = new { type = "string" }
+            },
+            required = new[] { "description", "shortTag" },
+            additionalProperties = false
+        };
+
+        var instructions = "Write a concise appetizing Vietnamese restaurant menu description (2 sentences, under 260 chars) and a short highlight tag (2-4 words) based ONLY on the given dish name, category, and ingredients. Never invent ingredients or allergens. Return JSON only.";
+
+        try
+        {
+            var result = await Generate<DishDescriptionEnvelope>(instructions, request, schema, ct);
+            if (string.IsNullOrWhiteSpace(result.Description))
+            {
+                return null;
+            }
+
+            return (result.Description.Trim(), result.ShortTag?.Trim() ?? string.Empty);
+        }
+        catch (AIException ex)
+        {
+            logger.LogWarning("Gemini DishDescription fallback triggered: {StatusCode} {Message}", ex.StatusCode, ex.Message);
+            return null;
+        }
+    }
+
+    public async Task<(string Summary, string PeakHoursSummary, IReadOnlyList<string> Highlights, IReadOnlyList<string> Recommendations)?> AnalyzeReportAsync(
+        ReportInsightsRequestDTO request,
+        CancellationToken ct)
+    {
+        var schema = new
+        {
+            type = "object",
+            properties = new
+            {
+                summary = new { type = "string" },
+                peakHoursSummary = new { type = "string" },
+                highlights = new { type = "array", items = new { type = "string" }, maxItems = 5 },
+                recommendations = new { type = "array", items = new { type = "string" }, maxItems = 5 }
+            },
+            required = new[] { "summary", "peakHoursSummary", "highlights", "recommendations" },
+            additionalProperties = false
+        };
+
+        var instructions = "Analyze the verified restaurant sales, hourly peak-hour traffic, and top dishes JSON. Return concise Vietnamese executive summary, peakHoursSummary, 3-4 highlights, and 3 operational recommendations strictly grounded in the provided numbers. Return JSON only.";
+
+        try
+        {
+            var result = await Generate<ReportInsightsEnvelope>(instructions, request, schema, ct);
+            if (string.IsNullOrWhiteSpace(result.Summary))
+            {
+                return null;
+            }
+
+            return (
+                result.Summary.Trim(),
+                result.PeakHoursSummary?.Trim() ?? string.Empty,
+                result.Highlights ?? [],
+                result.Recommendations ?? []);
+        }
+        catch (AIException ex)
+        {
+            logger.LogWarning("Gemini ReportInsights fallback triggered: {StatusCode} {Message}", ex.StatusCode, ex.Message);
+            return null;
+        }
+    }
+
     private sealed class SuggestionEnvelope
     {
         public List<ModelSuggestionDTO>? Suggestions { get; set; }
+    }
+
+    private sealed class DishDescriptionEnvelope
+    {
+        public string? Description { get; set; }
+        public string? ShortTag { get; set; }
+    }
+
+    private sealed class ReportInsightsEnvelope
+    {
+        public string? Summary { get; set; }
+        public string? PeakHoursSummary { get; set; }
+        public List<string>? Highlights { get; set; }
+        public List<string>? Recommendations { get; set; }
     }
 }

@@ -65,6 +65,7 @@ public static class AIServiceExtensions
         services.AddSingleton<IChatContextToken, ChatContextToken>();
         services.AddScoped<IChatService, ChatService>();
         services.AddScoped<IRecommendationService, RecommendationService>();
+        services.AddScoped<IAssistantToolsService, AssistantToolsService>();
         services.AddScoped<MenuContextReader>();
         services.AddScoped<IGuestAccessClient, GuestAccessClient>();
         services.AddScoped<ICatalogMenuClient, CatalogMenuClient>();
@@ -89,11 +90,13 @@ public static class AIServiceExtensions
         if (useOllama)
         {
             services.AddScoped<IAssistantModelClient>(provider => provider.GetRequiredService<OllamaModelClient>());
+            services.AddScoped<IAssistantToolsModelClient>(provider => provider.GetRequiredService<OllamaModelClient>());
             services.AddScoped<IModelStatusProvider>(provider => provider.GetRequiredService<OllamaModelClient>());
         }
         else
         {
             services.AddScoped<IAssistantModelClient>(provider => provider.GetRequiredService<GeminiModelClient>());
+            services.AddScoped<IAssistantToolsModelClient>(provider => provider.GetRequiredService<GeminiModelClient>());
             services.AddScoped<IModelStatusProvider>(provider => provider.GetRequiredService<GeminiModelClient>());
         }
         services.AddGrpcClient<GuestAccessGrpc.GuestAccessGrpcClient>(options =>

@@ -20,6 +20,16 @@ public abstract class AssistantControllerBase(IOptions<AIClientSettings> setting
         };
     }
 
+    protected static GuestAccess TakeawayAccess(Guid restaurantId)
+    {
+        return new GuestAccess
+        {
+            TableSessionId = Guid.Empty.ToString(),
+            GuestToken = string.Empty,
+            RestaurantId = restaurantId.ToString()
+        };
+    }
+
     protected async Task<IActionResult> Execute(Func<CallOptions, Task<object>> action, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";

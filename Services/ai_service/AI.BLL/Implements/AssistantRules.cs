@@ -9,6 +9,11 @@ public static class AssistantRules
     public const string MissingRestaurantInformation = "Verified restaurant contact, opening-hour and service-policy information is not available to this assistant. Please ask a staff member for clarification.";
     public static void ValidateGuest(GuestContext guest)
     {
+        if (guest.IsTakeaway)
+        {
+            return;
+        }
+
         if (guest.TableSessionId == Guid.Empty || guest.Token.Length != 64 || !guest.Token.All(Uri.IsHexDigit))
         {
             throw new AIException(401, "A valid QR guest session is required.");

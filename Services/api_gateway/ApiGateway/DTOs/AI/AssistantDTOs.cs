@@ -55,3 +55,91 @@ public sealed record ChatResponseDTO(string Answer, IReadOnlyList<MenuCardDTO> I
 public sealed record SuggestedItemDTO(MenuCardDTO Item, string Reason);
 
 public sealed record RecommendationResponseDTO(Guid CartId, string CartVersion, string Message, IReadOnlyList<SuggestedItemDTO> Items, bool SearchLimited, DateTimeOffset EvaluatedAt);
+
+public sealed record PersonalizedMenuItemDTO(
+    MenuCardDTO Item,
+    string Reason,
+    string Badge,
+    string Source,
+    int OrderedQuantity);
+
+public sealed record MenuRecommendationResponseDTO(
+    string Headline,
+    string MealPeriod,
+    bool IsPersonalized,
+    string? CustomerName,
+    IReadOnlyList<PersonalizedMenuItemDTO> Items,
+    DateTimeOffset EvaluatedAt);
+
+public sealed class DishDescriptionRequestDTO
+{
+    [Required]
+    [StringLength(150, MinimumLength = 2)]
+    public string ItemName { get; set; } = string.Empty;
+
+    [StringLength(100)]
+    public string CategoryName { get; set; } = string.Empty;
+
+    [MaxLength(20)]
+    public List<string> Ingredients { get; set; } = [];
+
+    [StringLength(300)]
+    public string? Notes { get; set; }
+}
+
+public sealed record DishDescriptionResponseDTO(
+    string Description,
+    string ShortTag,
+    bool GeneratedByAi,
+    DateTimeOffset EvaluatedAt);
+
+public sealed class ReportInsightsRequestDTO
+{
+    [Required]
+    [StringLength(64)]
+    public string From { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(64)]
+    public string To { get; set; } = string.Empty;
+
+    [StringLength(32)]
+    public string Channel { get; set; } = "all";
+
+    [StringLength(32)]
+    public string MethodCode { get; set; } = "all";
+
+    [StringLength(64)]
+    public string Shift { get; set; } = "all";
+}
+
+public sealed record HourlyTrafficSlotDTO(
+    int Hour,
+    string Label,
+    int PaidOrders,
+    decimal NetRevenue,
+    decimal SharePercent,
+    bool IsPeak);
+
+public sealed record TopDishInsightDTO(
+    Guid ItemId,
+    string ItemName,
+    decimal Quantity,
+    decimal NetSales,
+    decimal? GrossProfit);
+
+public sealed record ReportInsightsResponseDTO(
+    string FromLocal,
+    string ToLocal,
+    decimal TotalRevenue,
+    int TotalOrders,
+    decimal DineInRevenue,
+    decimal TakeawayRevenue,
+    string Summary,
+    string PeakHoursSummary,
+    IReadOnlyList<string> Highlights,
+    IReadOnlyList<string> Recommendations,
+    IReadOnlyList<HourlyTrafficSlotDTO> HourlyTraffic,
+    IReadOnlyList<TopDishInsightDTO> TopDishes,
+    bool GeneratedByAi,
+    DateTimeOffset EvaluatedAt);

@@ -38,6 +38,7 @@ if (args.Contains("--check-ready", StringComparer.Ordinal))
 var app = builder.Build();
 app.MapGrpcService<ChatGrpcService>();
 app.MapGrpcService<RecommendationGrpcService>();
+app.MapGrpcService<AssistantToolsGrpcService>();
 app.MapGet("/health/live", () => Results.Ok(new { status = "alive" }));
 app.MapGet("/health/ready", async (IModelStatusProvider model, CancellationToken ct) =>
 {

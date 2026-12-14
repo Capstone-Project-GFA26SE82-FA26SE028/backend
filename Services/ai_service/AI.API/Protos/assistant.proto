@@ -5,6 +5,7 @@ package ai;
 message GuestAccess {
   string table_session_id = 1;
   string guest_token = 2;
+  optional string restaurant_id = 3;
 }
 message ConversationTurn { string role = 1; string content = 2; }
 message ChatRequest {
@@ -50,5 +51,74 @@ message RecommendationReply {
   bool search_limited = 5;
   string evaluated_at = 6;
 }
+message MenuRecommendationRequest {
+  GuestAccess access = 1;
+  int32 limit = 2;
+}
+message PersonalizedMenuItem {
+  MenuCard item = 1;
+  string reason = 2;
+  string badge = 3;
+  string source = 4;
+  int32 ordered_quantity = 5;
+}
+message MenuRecommendationReply {
+  string headline = 1;
+  string meal_period = 2;
+  bool is_personalized = 3;
+  optional string customer_name = 4;
+  repeated PersonalizedMenuItem items = 5;
+  string evaluated_at = 6;
+}
+message DishDescriptionRequest {
+  string item_name = 1;
+  string category_name = 2;
+  repeated string ingredients = 3;
+  optional string notes = 4;
+}
+message DishDescriptionReply {
+  string description = 1;
+  string short_tag = 2;
+  bool generated_by_ai = 3;
+  string evaluated_at = 4;
+}
+message HourlyTrafficMetric {
+  int32 hour = 1;
+  string label = 2;
+  int32 paid_orders = 3;
+  string net_revenue = 4;
+}
+message TopDishMetric {
+  string item_name = 1;
+  string quantity = 2;
+  string net_sales = 3;
+  optional string gross_profit = 4;
+}
+message ReportInsightsRequest {
+  string restaurant_id = 1;
+  string from_local = 2;
+  string to_local = 3;
+  string total_revenue = 4;
+  int32 total_orders = 5;
+  string dine_in_revenue = 6;
+  string takeaway_revenue = 7;
+  repeated HourlyTrafficMetric hourly_traffic = 8;
+  repeated TopDishMetric top_dishes = 9;
+}
+message ReportInsightsReply {
+  string summary = 1;
+  string peak_hours_summary = 2;
+  repeated string highlights = 3;
+  repeated string recommendations = 4;
+  bool generated_by_ai = 5;
+  string evaluated_at = 6;
+}
 service ChatGrpc { rpc Chat(ChatRequest) returns (ChatReply); }
-service RecommendationGrpc { rpc Recommend(RecommendationRequest) returns (RecommendationReply); }
+service RecommendationGrpc {
+  rpc Recommend(RecommendationRequest) returns (RecommendationReply);
+  rpc RecommendMenu(MenuRecommendationRequest) returns (MenuRecommendationReply);
+}
+service AssistantToolsGrpc {
+  rpc GenerateDishDescription(DishDescriptionRequest) returns (DishDescriptionReply);
+  rpc AnalyzeReport(ReportInsightsRequest) returns (ReportInsightsReply);
+}
