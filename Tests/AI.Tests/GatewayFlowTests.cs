@@ -144,6 +144,63 @@ public sealed class GatewayFlowTests
     }
 
     [Fact]
+    public async Task CartRecommendationRefreshRotatesThroughGatewayAndAcceptsExcludeItemIds()
+    {
+        var data = new AssistantTestContext();
+        data.Menu.Add(new MenuItemDTO
+        {
+            ItemId = Guid.NewGuid(),
+            CategoryId = Guid.NewGuid(),
+            ItemName = "Green tea",
+            CategoryName = "Drinks",
+            Price = 20000,
+            PriceId = Guid.NewGuid(),
+            Availability = "Available",
+            CanOrder = true,
+            Channel = "DineIn",
+            EvaluatedAt = DateTimeOffset.UtcNow
+        });
+        data.Menu.Add(new MenuItemDTO
+        {
+            ItemId = Guid.NewGuid(),
+            CategoryId = Guid.NewGuid(),
+            ItemName = "Spring rolls",
+            CategoryName = "Side dishes",
+            Price = 30000,
+            PriceId = Guid.NewGuid(),
+            Availability = "Available",
+            CanOrder = true,
+            Channel = "DineIn",
+            EvaluatedAt = DateTimeOffset.UtcNow
+        });
+        await using var ai = await GrpcFlowTests.Start(data);
+        await using var gateway = await Start(ai);
+        using var client = gateway.GetTestClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"guest_access_{data.Guest.TableSessionId:N}={data.Guest.Token}");
+        var path = $"/api/ai/table-sessions/{data.Guest.TableSessionId}/carts/{data.Cart.CartId}/recommendations";
+
+        using var firstResponse = await client.PostAsJsonAsync(path, new { limit = 2 });
+        Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+        using var firstJson = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync());
+        var firstIds = firstJson.RootElement.GetProperty("result").GetProperty("items")
+            .EnumerateArray()
+            .Select(entry => entry.GetProperty("item").GetProperty("itemId").GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        using var secondResponse = await client.PostAsJsonAsync(path, new { limit = 2 });
+        Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
+        using var secondJson = JsonDocument.Parse(await secondResponse.Content.ReadAsStringAsync());
+        var secondIds = secondJson.RootElement.GetProperty("result").GetProperty("items")
+            .EnumerateArray()
+            .Select(entry => entry.GetProperty("item").GetProperty("itemId").GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Equal(2, firstIds.Count);
+        Assert.Equal(2, secondIds.Count);
+        Assert.Empty(firstIds.Intersect(secondIds));
+    }
+
+    [Fact]
     public async Task MissingQrCookieDoesNotFallBackToBearerOrBodyCredentials()
     {
         var data = new AssistantTestContext();

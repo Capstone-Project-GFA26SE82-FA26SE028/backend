@@ -70,6 +70,17 @@ public sealed class RestaurantScopeInterceptor(RestaurantAccessGrpc.RestaurantAc
             return await ContinueWithScopeAsync(publicRestaurantId, request, context, continuation);
         }
 
+        if (method == "/ordering.OrderGrpc/GetPopularItems"
+            && string.IsNullOrWhiteSpace(authorization)
+            && string.IsNullOrEmpty(session)
+            && string.IsNullOrEmpty(guestToken)
+            && string.IsNullOrEmpty(Text(message, "customer_ref"))
+            && Guid.TryParse(explicitRestaurant.Length > 0 ? explicitRestaurant : header, out var popularRestaurantId)
+            && popularRestaurantId != Guid.Empty)
+        {
+            return await ContinueWithScopeAsync(popularRestaurantId, request, context, continuation);
+        }
+
         var phoneLookup = method == "/customer.CustomerGrpc/GetByPhone";
         if (phoneLookup && (session.Length > 0 || guestToken.Length > 0)
             && (session.Length == 0 || guestToken.Length == 0))

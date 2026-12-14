@@ -9,8 +9,35 @@ public sealed class RecommendationGrpcService(IRecommendationService service) : 
 {
     public override async Task<RecommendationReply> Recommend(RecommendationRequest request, ServerCallContext context)
     {
+        if (request.ExcludeItemIds.Count > 50)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Danh sách món loại trừ tối đa 50 mục."));
+        }
+
+        var excludeIds = new List<Guid>(request.ExcludeItemIds.Count);
+        foreach (var rawId in request.ExcludeItemIds)
+        {
+            if (string.IsNullOrWhiteSpace(rawId))
+            {
+                continue;
+            }
+
+            if (!Guid.TryParse(rawId, out var parsedId))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "Mã món loại trừ không hợp lệ."));
+            }
+
+            if (parsedId != Guid.Empty && !excludeIds.Contains(parsedId))
+            {
+                excludeIds.Add(parsedId);
+            }
+        }
+
         var result = await service.Recommend(new RecommendationRequestDTO(
-            AIGrpcMapping.Guest(request.Access), Guid.Parse(request.CartId), request.Limit), AIInterceptor.Cancellation(context));
+            AIGrpcMapping.Guest(request.Access),
+            Guid.Parse(request.CartId),
+            request.Limit,
+            excludeIds), AIInterceptor.Cancellation(context));
         var reply = new RecommendationReply
         {
             CartId = result.CartId.ToString(),

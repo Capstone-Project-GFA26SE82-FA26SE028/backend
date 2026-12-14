@@ -63,6 +63,7 @@ public static class AIServiceExtensions
         }
 
         services.AddSingleton<IChatContextToken, ChatContextToken>();
+        services.AddSingleton<ICartRecommendationHistory, CartRecommendationHistory>();
         services.AddScoped<IChatService, ChatService>();
         services.AddScoped<IRecommendationService, RecommendationService>();
         services.AddScoped<IAssistantToolsService, AssistantToolsService>();

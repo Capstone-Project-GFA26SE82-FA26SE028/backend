@@ -17,7 +17,11 @@ public sealed record ConversationTurn(string Role, string Content);
 
 public sealed record ChatRequestDTO(GuestContext Guest, string Message, IReadOnlyList<ConversationTurn> History, string? ConversationContext = null);
 
-public sealed record RecommendationRequestDTO(GuestContext Guest, Guid CartId, int Limit);
+public sealed record RecommendationRequestDTO(
+    GuestContext Guest,
+    Guid CartId,
+    int Limit,
+    IReadOnlyList<Guid>? ExcludeItemIds = null);
 
 public sealed record MenuPageDTO(IReadOnlyList<MenuItemDTO> Items, int TotalCount);
 

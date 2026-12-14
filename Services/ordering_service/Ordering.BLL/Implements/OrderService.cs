@@ -52,9 +52,10 @@ public sealed partial class OrderService(
 
         var loggedInCustomer = await takeawayAccess.TryGetLoggedInCustomerAsync(ct);
         var customerUserId = loggedInCustomer?.UserId;
-        var isCustomerAuthenticated = customerUserId.HasValue || customerRef.HasValue;
+        var effectiveCustomerRef = sessionId == Guid.Empty ? null : customerRef;
+        var isCustomerAuthenticated = customerUserId.HasValue || effectiveCustomerRef.HasValue;
         var favorites = isCustomerAuthenticated
-            ? await orders.GetCustomerFavoriteItemsAsync(restaurantId, customerUserId, customerRef, nowUtc.AddDays(-180), safeLimit, ct)
+            ? await orders.GetCustomerFavoriteItemsAsync(restaurantId, customerUserId, effectiveCustomerRef, nowUtc.AddDays(-180), safeLimit, ct)
             : [];
 
         return new PopularItemsResultDTO(

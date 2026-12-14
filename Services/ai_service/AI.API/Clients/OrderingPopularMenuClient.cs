@@ -26,17 +26,20 @@ public sealed class OrderingPopularMenuClient(
         {
             var request = new PopularItemsRequest
             {
-                Access = new OrderingAccess
-                {
-                    TableSessionId = guest.TableSessionId.ToString(),
-                    GuestToken = guest.Token
-                },
                 Limit = limit,
                 Days = days
             };
-            if (verifiedGuest.CustomerId.HasValue)
+            if (!guest.IsTakeaway)
             {
-                request.CustomerRef = verifiedGuest.CustomerId.Value.ToString();
+                request.Access = new OrderingAccess
+                {
+                    TableSessionId = guest.TableSessionId.ToString(),
+                    GuestToken = guest.Token
+                };
+                if (verifiedGuest.CustomerId.HasValue)
+                {
+                    request.CustomerRef = verifiedGuest.CustomerId.Value.ToString();
+                }
             }
 
             var headers = new Metadata
@@ -44,16 +47,35 @@ public sealed class OrderingPopularMenuClient(
                 { "x-restaurant-id", verifiedGuest.RestaurantId.ToString() }
             };
             var authorization = http.HttpContext?.Request.Headers.Authorization.ToString();
-            if (!string.IsNullOrWhiteSpace(authorization))
+            var hasAuthorization = !string.IsNullOrWhiteSpace(authorization);
+            if (hasAuthorization)
             {
-                headers.Add("authorization", authorization);
+                headers.Add("authorization", authorization!);
             }
 
-            var reply = await client.GetPopularItemsAsync(
-                request,
-                headers: headers,
-                deadline: DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds),
-                cancellationToken: ct);
+            var deadline = DateTime.UtcNow.AddSeconds(settings.Value.DependencyTimeoutSeconds);
+            PopularItemsReply reply;
+            try
+            {
+                reply = await client.GetPopularItemsAsync(
+                    request,
+                    headers: headers,
+                    deadline: deadline,
+                    cancellationToken: ct);
+            }
+            catch (RpcException ex) when (guest.IsTakeaway && hasAuthorization
+                && ex.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied)
+            {
+                var publicHeaders = new Metadata
+                {
+                    { "x-restaurant-id", verifiedGuest.RestaurantId.ToString() }
+                };
+                reply = await client.GetPopularItemsAsync(
+                    request,
+                    headers: publicHeaders,
+                    deadline: deadline,
+                    cancellationToken: ct);
+            }
 
             var popular = MapItems(reply.Items);
             var favorites = MapItems(reply.CustomerFavorites);
