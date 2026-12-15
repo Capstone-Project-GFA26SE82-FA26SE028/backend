@@ -25,12 +25,15 @@ public sealed partial class CartService
                 : await carts.GetForCustomerAsync(restaurantId, user.UserId, clock.GetUtcNow().UtcDateTime, ct);
             if (cart is null && operation == "Create" && !cartId.HasValue)
             {
+                // SQL Server stores Cart.ExpiredAt as `datetime` (3.33ms precision), so truncate to whole seconds
+                // before computing CartVersion so the returned version matches what SQL Server reads back.
+                var expiresAt = clock.GetUtcNow().AddHours(24).UtcDateTime;
                 cart = new Cart
                 {
                     CartId = Guid.NewGuid(),
                     CustomerUserRef = user.UserId,
                     RestaurantRef = restaurantId,
-                    ExpiredAt = clock.GetUtcNow().AddHours(24).UtcDateTime
+                    ExpiredAt = new DateTime(expiresAt.Ticks - (expiresAt.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc)
                 };
                 carts.Create(cart);
             }

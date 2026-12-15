@@ -323,6 +323,23 @@ public sealed class TakeawayOrderTests
         await Error(404, () => otherKitchen.GetById(task.KitchenTaskId, default));
     }
 
+    [Fact]
+    public async Task TakeawayCartCreateTruncatesExpiredAtToWholeSecondsSoSqlDatetimeDoesNotInvalidateVersion()
+    {
+        using var app = new OrderingFlowTests.Fixture();
+        var created = await app.Carts.Takeaway(app.Restaurant, null, "Create", null, default);
+        var stored = await app.Db.Carts.AsNoTracking().SingleAsync(cart => cart.CartId == created.CartId);
+        Assert.Equal(0L, stored.ExpiredAt.Ticks % TimeSpan.TicksPerSecond);
+        Assert.Equal(0L, created.ExpiresAt.UtcTicks % TimeSpan.TicksPerSecond);
+
+        var updated = await app.Carts.Takeaway(app.Restaurant, created.CartId, "Update", new CartWriteDTO
+        {
+            Version = created.Version,
+            Items = app.Lines()
+        }, default);
+        Assert.Single(updated.Items);
+    }
+
     private static async Task Error(int status, Func<Task> action)
     {
         Assert.Equal(status, (await Assert.ThrowsAsync<OrderingException>(action)).StatusCode);
