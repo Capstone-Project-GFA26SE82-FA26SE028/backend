@@ -6,6 +6,9 @@ using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<PaymentRedirectSettings>(builder.Configuration.GetSection("PaymentRedirects"));
+builder.Services.Configure<VietMapSettings>(builder.Configuration.GetSection("VietMap"));
+builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient<ApiGateway.Services.IGeocodingService, ApiGateway.Services.GeocodingService>();
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
     .AddEnvironmentVariables().AddCommandLine(args);
 ApiGateway.Extensions.AIServiceExtensions.AddAssistantClients(builder.Services, builder.Configuration);
