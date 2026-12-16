@@ -692,12 +692,12 @@ public sealed class KitchenTaskService(
             Note = task.OrderItem?.Note,
             Status = effectiveStatus,
             Priority = task.Priority,
-            QueuedAt = task.QueuedAt,
-            CookingAt = task.CookingAt,
-            ReadyAt = task.ReadyAt,
+            QueuedAt = OrderingRules.Utc(task.QueuedAt).UtcDateTime,
+            CookingAt = task.CookingAt.HasValue ? OrderingRules.Utc(task.CookingAt.Value).UtcDateTime : null,
+            ReadyAt = task.ReadyAt.HasValue ? OrderingRules.Utc(task.ReadyAt.Value).UtcDateTime : null,
             EstimatedMinutes = task.EstimatedMinutes,
             DueAt = task.CookingAt.HasValue && task.EstimatedMinutes.HasValue && task.EstimatedMinutes.Value > 0
-                ? task.CookingAt.Value.AddMinutes(task.EstimatedMinutes.Value)
+                ? OrderingRules.Utc(task.CookingAt.Value).UtcDateTime.AddMinutes(task.EstimatedMinutes.Value)
                 : null,
             IsLate = task.CookingAt.HasValue && !task.ReadyAt.HasValue
                 && task.EstimatedMinutes.HasValue && task.EstimatedMinutes.Value > 0
