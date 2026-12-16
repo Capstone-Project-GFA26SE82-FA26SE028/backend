@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Catalog;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Catalog;
@@ -17,7 +18,10 @@ public sealed class RecipeController(
     RecipeGrpc.RecipeGrpcClient client,
     IngredientGrpc.IngredientGrpcClient inventory,
     StockLotGrpc.StockLotGrpcClient stockLots,
-    IOptions<CatalogClientSettings> settings) : CatalogControllerBase(settings)
+    IOptions<CatalogClientSettings> settings,
+    IMenuRealtimePublisher? menuRealtimePublisher = null,
+    IKitchenRealtimePublisher? kitchenRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CatalogControllerBase(settings)
 {
     [HttpPost("api/items/{itemId:guid}/recipes")]
     public Task<IActionResult> Create(
@@ -94,6 +98,11 @@ public sealed class RecipeController(
             if (reply.StatusCode == 201 && result is not null)
             {
                 Response.Headers.Location = $"/api/recipes/{Uri.EscapeDataString(result.RecipeVersionId.ToString())}";
+            }
+
+            if (reply.IsSuccess)
+            {
+                await PublishRecipeUpdatedAsync("recipe_updated", cancellationToken, itemId: itemId);
             }
 
             return StatusCode(reply.StatusCode, response);
@@ -309,6 +318,11 @@ public sealed class RecipeController(
                 Response.Headers.Location = $"/api/recipes/{Uri.EscapeDataString(result.RecipeVersionId.ToString())}";
             }
 
+            if (reply.IsSuccess)
+            {
+                await PublishRecipeUpdatedAsync("option_recipe_updated", cancellationToken, optionId: optionId);
+            }
+
             return StatusCode(reply.StatusCode, response);
         }, cancellationToken);
     }
@@ -389,6 +403,44 @@ public sealed class RecipeController(
                 Result = await ReadRecipe(reply.Result, cancellationToken)
             });
         }, cancellationToken);
+    }
+
+    private async Task PublishRecipeUpdatedAsync(
+        string action,
+        CancellationToken ct,
+        Guid? itemId = null,
+        Guid? optionId = null)
+    {
+        if (scopeResolver is null || (menuRealtimePublisher is null && kitchenRealtimePublisher is null))
+        {
+            return;
+        }
+
+        var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        if (!restaurantId.HasValue || restaurantId.Value == Guid.Empty)
+        {
+            return;
+        }
+
+        if (menuRealtimePublisher is not null)
+        {
+            await menuRealtimePublisher.PublishMenuUpdatedAsync(new MenuRealtimeEvent
+            {
+                RestaurantId = restaurantId.Value,
+                Action = action,
+                ItemId = itemId,
+                OptionId = optionId
+            }, ct);
+        }
+
+        if (kitchenRealtimePublisher is not null)
+        {
+            await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
+            {
+                RestaurantId = restaurantId.Value,
+                Action = action
+            }, ct);
+        }
     }
 
     private async Task<RecipeVersionDTO?> ReadRecipe(RecipeInfo? result, CancellationToken ct)

@@ -16,7 +16,8 @@ public sealed class TableTransferController(
     TableTransferGrpc.TableTransferGrpcClient client,
     IRestaurantStaffRealtimePublisher staffRealtimePublisher,
     IRestaurantStaffScopeResolver scopeResolver,
-    IOptions<OrderingClientSettings> settings) : OrderingControllerBase(settings)
+    IOptions<OrderingClientSettings> settings,
+    IKitchenRealtimePublisher? kitchenRealtimePublisher = null) : OrderingControllerBase(settings)
 {
     [HttpPost("/api/table-sessions/{sessionId:guid}/split")]
     public Task<IActionResult> Split(Guid sessionId, TableSplitRequest body,
@@ -81,6 +82,14 @@ public sealed class TableTransferController(
                     "table_transfer_" + action,
                     ct,
                     tableSessionId: sessionId);
+                if (kitchenRealtimePublisher is not null)
+                {
+                    await kitchenRealtimePublisher.PublishKitchenUpdatedAsync(new KitchenRealtimeEvent
+                    {
+                        RestaurantId = restaurantId.Value,
+                        Action = "table_transfer_" + action
+                    }, ct);
+                }
             }
 
             return Result(JsonSerializer.Deserialize<TableTransferResultDTO>(reply.Payload));
