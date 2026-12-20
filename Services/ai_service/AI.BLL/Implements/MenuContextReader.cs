@@ -34,12 +34,12 @@ public sealed class MenuContextReader(ICatalogMenuClient catalog, IOptions<AISet
         return new MenuPageDTO(items.DistinctBy(item => item.ItemId).ToArray(), total);
     }
 
-    public IReadOnlyList<MenuItemDTO> Candidates(IEnumerable<MenuItemDTO> menu, string query)
+    public IReadOnlyList<MenuItemDTO> Candidates(IEnumerable<MenuItemDTO> menu, string query, bool requireMatch = false)
     {
         var ignored = new HashSet<string>(StringComparer.Ordinal)
         {
             "cho", "minh", "toi", "ban", "mon", "nao", "gi", "co", "goi", "mot", "gia", "duoi", "nghin", "ngan",
-            "the", "and", "for", "please", "what", "can", "order", "some", "suggest", "recommend"
+            "the", "and", "for", "please", "what", "can", "order", "some", "suggest", "recommend", "xuat", "voi", "muon", "them"
         };
         var folded = ChatConversation.Fold(query);
         var words = Regex.Matches(folded, @"[\p{L}\p{N}]+")
@@ -56,10 +56,16 @@ public sealed class MenuContextReader(ICatalogMenuClient catalog, IOptions<AISet
                 Category = ChatConversation.Fold(item.CategoryName),
                 Description = ChatConversation.Fold(item.Description ?? string.Empty)
             })
-            .OrderByDescending(value => words.Distinct().Sum(word =>
-                (value.Name.Contains(word, StringComparison.Ordinal) ? 6 : 0)
-                + (value.Category.Contains(word, StringComparison.Ordinal) ? 3 : 0)
-                + (value.Description.Contains(word, StringComparison.Ordinal) ? 1 : 0)))
+            .Select(value => new
+            {
+                value.Item,
+                Score = words.Distinct().Sum(word =>
+                    (value.Name.Contains(word, StringComparison.Ordinal) ? 6 : 0)
+                    + (value.Category.Contains(word, StringComparison.Ordinal) ? 3 : 0)
+                    + (value.Description.Contains(word, StringComparison.Ordinal) ? 2 : 0))
+            })
+            .Where(value => !requireMatch || value.Score > 0)
+            .OrderByDescending(value => value.Score)
             .ThenBy(value => value.Item.ItemId).Take(options.Value.ModelCandidateCount).Select(value => value.Item).ToArray();
     }
 

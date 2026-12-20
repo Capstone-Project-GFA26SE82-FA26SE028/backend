@@ -57,6 +57,7 @@ public sealed class GeminiModelClient(
             language: vi/en/other; default Vietnamese, neutral replies retain defaultLanguage. Explicit latest-message language wins.
             context.previousItems preserves presentation order; null means unknown. referencedItems are resolved references. Ambiguous dish: clarify.
             menu: price, description, availability, comparison (including unavailable dishes). recommendation: choose dishes or alternatives; respect exclusions, budget and preferences; use canOrder=true keys.
+            For taste, texture, cooking method and serving temperature, prioritize dishes whose description supports the user's request over popularity. Do not guess when the description is missing or unclear.
             Retain requiresLightMeal with warm/cool. Only explicit menu descriptions confirm these properties. No matching evidence means empty selections.
             needsFoodVerification: ingredient/diet/spice/allergy questions or reactions. rememberFoodRestriction: latest message declares a restriction/reaction. Never claim a dish safe.
             For price/details AND a food concern, return menu + informationKeys + needsFoodVerification. For facts AND extra suggestions, menu with both key lists.

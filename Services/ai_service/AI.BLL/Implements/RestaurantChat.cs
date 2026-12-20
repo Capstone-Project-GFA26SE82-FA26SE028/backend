@@ -10,7 +10,8 @@ internal static class RestaurantChat
     private static readonly Regex SeasonQuestion = Pattern(@"\b(?:mua (?:gi|j|nao)(?: vay)?|what season is it)\b");
     private static readonly Regex HoursQuestion = Pattern(@"\b(?:gio (?:mo cua|dong cua|hoat dong)|lich mo cua|(?:mo cua|dong cua) (?:luc )?may gio|opening hours|business hours|what time (?:do you|does (?:the )?restaurant) (?:open|close))\b");
     private static readonly Regex OpenQuestion = Pattern(@"\b(?:(?:quan|nha hang)(?: (?:minh|nay))? (?:dang |con )?(?:mo cua|phuc vu)(?: chua| khong)|(?:dang|con) mo cua (?:khong|chua)|(?:mo|dong) cua chua|(?:is (?:it|the restaurant)|are you) (?:still )?open)\b");
-    private static readonly Regex AddressQuestion = Pattern(@"\b(?:dia chi|(?:quan|nha hang) (?:nam )?o dau|(?:restaurant )?address|where (?:are you|is the restaurant))\b");
+    private static readonly Regex TravelQuestion = Pattern(@"\b(?:bao nhieu (?:km|ki lo met|kilometers?)|(?:cach|xa) bao xa|(?:di|chay xe) (?:tu .+ )?den .+ mat bao lau|(?:chi|huong dan) duong|duong (?:di|den) (?:toi |den )?(?:quan|nha hang)|how far|directions to|how (?:do|can) i get to|how long (?:does it take|to get) to)\b");
+    private static readonly Regex AddressQuestion = Pattern(@"\b(?:dia chi|(?:quan|nha hang)(?: (?:minh|nay|cua minh|cua ban))? (?:nam )?(?:o dau|cho nao|thuoc duong nao)|(?:quan|nha hang) (?:nam )?o (?:duong|quan|phuong) nao|vi tri (?:cua )?(?:quan|nha hang)|(?:restaurant )?address|where (?:are you|is the restaurant))\b");
     private static readonly Regex HotlineQuestion = Pattern(@"\b(?:hotline|so dien thoai (?:cua )?(?:quan|nha hang)|(?:restaurant )?phone number)\b");
 
     public static string? Fact(string question)
@@ -23,6 +24,11 @@ internal static class RestaurantChat
         if (OpenQuestion.IsMatch(question))
         {
             return "open";
+        }
+
+        if (TravelQuestion.IsMatch(question))
+        {
+            return "travel";
         }
 
         if (AddressQuestion.IsMatch(question))
@@ -89,6 +95,13 @@ internal static class RestaurantChat
 
                 return ChatText.Pick(language, "I don't have verified information about the local season.",
                     "Mình chưa có thông tin xác nhận về mùa tại khu vực này.");
+            case "travel":
+                var travelReply = ChatText.Pick(language,
+                    "I don't have routing data to confirm the distance or travel time.",
+                    "Mình chưa có dữ liệu tuyến đường để xác nhận khoảng cách hoặc thời gian di chuyển.");
+                return string.IsNullOrWhiteSpace(restaurant?.Address)
+                    ? travelReply
+                    : $"{travelReply}\n{restaurant.Name} — {restaurant.Address}";
             case "address" when !string.IsNullOrWhiteSpace(restaurant?.Address):
                 return $"{restaurant.Name} — {restaurant.Address}";
             case "hotline" when !string.IsNullOrWhiteSpace(restaurant?.Hotline):
