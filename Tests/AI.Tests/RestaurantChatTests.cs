@@ -14,6 +14,9 @@ public sealed class RestaurantChatTests
     [InlineData("Giờ mở cửa của nhà hàng?", "01:00–03:00")]
     [InlineData("Giờ mở cửa theo UTC?", "20/12/2026 18:00–20/12/2026 20:00")]
     [InlineData("Nhà hàng ở đâu?", "Đường Nguyễn Huệ")]
+    [InlineData("Quán mình ở đâu vậy?", "Đường Nguyễn Huệ")]
+    [InlineData("Chợ Hiệp Thành du toibquan1 bao nhiêu km", "chưa có dữ liệu tuyến đường")]
+    [InlineData("Chỉ đường đến nhà hàng giúp mình", "Đường Nguyễn Huệ")]
     [InlineData("Hotline của quán?", "02812345678")]
     [InlineData("Hiện tại đang mùa j?", "chưa có thông tin xác nhận về mùa")]
     public async Task AnswersKnownFactsFromRestaurantClockAndProfile(string question, string expected)
@@ -51,6 +54,28 @@ public sealed class RestaurantChatTests
         Assert.True(data.IsOpen);
         Assert.Equal(new DateTimeOffset(2026, 12, 20, 18, 0, 0, TimeSpan.Zero),
             data.TodayOpeningWindowUtc!.OpensAtUtc);
+    }
+
+    [Fact]
+    public async Task NaturalRestaurantIntentDiscardsModelDishSuggestions()
+    {
+        var context = new AssistantTestContext
+        {
+            Plan = new ChatPlanDTO
+            {
+                Intent = "restaurant",
+                Reply = "Bạn có thể thử Beef rice nhé.",
+                RecommendationKeys = ["m0"],
+                InformationKeys = ["m1"]
+            }
+        };
+        context.Settings.NaturalReply = true;
+
+        var result = await context.Chat().Chat(context.Question("Cho mình hỏi chỗ gửi xe với"), default);
+
+        Assert.Empty(result.Items);
+        Assert.DoesNotContain("Beef rice", result.Answer);
+        Assert.Equal(1, context.ModelCalls);
     }
 
     [Fact]

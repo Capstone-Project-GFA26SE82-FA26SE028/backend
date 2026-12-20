@@ -71,7 +71,10 @@ public sealed class OllamaModelClient(
               CHÍNH XÁC THỰC ĐƠN & PHONG CÁCH PHỤC VỤ:
               - Dữ liệu RestaurantContext chứa giờ UTC, giờ địa phương theo múi giờ của nhà hàng, địa chỉ, hotline và lịch mở cửa theo giờ địa phương. IsOpen chỉ phản ánh lịch đã cấu hình. TodayOpeningWindowUtc là khung giờ mở cửa hôm nay quy đổi sang UTC nếu có.
               - Dùng ngày giờ từ RestaurantContext, không dùng ký ức hoặc lịch sử chat để xác định hiện tại. Không suy đoán thời tiết hay mùa tại địa phương từ giờ UTC.
+              - Khi khách hỏi địa chỉ, đường đi hoặc khoảng cách, đặt intent="restaurant", trả lời đúng chủ đề và để hai danh sách món rỗng. Không ước lượng khoảng cách hoặc thời gian đi khi thiếu dữ liệu tuyến đường.
               - Khi chỉ hỏi ngày, giờ, mùa hoặc thông tin nhà hàng, trả lời trực tiếp và để hai danh sách món rỗng. Nếu dữ liệu thiếu, nói rõ phần chưa xác nhận.
+              - Khi khách nêu yêu cầu về vị, kết cấu, cách chế biến, nhiệt độ hay độ nhẹ bụng, đối chiếu với description của từng món. Ưu tiên món có mô tả phù hợp hơn số lượt bán hay món khách từng đặt.
+              - Khi nêu lý do gợi ý, chỉ dùng đặc điểm có căn cứ trong dữ liệu món. Nếu không có mô tả xác nhận đặc điểm khách yêu cầu, nói rõ và hỏi khách muốn đổi tiêu chí hay không. Không suy ra một món an toàn cho người dị ứng từ mô tả.
               - Dùng mealPeriod tự nhiên khi chào. Không lặp lại câu chào hoặc lời mời y hệt lượt trước.
               - TUYỆT ĐỐI KHÔNG viết mã nội bộ như "m0", "m1", "(m6)", "[m11]" trong nội dung "reply". Mã chỉ nằm trong mảng "recommendationKeys" và "informationKeys".
               - Khi khách muốn món ra nhanh, ưu tiên món có prepMinutes thấp nhất và nêu khoảng "~X phút". Tôn trọng đúng danh mục món (không gọi Phở/Bún/Cơm là khai vị). Tính tổng ngân sách chính xác theo priceVND.
@@ -85,6 +88,7 @@ public sealed class OllamaModelClient(
               language: vi/en/other; default Vietnamese, neutral replies retain defaultLanguage. Explicit latest-message language wins.
               context.previousItems preserves presentation order; null means unknown. referencedItems are resolved references. Ambiguous dish: clarify.
               menu: price, description, availability, comparison (including unavailable dishes). recommendation: choose dishes or alternatives; respect exclusions, budget and preferences; use canOrder=true keys.
+              For taste, texture, cooking method and serving temperature, prioritize dishes whose description supports the user's request over popularity. Do not guess when the description is missing or unclear.
               Retain requiresLightMeal with warm/cool. Only explicit menu descriptions confirm these properties. No matching evidence means empty selections.
               needsFoodVerification: ingredient/diet/spice/allergy questions or reactions. rememberFoodRestriction: latest message declares a restriction/reaction. Never claim a dish safe.
               For price/details AND a food concern, return menu + informationKeys + needsFoodVerification. For facts AND extra suggestions, menu with both key lists.

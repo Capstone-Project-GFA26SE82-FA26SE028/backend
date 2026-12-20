@@ -30,7 +30,8 @@ public sealed class ChatService(
         var language = detectedLanguage.Length > 0 ? detectedLanguage : state.Language;
         state = state with { Language = language };
         var restaurantFact = RestaurantChat.Fact(question);
-        if (restaurantFact is not null && !ChatConversation.WantsSelection(question))
+        if (restaurantFact is "address" or "travel"
+            || (restaurantFact is not null && !ChatConversation.WantsSelection(question)))
         {
             var context = await ReadRestaurantContext(guest, ct);
             AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
@@ -321,6 +322,11 @@ public sealed class ChatService(
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
 
         state = state with { Language = "vi" };
+        if (plan.Intent == "restaurant")
+        {
+            return Reply(NonMenuReply("restaurant", state.Language), [], false, state, guest);
+        }
+
         if (plan.RememberFoodRestriction && !ChatConversation.ClearsDiet(question) && ChatConversation.AsksFoodFacts(question))
         {
             state = state with { HasDietaryRestriction = true };
@@ -333,6 +339,24 @@ public sealed class ChatService(
 
         var limited = source.TotalCount > candidates.Count;
         var selectedIds = CollectNaturalItemIds(plan, keyed, state, wantsAlternative, activeReferences, options.Value.MaximumSuggestions);
+        var selectingWithPreference = (state.Preference != "none" || state.RequiresLightMeal)
+            && (wantsAlternative || plan.Intent == "recommendation"
+                || (activeReferences.Count == 0 && ChatConversation.WantsSelection(question)));
+        if (selectingWithPreference)
+        {
+            if (state.HasAllergyConcern || state.HasDietaryRestriction || ChatConversation.AsksFoodFacts(question))
+            {
+                return Reply(ChatText.MissingFoodFacts(state.Language), [], limited, state, guest);
+            }
+
+            var eligibleIds = selectedIds.Concat(candidates.Select(item => item.ItemId)).Distinct().ToArray();
+            var matches = await ReadSelected(request, guest, eligibleIds, state, true, null, ct);
+            var preferenceAnswer = matches.Count > 0
+                ? Answer(matches, state.Language, state, true, false, limited)
+                : "Mình chưa tìm thấy món đang phục vụ có mô tả phù hợp với yêu cầu của bạn.";
+            return Reply(preferenceAnswer, matches, limited, state, guest);
+        }
+
         var selected = await ReadNaturalSelectedAsync(request, guest, selectedIds, state, wantsAlternative, ct);
         if (wantsAlternative && selected.Count == 0)
         {
@@ -426,8 +450,15 @@ public sealed class ChatService(
     {
         var menuById = items.ToDictionary(item => item.ItemId);
         var referenceSet = references.ToHashSet();
+        var available = items.Where(item => AssistantRules.CanRecommend(item)
+            && !ChatConversation.IsExcluded(item, state)).ToArray();
+        var preferred = available.Where(item => ChatConversation.MatchesPreference(item, state)).ToArray();
+        var relevant = menu.Candidates(preferred, request.Message, requireMatch: true);
         var prioritized = new List<MenuItemDTO>();
         var priorityIds = references
+            .Concat(relevant.Select(item => item.ItemId))
+            .Concat((state.Preference != "none" || state.RequiresLightMeal)
+                ? preferred.Select(item => item.ItemId) : Enumerable.Empty<Guid>())
             .Concat(insights.CustomerFavorites.Select(entry => entry.ItemId))
             .Concat(insights.RestaurantPopular.Select(entry => entry.ItemId))
             .Concat(wantsAlternative ? Array.Empty<Guid>() : state.PresentedItems)

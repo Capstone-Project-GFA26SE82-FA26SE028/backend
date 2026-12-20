@@ -403,6 +403,53 @@ public sealed class ChatServiceTests
         Assert.Equal("French fries", Assert.Single(next.Items).ItemName);
     }
 
+    [Fact]
+    public async Task NaturalRecommendationsUseMenuDescriptionForServingTemperature()
+    {
+        var context = new AssistantTestContext
+        {
+            Plan = new ChatPlanDTO
+            {
+                Intent = "recommendation",
+                Reply = "Bạn có thể thử món Beef rice.",
+                RecommendationKeys = ["m0", "m1", "m2"]
+            }
+        };
+        context.Settings.NaturalReply = true;
+        context.Menu[0].Description = "Phục vụ nóng.";
+        context.Menu[1].Description = "Trà pha với chanh tươi, phục vụ lạnh.";
+        context.Menu[2].Description = null;
+
+        var response = await context.Chat().Chat(context.Question("Gợi ý đồ uống lạnh"), default);
+
+        Assert.Equal(context.Menu[1].ItemId, Assert.Single(response.Items).ItemId);
+        Assert.Contains("phục vụ lạnh", response.Answer);
+        Assert.DoesNotContain("Beef rice", response.Answer);
+    }
+
+    [Fact]
+    public async Task NaturalRecommendationsReportWhenNoDescriptionConfirmsPreference()
+    {
+        var context = new AssistantTestContext
+        {
+            Plan = new ChatPlanDTO
+            {
+                Intent = "recommendation",
+                RecommendationKeys = ["m0", "m1", "m2"]
+            }
+        };
+        context.Settings.NaturalReply = true;
+        foreach (var item in context.Menu)
+        {
+            item.Description = null;
+        }
+
+        var response = await context.Chat().Chat(context.Question("Gợi ý món nhẹ bụng"), default);
+
+        Assert.Empty(response.Items);
+        Assert.Contains("chưa tìm thấy món đang phục vụ có mô tả phù hợp", response.Answer);
+    }
+
     [Theory]
     [InlineData("món nào trên 200k", null)]
     [InlineData("món nào trên 60k", 65000)]
