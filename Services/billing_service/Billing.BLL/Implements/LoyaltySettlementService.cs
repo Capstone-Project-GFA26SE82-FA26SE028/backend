@@ -4,8 +4,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Billing.BLL.Implements;
 
-public sealed class LoyaltySettlementService(ILoyaltySettlementRepository repository,
-    ICustomerLoyaltyClient customer, TimeProvider clock, ILogger<LoyaltySettlementService> logger) : ILoyaltySettlementService
+public sealed class LoyaltySettlementService(
+    ILoyaltySettlementRepository repository,
+    ICustomerLoyaltyClient customer,
+    TimeProvider clock,
+    ILogger<LoyaltySettlementService> logger,
+    ILoyaltyRealtimeDispatcher? realtimeDispatcher = null) : ILoyaltySettlementService
 {
     public async Task ProcessPending(CancellationToken ct)
     {
@@ -36,6 +40,10 @@ public sealed class LoyaltySettlementService(ILoyaltySettlementRepository reposi
             var now = clock.GetUtcNow().UtcDateTime;
             var retryAt = now.AddSeconds(Math.Min(900, 30 * Math.Pow(2, Math.Min(item.Attempts, 5))));
             await repository.FinishAsync(item.BillId, token, now, retryAt, error, ct);
+            if (error is null && realtimeDispatcher is not null)
+            {
+                await realtimeDispatcher.DispatchPointsSettledAsync(item.RestaurantId, item.CustomerId, item.BillId, ct);
+            }
         }
     }
 }

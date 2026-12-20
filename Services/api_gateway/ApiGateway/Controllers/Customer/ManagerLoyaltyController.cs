@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Customer;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Customer;
 using Grpc.Core;
@@ -11,7 +12,9 @@ namespace ApiGateway.Controllers.Customer;
 [ApiController]
 [Route("api/restaurants/{restaurantId:guid}/loyalty")]
 [RequireBearerToken]
-public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient client) : CustomerControllerBase
+public sealed class ManagerLoyaltyController(
+    CustomerGrpc.CustomerGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : CustomerControllerBase
 {
     [HttpGet("tiers")]
     public Task<IActionResult> GetTiers(Guid restaurantId, CancellationToken ct)
@@ -41,7 +44,9 @@ public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient cli
                 DiscountPercent = body.DiscountPercent.ToString("0.##", CultureInfo.InvariantCulture)
             }, ScopedOptions(restaurantId, ct));
 
-            return MapTier(reply);
+            var mapped = MapTier(reply);
+            await staffRealtimePublisher.PublishCashierAsync(restaurantId.ToString(), "loyalty", "tier_created", ct);
+            return mapped;
         }, ct, 201);
     }
 
@@ -60,7 +65,9 @@ public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient cli
                 DiscountPercent = body.DiscountPercent.ToString("0.##", CultureInfo.InvariantCulture)
             }, ScopedOptions(restaurantId, ct));
 
-            return MapTier(reply);
+            var mapped = MapTier(reply);
+            await staffRealtimePublisher.PublishCashierAsync(restaurantId.ToString(), "loyalty", "tier_updated", ct);
+            return mapped;
         }, ct);
     }
 
@@ -75,6 +82,7 @@ public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient cli
                 LoyaltyTierId = tierId.ToString()
             }, ScopedOptions(restaurantId, ct));
 
+            await staffRealtimePublisher.PublishCashierAsync(restaurantId.ToString(), "loyalty", "tier_deleted", ct);
             return new { success = true, message = "Đã xóa hạng thành viên thành công." };
         }, ct);
     }
@@ -89,7 +97,8 @@ public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient cli
                 RestaurantId = restaurantId.ToString()
             }, ScopedOptions(restaurantId, ct));
 
-            return MapPolicy(reply, restaurantId);
+            var mapped = MapPolicy(reply, restaurantId);
+            return mapped;
         }, ct);
     }
 
@@ -105,7 +114,9 @@ public sealed class ManagerLoyaltyController(CustomerGrpc.CustomerGrpcClient cli
                 MoneyPerRedeemedPoint = body.MoneyPerRedeemedPoint.ToString("0.##", CultureInfo.InvariantCulture)
             }, ScopedOptions(restaurantId, ct));
 
-            return MapPolicy(reply, restaurantId);
+            var mapped = MapPolicy(reply, restaurantId);
+            await staffRealtimePublisher.PublishCashierAsync(restaurantId.ToString(), "loyalty", "policy_updated", ct);
+            return mapped;
         }, ct);
     }
 

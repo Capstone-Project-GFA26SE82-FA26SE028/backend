@@ -14,7 +14,8 @@ namespace ApiGateway.Controllers.Billing;
 public sealed class BillPreparationController(
     BillCheckoutGrpc.BillCheckoutGrpcClient client,
     IOptions<BillingClientSettings> settings,
-    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    ITableSessionRealtimePublisher? sessionRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpPost("prepare")]
     public Task<IActionResult> Prepare(Guid sessionId, Guid id, CancellationToken ct)
@@ -46,11 +47,23 @@ public sealed class BillPreparationController(
         return Execute(async options =>
         {
             var reply = await client.CancelBillAsync(RequestFor(sessionId, id), options);
+            var billId = Guid.Parse(reply.BillId);
+            if (sessionRealtimePublisher is not null)
+            {
+                await sessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+                {
+                    TableSessionId = sessionId,
+                    CheckoutId = Guid.Parse(reply.CheckoutId),
+                    BillId = billId,
+                    Action = reply.OrderingReopened ? "bill_cancelled" : "bill_cancelling"
+                }, ct);
+            }
+
             return new
             {
                 CheckoutId = Guid.Parse(reply.CheckoutId),
                 TableSessionId = Guid.Parse(reply.TableSessionId),
-                BillId = Guid.Parse(reply.BillId),
+                BillId = billId,
                 Status = reply.OrderingReopened ? "Cancelled" : "Cancelling",
                 BillStatus = "Cancelled",
                 CheckoutStatus = reply.Status,
@@ -83,13 +96,25 @@ public sealed class BillPreparationController(
         return Execute(async options =>
         {
             var reply = await call(RequestFor(sessionId, id), options);
+            var billId = CashierRealtimeExtensions.ParseGuidOrNull(reply.Bill?.BillId);
             await staffRealtimePublisher.PublishCashierAsync(
                 reply.Bill?.RestaurantId,
                 "billing",
                 action,
                 ct,
-                billId: CashierRealtimeExtensions.ParseGuidOrNull(reply.Bill?.BillId),
+                billId: billId,
                 tableSessionId: sessionId);
+            if (sessionRealtimePublisher is not null)
+            {
+                await sessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+                {
+                    TableSessionId = sessionId,
+                    CheckoutId = CashierRealtimeExtensions.ParseGuidOrNull(reply.CheckoutId),
+                    BillId = billId,
+                    Action = action
+                }, ct);
+            }
+
             return Map(reply);
         }, ct);
     }

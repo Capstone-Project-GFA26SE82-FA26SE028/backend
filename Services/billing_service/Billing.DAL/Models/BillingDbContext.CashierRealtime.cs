@@ -25,6 +25,7 @@ public partial class BillingDbContext
             });
         }
 
+        var cancelledBillIds = new HashSet<Guid>();
         foreach (var entry in ChangeTracker.Entries<BillCheckout>().Where(value => value.State == EntityState.Modified
             && value.Entity.JointBillId == null && value.Entity.BillId.HasValue
             && value.Property(nameof(BillCheckout.Status)).IsModified
@@ -38,6 +39,7 @@ public partial class BillingDbContext
                 continue;
             }
 
+            cancelledBillIds.Add(bill.BillId);
             CashierRealtimeOutbox.Enqueue(this, new CashierStateEvent
             {
                 RestaurantId = bill.RestaurantId,
@@ -81,28 +83,84 @@ public partial class BillingDbContext
             }
         }
 
-        foreach (var entry in ChangeTracker.Entries<Bill>().Where(value => value.Entity.PrimarySessionRef.HasValue
-            && value.State is EntityState.Added or EntityState.Modified).ToArray())
+        foreach (var entry in ChangeTracker.Entries<Bill>()
+            .Where(value => value.State is EntityState.Added or EntityState.Modified).ToArray())
         {
             var bill = entry.Entity;
-            var group = Set<JointBill>().Local.FirstOrDefault(value => value.BillId == bill.BillId)
-                ?? await Set<JointBill>().SingleOrDefaultAsync(value => value.BillId == bill.BillId, ct);
-            if (group is null)
+            var group = bill.PrimarySessionRef.HasValue
+                ? Set<JointBill>().Local.FirstOrDefault(value => value.BillId == bill.BillId)
+                    ?? await Set<JointBill>().SingleOrDefaultAsync(value => value.BillId == bill.BillId, ct)
+                : null;
+            if (group is not null)
+            {
+                if (entry.Property(nameof(Bill.Status)).IsModified && bill.Status == "Paid")
+                {
+                    changes[group.JointBillId] = (group, "joint_bill_paid");
+                }
+                else if (entry.State == EntityState.Modified && new[]
+                {
+                    nameof(Bill.CustomerRef), nameof(Bill.DiscountAmount), nameof(Bill.TotalAmount)
+                }.Any(name => entry.Property(name).IsModified))
+                {
+                    changes.TryAdd(group.JointBillId, (group, "joint_bill_updated"));
+                }
+
+                continue;
+            }
+
+            if (cancelledBillIds.Contains(bill.BillId))
             {
                 continue;
             }
 
-            if (entry.Property(nameof(Bill.Status)).IsModified && bill.Status == "Paid")
+            string? singleAction = null;
+            if (entry.State == EntityState.Modified && entry.Property(nameof(Bill.Status)).IsModified && bill.Status == "Paid")
             {
-                changes[group.JointBillId] = (group, "joint_bill_paid");
+                singleAction = "bill_paid";
             }
             else if (entry.State == EntityState.Modified && new[]
             {
-                nameof(Bill.CustomerRef), nameof(Bill.DiscountAmount), nameof(Bill.TotalAmount)
+                nameof(Bill.CustomerRef), nameof(Bill.DiscountAmount), nameof(Bill.TotalAmount),
+                nameof(Bill.SubTotal), nameof(Bill.VatAmount), nameof(Bill.ServiceAmount)
             }.Any(name => entry.Property(name).IsModified))
             {
-                changes.TryAdd(group.JointBillId, (group, "joint_bill_updated"));
+                singleAction = "bill_updated";
             }
+
+            if (singleAction is null)
+            {
+                continue;
+            }
+
+            var storedSessions = await BillCheckouts
+                .Where(value => value.BillId == bill.BillId && value.JointBillId == null)
+                .Select(value => value.TableSessionRef)
+                .ToArrayAsync(ct);
+            var localSessions = ChangeTracker.Entries<BillCheckout>()
+                .Where(value => value.Entity.BillId == bill.BillId && value.Entity.JointBillId == null)
+                .Select(value => value.Entity.TableSessionRef);
+            var singleSessions = storedSessions
+                .Concat(localSessions)
+                .Concat(bill.PrimarySessionRef.HasValue ? [bill.PrimarySessionRef.Value] : [])
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToArray();
+            if (singleSessions.Length == 0 || bill.RestaurantId == Guid.Empty)
+            {
+                continue;
+            }
+
+            CashierRealtimeOutbox.Enqueue(this, new CashierStateEvent
+            {
+                RestaurantId = bill.RestaurantId,
+                Scope = "billing",
+                Action = singleAction,
+                BillId = bill.BillId,
+                TableSessionId = singleSessions[0],
+                TableSessionIds = singleSessions,
+                Status = bill.Status
+            });
         }
 
         foreach (var (group, action) in changes.Values)

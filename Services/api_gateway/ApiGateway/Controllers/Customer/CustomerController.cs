@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Customer;
+using ApiGateway.Realtime;
 using Backend.Contracts.Customer;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +10,10 @@ namespace ApiGateway.Controllers.Customer;
 
 [ApiController]
 [Route("api/customers")]
-public sealed class CustomerController(Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcClient client) : CustomerControllerBase
+public sealed class CustomerController(
+    Backend.Contracts.Customer.CustomerGrpc.CustomerGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CustomerControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Create([FromBody] CreateCustomerRequestDTO request, CancellationToken ct)
@@ -22,6 +26,7 @@ public sealed class CustomerController(Backend.Contracts.Customer.CustomerGrpc.C
                 Name = request.CustomerName ?? string.Empty
             }, Options(ct));
 
+            await PublishLoyaltyUpdateAsync("customer_upserted", ct);
             return MapCustomer(reply);
         }, ct, 201);
     }
@@ -100,6 +105,7 @@ public sealed class CustomerController(Backend.Contracts.Customer.CustomerGrpc.C
                 FinalAmount = request.FinalAmount.ToString("0.##", CultureInfo.InvariantCulture)
             }, Options(ct));
 
+            await PublishLoyaltyUpdateAsync("points_earned", ct);
             return new
             {
                 PointsEarned = reply.PointsEarned,
@@ -122,6 +128,7 @@ public sealed class CustomerController(Backend.Contracts.Customer.CustomerGrpc.C
                 Points = request.Points
             }, Options(ct));
 
+            await PublishLoyaltyUpdateAsync("points_reserved", ct);
             return new
             {
                 PointReservationId = reply.PointReservationId,
@@ -142,6 +149,7 @@ public sealed class CustomerController(Backend.Contracts.Customer.CustomerGrpc.C
                 BillId = request.BillId.ToString()
             }, Options(ct));
 
+            await PublishLoyaltyUpdateAsync("points_committed", ct);
             return new { Message = "Đã xác nhận sử dụng điểm thành công." };
         }, ct);
     }
@@ -156,8 +164,23 @@ public sealed class CustomerController(Backend.Contracts.Customer.CustomerGrpc.C
                 BillId = request.BillId.ToString()
             }, Options(ct));
 
+            await PublishLoyaltyUpdateAsync("points_cancelled", ct);
             return new { Message = "Đã hủy giữ điểm." };
         }, ct);
+    }
+
+    private async Task PublishLoyaltyUpdateAsync(string action, CancellationToken ct)
+    {
+        if (staffRealtimePublisher is null || scopeResolver is null)
+        {
+            return;
+        }
+
+        var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        if (restaurantId.HasValue)
+        {
+            await staffRealtimePublisher.PublishCashierAsync(restaurantId.Value.ToString(), "loyalty", action, ct);
+        }
     }
 
     private static object MapCustomer(CustomerInfo info)

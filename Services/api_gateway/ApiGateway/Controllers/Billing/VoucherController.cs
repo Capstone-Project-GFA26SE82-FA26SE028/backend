@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -13,7 +14,11 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [Route("api/vouchers")]
 [RequireBearerToken]
-public sealed class VoucherController(VoucherGrpc.VoucherGrpcClient client, IOptions<BillingClientSettings> settings)
+public sealed class VoucherController(
+    VoucherGrpc.VoucherGrpcClient client,
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null)
     : BillingControllerBase(settings)
 {
     [HttpPost]
@@ -46,7 +51,9 @@ public sealed class VoucherController(VoucherGrpc.VoucherGrpcClient client, IOpt
                 request.EndAt = body.EndAt.Value.ToString("o");
             }
 
-            return Map(await client.CreateAsync(request, options));
+            var mapped = Map(await client.CreateAsync(request, options));
+            await PublishUpdateAsync("voucher_created", ct);
+            return mapped;
         }, ct, 201);
     }
 
@@ -96,7 +103,9 @@ public sealed class VoucherController(VoucherGrpc.VoucherGrpcClient client, IOpt
                 request.IsActive = body.IsActive.Value;
             }
 
-            return Map(await client.UpdateAsync(request, options));
+            var mapped = Map(await client.UpdateAsync(request, options));
+            await PublishUpdateAsync("voucher_updated", ct);
+            return mapped;
         }, ct);
     }
 
@@ -145,11 +154,30 @@ public sealed class VoucherController(VoucherGrpc.VoucherGrpcClient client, IOpt
     [ProducesResponseType(typeof(ResponseDTO<VoucherDTO>), StatusCodes.Status200OK)]
     public Task<IActionResult> SetStatus(Guid id, [FromBody] SetStatusDTO body, CancellationToken ct)
     {
-        return Execute(async options => Map(await client.SetStatusAsync(new SetVoucherStatusRequest
+        return Execute(async options =>
         {
-            VoucherId = id.ToString(),
-            IsActive = body.IsActive
-        }, options)), ct);
+            var mapped = Map(await client.SetStatusAsync(new SetVoucherStatusRequest
+            {
+                VoucherId = id.ToString(),
+                IsActive = body.IsActive
+            }, options));
+            await PublishUpdateAsync("voucher_status_changed", ct);
+            return mapped;
+        }, ct);
+    }
+
+    private async Task PublishUpdateAsync(string action, CancellationToken ct)
+    {
+        if (staffRealtimePublisher is null || scopeResolver is null)
+        {
+            return;
+        }
+
+        var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        if (restaurantId.HasValue)
+        {
+            await staffRealtimePublisher.PublishCashierAsync(restaurantId.Value.ToString(), "vouchers", action, ct);
+        }
     }
 
     private static decimal Decimal(string value)

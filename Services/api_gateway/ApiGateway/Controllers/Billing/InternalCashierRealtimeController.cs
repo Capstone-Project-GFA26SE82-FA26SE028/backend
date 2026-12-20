@@ -9,8 +9,10 @@ namespace ApiGateway.Controllers.Billing;
 [ApiController]
 [ApiExplorerSettings(IgnoreApi = true)]
 [Route("api/internal/cashier/realtime")]
-public sealed class InternalCashierRealtimeController(IRestaurantStaffRealtimePublisher publisher,
-    IConfiguration configuration) : ControllerBase
+public sealed class InternalCashierRealtimeController(
+    IRestaurantStaffRealtimePublisher publisher,
+    IConfiguration configuration,
+    ITableSessionRealtimePublisher? tableSessionRealtimePublisher = null) : ControllerBase
 {
     [HttpPost]
     public async Task<IActionResult> Publish([FromBody] IReadOnlyList<CashierStateEvent> events, CancellationToken ct)
@@ -49,6 +51,33 @@ public sealed class InternalCashierRealtimeController(IRestaurantStaffRealtimePu
                 Status = value.Status,
                 OccurredAt = value.OccurredAt
             }, ct);
+
+            if (tableSessionRealtimePublisher is null)
+            {
+                continue;
+            }
+
+            foreach (var sessionId in value.TableSessionIds.Distinct())
+            {
+                if (value.Scope == "orders")
+                {
+                    await tableSessionRealtimePublisher.PublishOrdersUpdatedAsync(new TableSessionOrdersRealtimeEvent
+                    {
+                        TableSessionId = sessionId,
+                        OrderId = value.OrderId,
+                        Action = value.Action
+                    }, ct);
+                }
+                else
+                {
+                    await tableSessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+                    {
+                        TableSessionId = sessionId,
+                        BillId = value.BillId,
+                        Action = value.Action
+                    }, ct);
+                }
+            }
         }
 
         return Ok(new ResponseDTO("Thành công.", 200, true, null));

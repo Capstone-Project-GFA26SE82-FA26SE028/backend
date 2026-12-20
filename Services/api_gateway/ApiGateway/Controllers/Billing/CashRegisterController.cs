@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Billing;
+using ApiGateway.Realtime;
 using ApiGateway.Settings;
 using ApiGateway.Swagger;
 using Backend.Contracts.Billing;
@@ -14,7 +15,8 @@ namespace ApiGateway.Controllers.Billing;
 [RequireBearerToken]
 public sealed class CashRegisterController(
     CashRegisterGrpc.CashRegisterGrpcClient client,
-    IOptions<BillingClientSettings> settings) : BillingControllerBase(settings)
+    IOptions<BillingClientSettings> settings,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : BillingControllerBase(settings)
 {
     [HttpPost]
     [ProducesResponseType(typeof(ResponseDTO<CashRegisterDTO>), StatusCodes.Status201Created)]
@@ -27,6 +29,7 @@ public sealed class CashRegisterController(
                 RestaurantId = body.RestaurantId.ToString(),
                 Code = body.Code ?? string.Empty
             }, options);
+            await staffRealtimePublisher.PublishCashierAsync(reply.RestaurantId, "shifts", "cash_register_created", ct);
             return Map(reply);
         }, ct, 201);
     }
