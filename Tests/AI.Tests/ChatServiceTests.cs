@@ -403,6 +403,56 @@ public sealed class ChatServiceTests
         Assert.Equal("French fries", Assert.Single(next.Items).ItemName);
     }
 
+    [Theory]
+    [InlineData("món nào trên 200k", null)]
+    [InlineData("món nào trên 60k", 65000)]
+    [InlineData("món nào dưới 60.000 đồng", 55000)]
+    [InlineData("món nào tối đa 55 nghìn", 55000)]
+    [InlineData("món nào trên 55k và dưới 65k", 60000)]
+    public async Task NaturalPriceQueriesUseCurrentMenuPrices(string question, int? expectedPrice)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Menu[0].Price = 55000;
+        context.Menu[1].Price = 60000;
+        context.Menu[2].Price = 65000;
+
+        var result = await context.Chat().Chat(context.Question(question), default);
+
+        if (expectedPrice is int price)
+        {
+            var item = Assert.Single(result.Items);
+            Assert.Equal((decimal)price, item.Price);
+            Assert.Contains(item.ItemName, result.Answer);
+        }
+        else
+        {
+            Assert.Empty(result.Items);
+            Assert.Contains("chưa tìm thấy món", result.Answer);
+        }
+
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Fact]
+    public async Task NaturalPriceQueryRejectsDishWhoseRefreshedPriceEqualsStrictMinimum()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Menu[0].Price = 70000;
+        context.Refresh = id =>
+        {
+            var item = context.Menu.Single(dish => dish.ItemId == id);
+            item.Price = 60000;
+            return item;
+        };
+
+        var result = await context.Chat().Chat(context.Question("Món nào trên 60k?"), default);
+
+        Assert.Empty(result.Items);
+        Assert.Contains("chưa tìm thấy món", result.Answer);
+    }
+
     [Fact]
     public async Task StrictVietnameseBudgetIsAppliedAfterCatalogRefreshAndCanBeCleared()
     {
@@ -410,7 +460,12 @@ public sealed class ChatServiceTests
         {
             Plan = new ChatPlanDTO { Intent = "recommendation", RecommendationKeys = ["m0", "m1", "m2"] }
         };
-        context.AfterModel = () => context.Menu.ForEach(item => item.Price = 80000);
+        context.Refresh = id =>
+        {
+            var item = context.Menu.Single(dish => dish.ItemId == id);
+            item.Price = 80000;
+            return item;
+        };
         var initial = await context.Chat().Chat(context.Question("Gợi ý món dưới 80.000 đồng"), default);
         Assert.Empty(initial.Items);
 

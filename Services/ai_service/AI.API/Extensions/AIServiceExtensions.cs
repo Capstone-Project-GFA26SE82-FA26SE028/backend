@@ -71,6 +71,7 @@ public static class AIServiceExtensions
         services.AddScoped<IGuestAccessClient, GuestAccessClient>();
         services.AddScoped<ICatalogMenuClient, CatalogMenuClient>();
         services.AddScoped<ICartClient, OrderingCartClient>();
+        services.AddScoped<IRestaurantChatClient, RestaurantChatClient>();
         services.AddScoped<IPopularMenuClient, OrderingPopularMenuClient>();
         services.AddSingleton<ModelCapacity>();
         services.AddHttpClient<GeminiModelClient>((provider, client) =>
@@ -105,6 +106,10 @@ public static class AIServiceExtensions
             options.Address = Address(configuration, "Restaurant");
         });
         services.AddGrpcClient<RestaurantAccessGrpc.RestaurantAccessGrpcClient>(options =>
+        {
+            options.Address = Address(configuration, "Restaurant");
+        });
+        services.AddGrpcClient<RestaurantGrpc.RestaurantGrpcClient>(options =>
         {
             options.Address = Address(configuration, "Restaurant");
         });

@@ -69,6 +69,9 @@ public sealed class OllamaModelClient(
                 * Nếu topOrdered cũng rỗng, trung thực nói số liệu bán chạy đang cập nhật và gợi ý cân bằng khai vị + món chính + đồ uống từ thực đơn.
 
               CHÍNH XÁC THỰC ĐƠN & PHONG CÁCH PHỤC VỤ:
+              - Dữ liệu RestaurantContext chứa giờ UTC, giờ địa phương theo múi giờ của nhà hàng, địa chỉ, hotline và lịch mở cửa theo giờ địa phương. IsOpen chỉ phản ánh lịch đã cấu hình. TodayOpeningWindowUtc là khung giờ mở cửa hôm nay quy đổi sang UTC nếu có.
+              - Dùng ngày giờ từ RestaurantContext, không dùng ký ức hoặc lịch sử chat để xác định hiện tại. Không suy đoán thời tiết hay mùa tại địa phương từ giờ UTC.
+              - Khi chỉ hỏi ngày, giờ, mùa hoặc thông tin nhà hàng, trả lời trực tiếp và để hai danh sách món rỗng. Nếu dữ liệu thiếu, nói rõ phần chưa xác nhận.
               - Dùng mealPeriod tự nhiên khi chào. Không lặp lại câu chào hoặc lời mời y hệt lượt trước.
               - TUYỆT ĐỐI KHÔNG viết mã nội bộ như "m0", "m1", "(m6)", "[m11]" trong nội dung "reply". Mã chỉ nằm trong mảng "recommendationKeys" và "informationKeys".
               - Khi khách muốn món ra nhanh, ưu tiên món có prepMinutes thấp nhất và nêu khoảng "~X phút". Tôn trọng đúng danh mục món (không gọi Phở/Bún/Cơm là khai vị). Tính tổng ngân sách chính xác theo priceVND.
@@ -422,6 +425,7 @@ public sealed class OllamaModelClient(
         {
             request.Message,
             request.DefaultLanguage,
+            request.RestaurantContext,
             History = request.History.Select(turn => new[] { turn.Role, turn.Content }).ToArray(),
             Context = new
             {
@@ -479,6 +483,7 @@ public sealed class OllamaModelClient(
             LatestMessage = request.Message,
             request.DefaultLanguage,
             request.MealPeriod,
+            request.RestaurantContext,
             request.Categories,
             Customer = new
             {

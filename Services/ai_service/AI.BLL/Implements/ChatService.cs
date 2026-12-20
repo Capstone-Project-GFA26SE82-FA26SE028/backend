@@ -15,7 +15,8 @@ public sealed class ChatService(
     IChatContextToken tokens,
     IOptions<AISettings> options,
     TimeProvider clock,
-    IPopularMenuClient? popularMenu = null) : IChatService
+    IPopularMenuClient? popularMenu = null,
+    IRestaurantChatClient? restaurantClient = null) : IChatService
 {
     public async Task<ChatResponseDTO> Chat(ChatRequestDTO request, CancellationToken ct)
     {
@@ -28,6 +29,15 @@ public sealed class ChatService(
         var detectedLanguage = ChatConversation.PreferredLanguage(request.Message);
         var language = detectedLanguage.Length > 0 ? detectedLanguage : state.Language;
         state = state with { Language = language };
+        var restaurantFact = RestaurantChat.Fact(question);
+        if (restaurantFact is not null && !ChatConversation.WantsSelection(question))
+        {
+            var context = await ReadRestaurantContext(guest, ct);
+            AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+            var factAnswer = RestaurantChat.Answer(restaurantFact, context, language, question.Contains("utc", StringComparison.Ordinal));
+            return Reply(factAnswer, [], false, state, guest);
+        }
+
         if (options.Value.NaturalReply)
         {
             return await ChatNaturalAsync(request, guest, state, language, detectedLanguage, question, ct);
@@ -75,6 +85,14 @@ public sealed class ChatService(
             return Reply(ChatText.MissingFoodFacts(language), [], false, state, guest);
         }
 
+        if (ChatConversation.HasPriceFilter(question) && (references.Count == 0 || ChatConversation.WantsSelection(question))
+            || (references.Count == 0 && (state.MinimumPrice.HasValue || state.MaximumPrice.HasValue)
+                && (ChatConversation.WantsSelection(question) || ChatConversation.AsksForAlternatives(question))
+                && !ChatConversation.WantsCheaper(question)))
+        {
+            return await ReplyWithPriceMatches(request, guest, source, state, references, question, ct);
+        }
+
         var referenced = references.Count == 1 ? source.Items.FirstOrDefault(item => item.ItemId == references[0]) : null;
         if (!ambiguous && !foodFacts && !state.HasAllergyConcern && !state.HasDietaryRestriction && referenced is not null
             && ChatPriceQuestion.TryGetLanguage(question, referenced.ItemName, out var directLanguage))
@@ -98,7 +116,10 @@ public sealed class ChatService(
 
         var candidates = await Candidates(request, guest, source.Items, state, references, ct);
         var keyed = AssistantRules.Keyed(candidates);
-        var modelRequest = ModelRequest(request, state, keyed, references);
+        var modelRequest = ModelRequest(request, state, keyed, references) with
+        {
+            RestaurantContext = await ReadRestaurantContext(guest, ct)
+        };
         var plan = await model.ChatAsync(modelRequest, ct);
         ValidatePlan(plan, keyed);
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
@@ -258,6 +279,14 @@ public sealed class ChatService(
             state = state with { ExcludedItems = excluded };
         }
 
+        if (ChatConversation.HasPriceFilter(question)
+            || ((references.Count == 0 || wantsAlternative) && (state.MinimumPrice.HasValue || state.MaximumPrice.HasValue)
+                && (ChatConversation.WantsSelection(question) || ChatConversation.AsksForAlternatives(question))
+                && !ChatConversation.WantsCheaper(question)))
+        {
+            return await ReplyWithPriceMatches(request, guest, source, state, wantsAlternative ? [] : references, question, ct);
+        }
+
         var activeReferences = wantsAlternative ? Array.Empty<Guid>() : references;
         if (wantsAlternative)
         {
@@ -282,7 +311,12 @@ public sealed class ChatService(
 
         var candidates = await NaturalCandidates(request, guest, source.Items, state, activeReferences, insights, wantsAlternative, ct);
         var keyed = AssistantRules.Keyed(candidates);
-        var modelRequest = NaturalModelRequest(request, state, keyed, activeReferences, source.Items, insights, wantsAlternative);
+        var restaurantContext = await ReadRestaurantContext(guest, ct);
+        var modelRequest = NaturalModelRequest(request, state, keyed, activeReferences, source.Items, insights, wantsAlternative) with
+        {
+            RestaurantContext = restaurantContext,
+            MealPeriod = restaurantContext.LocalNow is { } local ? ResolveMealPeriod(local) : null
+        };
         var plan = await model.ChatAsync(modelRequest, ct);
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
 
@@ -316,6 +350,43 @@ public sealed class ChatService(
             ? BuildNaturalVietnameseReply(selected, wantsAlternative, limited)
             : cleanedReply;
 
+        return Reply(answer, selected, limited, state, guest);
+    }
+
+    private async Task<ChatResponseDTO> ReplyWithPriceMatches(
+        ChatRequestDTO request,
+        VerifiedGuest guest,
+        MenuPageDTO source,
+        ChatContextDTO state,
+        IReadOnlyList<Guid> references,
+        string question,
+        CancellationToken ct)
+    {
+        var limited = source.TotalCount > source.Items.Count;
+        if (ChatConversation.AsksFoodFacts(question) || state.HasAllergyConcern || state.HasDietaryRestriction)
+        {
+            return Reply(ChatText.MissingFoodFacts(state.Language), [], limited, state, guest);
+        }
+
+        if (state.MinimumPrice is null && state.MaximumPrice is null)
+        {
+            return Reply(ChatText.Pick(state.Language, "Please enter a valid price in VND.",
+                "Bạn vui lòng nhập mức giá hợp lệ bằng đồng nhé."), [], limited, state, guest);
+        }
+
+        var eligible = source.Items.Where(item => AssistantRules.CanRecommend(item)
+            && !ChatConversation.IsExcluded(item, state) && ChatConversation.MatchesPreference(item, state)
+            && ChatConversation.WithinBudget(item, state, null)
+            && (references.Count == 0 || references.Contains(item.ItemId))).ToArray();
+        var ids = menu.Candidates(eligible, request.Message).Concat(eligible)
+            .Select(item => item.ItemId).Distinct().ToArray();
+
+        AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+        var selected = await ReadSelected(request, guest, ids, state, true, null, ct);
+        var answer = selected.Count > 0
+            ? Answer(selected, state.Language, state, true, false, limited)
+            : ChatText.Pick(state.Language, "I couldn't find any available dishes matching that price in the menu I checked.",
+                "Mình chưa tìm thấy món đang phục vụ phù hợp với mức giá này trong thực đơn đã kiểm tra.");
         return Reply(answer, selected, limited, state, guest);
     }
 
@@ -562,7 +633,6 @@ public sealed class ChatService(
             Preference = state.Preference,
             DefaultLanguage = "vi",
             MaximumPrice = state.MaximumPrice,
-            MealPeriod = ResolveMealPeriod(clock.GetUtcNow()),
             TopOrderedSummary = topOrderedSummary,
             Categories = categories,
             IsCustomerLoggedIn = insights.IsCustomerAuthenticated,
@@ -571,10 +641,15 @@ public sealed class ChatService(
         };
     }
 
-    private static string ResolveMealPeriod(DateTimeOffset utcNow)
+    private async Task<RestaurantChatContextDTO> ReadRestaurantContext(VerifiedGuest guest, CancellationToken ct)
     {
-        var localHour = utcNow.ToOffset(TimeSpan.FromHours(7)).Hour;
-        return localHour switch
+        var profile = restaurantClient is null ? null : await restaurantClient.ReadAsync(guest.RestaurantId, ct);
+        return RestaurantChat.Create(clock.GetUtcNow(), profile);
+    }
+
+    private static string ResolveMealPeriod(DateTimeOffset local)
+    {
+        return local.Hour switch
         {
             >= 5 and < 11 => "buổi sáng",
             >= 11 and < 14 => "buổi trưa",
