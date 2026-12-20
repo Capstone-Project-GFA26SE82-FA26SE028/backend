@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Ordering.BLL.Interfaces;
 using Ordering.Common.DTOs;
 using Ordering.DAL.Models;
+using Shared.Common.Messaging;
 using Shared.Persistence.RestaurantIsolation;
 
 namespace Ordering.API.Workers;
@@ -10,7 +11,8 @@ namespace Ordering.API.Workers;
 public sealed class TakeawayReconciliationWorker(
     IServiceScopeFactory scopes,
     IConfiguration configuration,
-    ILogger<TakeawayReconciliationWorker> logger) : BackgroundService
+    ILogger<TakeawayReconciliationWorker> logger,
+    IMessageBrokerPublisher? messageBroker = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -103,6 +105,29 @@ public sealed class TakeawayReconciliationWorker(
 
     private async Task PublishRealtimeAsync(IReadOnlyList<TakeawayRealtimeUpdateDTO> updates, CancellationToken ct)
     {
+        if (messageBroker is { IsEnabled: true })
+        {
+            var payload = updates.Select(item => new TakeawayRealtimeMessage
+            {
+                OrderId = item.OrderId,
+                RestaurantId = item.RestaurantId,
+                CustomerUserId = item.CustomerUserId,
+                Action = item.Action,
+                OrderStatus = item.OrderStatus,
+                PaymentStatus = item.PaymentStatus,
+                DeliveryStatus = item.DeliveryStatus
+            }).ToList();
+
+            var published = await messageBroker.TryPublishAsync(
+                RabbitMqRoutingKeys.RealtimeTakeaway,
+                payload,
+                ct: ct);
+            if (published)
+            {
+                return;
+            }
+        }
+
         var key = configuration["Notifications:ServiceKey"];
         var gateway = configuration["Notifications:GatewayUrl"]?.TrimEnd('/');
         if (string.IsNullOrEmpty(key)

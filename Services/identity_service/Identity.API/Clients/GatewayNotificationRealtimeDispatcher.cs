@@ -1,18 +1,44 @@
 using System.Net.Http.Json;
 using Identity.BLL.Interfaces;
+using Shared.Common.Messaging;
 
 namespace Identity.API.Clients;
 
 public sealed class GatewayNotificationRealtimeDispatcher(
     HttpClient httpClient,
     IConfiguration configuration,
-    ILogger<GatewayNotificationRealtimeDispatcher> logger) : INotificationRealtimeDispatcher
+    ILogger<GatewayNotificationRealtimeDispatcher> logger,
+    IMessageBrokerPublisher? messageBroker = null) : INotificationRealtimeDispatcher
 {
     public async Task DispatchAsync(NotificationRealtimeDispatch notification, CancellationToken ct)
     {
         if (notification.RecipientUserIds.Count == 0)
         {
             return;
+        }
+
+        if (messageBroker is { IsEnabled: true })
+        {
+            var published = await messageBroker.TryPublishAsync(
+                RabbitMqRoutingKeys.RealtimeNotification,
+                new NotificationDispatchMessage
+                {
+                    NotificationId = notification.NotificationId,
+                    RestaurantId = notification.RestaurantId,
+                    Type = notification.Type,
+                    Title = notification.Title,
+                    Message = notification.Message,
+                    EntityType = notification.EntityType,
+                    EntityId = notification.EntityId,
+                    CreatedAt = notification.CreatedAt,
+                    RecipientUserIds = notification.RecipientUserIds.ToList()
+                },
+                notification.NotificationId,
+                ct);
+            if (published)
+            {
+                return;
+            }
         }
 
         var gatewayUrl = configuration["Notifications:GatewayUrl"]?.TrimEnd('/');

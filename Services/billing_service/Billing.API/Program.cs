@@ -21,6 +21,7 @@ builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationGrpc.
 {
     options.Address = new Uri(builder.Configuration["GrpcServices:Identity"] ?? "http://localhost:5001");
 });
+Shared.Common.Messaging.RabbitMqServiceCollectionExtensions.AddRabbitMqMessaging(builder.Services, builder.Configuration);
 builder.Services.AddHostedService<RestaurantIsolation.NotificationOutboxWorker<Billing.DAL.Models.BillingDbContext>>();
 
 builder.Services.AddHostedService<RestaurantIsolation.CashierRealtimeOutboxWorker<Billing.DAL.Models.BillingDbContext>>();

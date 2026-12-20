@@ -2,19 +2,40 @@ using System.Net.Http.Json;
 using Billing.BLL.Interfaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Shared.Common.Messaging;
 
 namespace Billing.API.Clients;
 
 public sealed class GatewayLoyaltyRealtimeDispatcher(
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
-    ILogger<GatewayLoyaltyRealtimeDispatcher> logger) : ILoyaltyRealtimeDispatcher
+    ILogger<GatewayLoyaltyRealtimeDispatcher> logger,
+    IMessageBrokerPublisher? messageBroker = null) : ILoyaltyRealtimeDispatcher
 {
     public async Task DispatchPointsSettledAsync(Guid restaurantId, Guid customerId, Guid billId, CancellationToken ct)
     {
         if (restaurantId == Guid.Empty || billId == Guid.Empty)
         {
             return;
+        }
+
+        if (messageBroker is { IsEnabled: true })
+        {
+            var published = await messageBroker.TryPublishAsync(
+                RabbitMqRoutingKeys.RealtimeLoyalty,
+                new LoyaltyRealtimeMessage
+                {
+                    RestaurantId = restaurantId,
+                    CustomerId = customerId,
+                    BillId = billId,
+                    Action = "points_settled"
+                },
+                billId,
+                ct);
+            if (published)
+            {
+                return;
+            }
         }
 
         var key = configuration["Notifications:ServiceKey"];

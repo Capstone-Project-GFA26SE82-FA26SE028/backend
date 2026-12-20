@@ -116,6 +116,7 @@ builder.Services.AddGrpcClient<Backend.Contracts.Notifications.NotificationGrpc.
     options.Address = new Uri(builder.Configuration["GrpcServices:Identity"]
         ?? throw new InvalidOperationException("Vui lòng cấu hình GrpcServices:Identity."));
 });
+Shared.Common.Messaging.RabbitMqServiceCollectionExtensions.AddRabbitMqMessaging(builder.Services, builder.Configuration);
 builder.Services.AddHostedService<RestaurantIsolation.NotificationOutboxWorker<RestaurantDbContext>>();
 builder.Services.AddHostedService<RestaurantIsolation.CashierRealtimeOutboxWorker<RestaurantDbContext>>();
 builder.Services.AddHttpClient("CashierRealtime", client =>
