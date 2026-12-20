@@ -276,5 +276,211 @@
       "PaymentCollectionAttempt": 0,
       "JointBill": 0
     }
-  }
+  },
+  "extraRestaurants": [
+    {
+      "restaurantId": "21000000-0000-0000-0000-000000000001",
+      "restaurantName": "Bếp Phố Huế",
+      "address": "Số 42 Bạch Đằng, Quận Hải Châu, Đà Nẵng",
+      "liveSessionId": "21020005-0000-0000-0000-000000002329",
+      "liveTable": "H02",
+      "liveCode": "567",
+      "accounts": [
+        {
+          "email": "admin@bep-hue.test",
+          "userName": "hue_admin",
+          "role": "admin"
+        },
+        {
+          "email": "manager@bep-hue.test",
+          "userName": "hue_manager",
+          "role": "manager"
+        },
+        {
+          "email": "waiter1@bep-hue.test",
+          "userName": "hue_waiter1",
+          "role": "waiter"
+        },
+        {
+          "email": "waiter2@bep-hue.test",
+          "userName": "hue_waiter2",
+          "role": "waiter"
+        },
+        {
+          "email": "cashier1@bep-hue.test",
+          "userName": "hue_cashier1",
+          "role": "cashier"
+        },
+        {
+          "email": "kitchen_hot@bep-hue.test",
+          "userName": "hue_kitchen_hot",
+          "role": "kitchen"
+        },
+        {
+          "email": "kitchen_cold@bep-hue.test",
+          "userName": "hue_kitchen_cold",
+          "role": "kitchen"
+        },
+        {
+          "email": "kitchen_bar@bep-hue.test",
+          "userName": "hue_kitchen_bar",
+          "role": "kitchen"
+        },
+        {
+          "email": "inventory@bep-hue.test",
+          "userName": "hue_inventory",
+          "role": "inventory"
+        }
+      ],
+      "tables": [
+        {
+          "tableId": "21020002-0000-0000-0000-000000000001",
+          "tableCode": "H01",
+          "token": "2D1F1DEF2B35EFC40078B3222DD4A0B82F8B1A49270D4F24D8917905147F0EA0"
+        },
+        {
+          "tableId": "21020002-0000-0000-0000-000000000002",
+          "tableCode": "H02",
+          "token": "CA18D7C0F055195AF3E4193A50DE24291AD0E6C9CF4A7B89DD78F138B537EDB3"
+        },
+        {
+          "tableId": "21020002-0000-0000-0000-000000000003",
+          "tableCode": "H03",
+          "token": "4008DDBB674AE5EAC2443CE42DB3A3B6ECA4D4EE0C12DA38AC44EE10789081BD"
+        },
+        {
+          "tableId": "21020002-0000-0000-0000-000000000004",
+          "tableCode": "H04",
+          "token": "0A1B6EAE9F6BD096D7D81B8AB54FDB2F33A672297A3C9F6725A88FF0CFAA2790"
+        },
+        {
+          "tableId": "21020002-0000-0000-0000-000000000005",
+          "tableCode": "SH01",
+          "token": "BCD7AF5BD857A5C9F5B0DE4E9E7359EF0689A6304ACC316B889D51B76C2A27E9"
+        },
+        {
+          "tableId": "21020002-0000-0000-0000-000000000006",
+          "tableCode": "SH02",
+          "token": "0F26AD37CCECCB97151ED098216914109D755F33DDC6C0831839561666621872"
+        },
+        {
+          "tableId": "21020002-0000-0000-0000-000000000007",
+          "tableCode": "BC01",
+          "token": "E0B82F28A5802DC36DE67B754D0FE50029E9ED0DE0BEF3DC274F2FE6BDBFF378"
+        },
+        {
+          "tableId": "21020002-0000-0000-0000-000000000008",
+          "tableCode": "BC02",
+          "token": "84EAC727CC90F850C5CF43630AC88AE594809767A7DFF9D52992944A85F9BF7D"
+        }
+      ],
+      "vouchers": [
+        "BEPHUE2026",
+        "HUEVIP",
+        "CODOTRIAN"
+      ]
+    },
+    {
+      "restaurantId": "22000000-0000-0000-0000-000000000001",
+      "restaurantName": "Hải Sản Biển Đông",
+      "address": "Số 88 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh",
+      "liveSessionId": "22020005-0000-0000-0000-000000002329",
+      "liveTable": "B02",
+      "liveCode": "678",
+      "accounts": [
+        {
+          "email": "admin@bien-dong.test",
+          "userName": "bd_admin",
+          "role": "admin"
+        },
+        {
+          "email": "manager@bien-dong.test",
+          "userName": "bd_manager",
+          "role": "manager"
+        },
+        {
+          "email": "waiter1@bien-dong.test",
+          "userName": "bd_waiter1",
+          "role": "waiter"
+        },
+        {
+          "email": "waiter2@bien-dong.test",
+          "userName": "bd_waiter2",
+          "role": "waiter"
+        },
+        {
+          "email": "cashier1@bien-dong.test",
+          "userName": "bd_cashier1",
+          "role": "cashier"
+        },
+        {
+          "email": "kitchen_hot@bien-dong.test",
+          "userName": "bd_kitchen_hot",
+          "role": "kitchen"
+        },
+        {
+          "email": "kitchen_cold@bien-dong.test",
+          "userName": "bd_kitchen_cold",
+          "role": "kitchen"
+        },
+        {
+          "email": "kitchen_bar@bien-dong.test",
+          "userName": "bd_kitchen_bar",
+          "role": "kitchen"
+        },
+        {
+          "email": "inventory@bien-dong.test",
+          "userName": "bd_inventory",
+          "role": "inventory"
+        }
+      ],
+      "tables": [
+        {
+          "tableId": "22020002-0000-0000-0000-000000000001",
+          "tableCode": "B01",
+          "token": "F105F7AB8D5C71E125113476CF14CD7A6857789DF754AD308F79E06965634152"
+        },
+        {
+          "tableId": "22020002-0000-0000-0000-000000000002",
+          "tableCode": "B02",
+          "token": "1DDACDC8A3C038C775E88868232133649EE6F1486E3C9C2B0CF49D77CE31F913"
+        },
+        {
+          "tableId": "22020002-0000-0000-0000-000000000003",
+          "tableCode": "B03",
+          "token": "F5C4E40A8CFC7D4F008DDB5ED267CD021D661C091A535ECD23852560F1051BCF"
+        },
+        {
+          "tableId": "22020002-0000-0000-0000-000000000004",
+          "tableCode": "B04",
+          "token": "5A22384277D2EAEDC69B431925917BC3A335EB8918439376227CD9D698AD7725"
+        },
+        {
+          "tableId": "22020002-0000-0000-0000-000000000005",
+          "tableCode": "RT01",
+          "token": "6967F95DF1F757BCFA99B57B5F646A07FBA97BAD22A4B9ABEA17F20A9601F234"
+        },
+        {
+          "tableId": "22020002-0000-0000-0000-000000000006",
+          "tableCode": "RT02",
+          "token": "6B78A96AA72B18D2739714E7EE0A09A13B925F9B3A9DABB96AF8433D1C1CB657"
+        },
+        {
+          "tableId": "22020002-0000-0000-0000-000000000007",
+          "tableCode": "GV01",
+          "token": "B3C94955C03D62E8B958DFD78B5CE6A63A7058D9007E2C7297245A36EB22B673"
+        },
+        {
+          "tableId": "22020002-0000-0000-0000-000000000008",
+          "tableCode": "GV02",
+          "token": "FA79E0EDF69E65F8018813FDA83DFE6B9665410CFAE1B8CBA56E3F10658118B9"
+        }
+      ],
+      "vouchers": [
+        "BIENDONG2026",
+        "SEAFOODVIP",
+        "SUMMERBEACH"
+      ]
+    }
+  ]
 }

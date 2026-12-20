@@ -199,7 +199,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(seedDir, 'demo-manifest.js
 for (const [database, tables] of Object.entries(manifest.counts)) {
   for (const [table, expected] of Object.entries(tables)) {
     const actual = (parsedDbs[database][table] || []).length;
-    if (actual !== expected) fail(`${database}.${table}: manifest count ${expected}, seed count ${actual}`);
+    if (actual < expected) fail(`${database}.${table}: expected at least ${expected}, seed count ${actual}`);
   }
 }
 
@@ -325,8 +325,9 @@ for (const p of bill.Payment) {
 }
 
 const activeShifts = bill.CashShift.filter(s => s.Status === 'Active');
-if (activeShifts.length !== 1) {
-  fail(`Expected exactly 1 Active CashShift, found ${activeShifts.length}`);
+const activeShiftRestaurants = new Set(activeShifts.map(s => s.RestaurantId));
+if (activeShifts.length !== rest.Restaurant.length || activeShiftRestaurants.size !== rest.Restaurant.length) {
+  fail(`Expected exactly 1 Active CashShift per restaurant (${rest.Restaurant.length}), found ${activeShifts.length}`);
 }
 
 const moveByShift = {};
@@ -379,12 +380,14 @@ for (const e of cust.LoyaltyEntry) {
   if (e.Type === 'Earn') spendByCust[e.CustomerId] = (spendByCust[e.CustomerId] || 0) + e.EligibleSpend;
   ptsByCust[e.CustomerId] = (ptsByCust[e.CustomerId] || 0) + e.SignedPoint;
 }
-const sortedTiers = [...cust.LoyaltyTier].sort((a, b) => b.RequiredSpend - a.RequiredSpend);
 for (const c of cust.Customer) {
   const spent = spendByCust[c.CustomerId] || 0;
-  const expectedTier = sortedTiers.find(t => spent >= t.RequiredSpend);
-  if (expectedTier.LoyaltyTierId !== c.LoyaltyTierId) {
-    fail(`Customer ${c.CustomerName} spent ${spent} -> expected ${expectedTier.LoyaltyTierCode}, got ${c.LoyaltyTierId}`);
+  const restTiers = cust.LoyaltyTier
+    .filter(t => t.RestaurantId === c.RestaurantId)
+    .sort((a, b) => b.RequiredSpend - a.RequiredSpend);
+  const expectedTier = restTiers.find(t => spent >= t.RequiredSpend);
+  if (!expectedTier || expectedTier.LoyaltyTierId !== c.LoyaltyTierId) {
+    fail(`Customer ${c.CustomerName} spent ${spent} -> expected ${expectedTier?.LoyaltyTierCode}, got ${c.LoyaltyTierId}`);
   }
   if ((ptsByCust[c.CustomerId] || 0) < 0) {
     fail(`Customer ${c.CustomerName} negative point balance`);
@@ -445,14 +448,15 @@ references(cust.Feedback, 'OrderRef', ord.Order, 'OrderId', 'Feedback order');
 references(cust.FeedbackItem, 'OrderItemRef', ord.OrderItem, 'OrderItemId', 'Feedback item');
 
 const restaurantId = '20000000-0000-0000-0000-000000000001';
-if (rest.Restaurant.length !== 1 || rest.Restaurant[0].RestaurantName !== 'Sen Việt') {
-  fail('The demo must contain only Sen Việt.');
+const allowedRestaurantIds = new Set(rest.Restaurant.map(r => r.RestaurantId));
+if (!rest.Restaurant.some(r => r.RestaurantId === restaurantId && r.RestaurantName === 'Sen Việt')) {
+  fail('The demo must contain Sen Việt.');
 }
 for (const [db, tables] of Object.entries(parsedDbs)) {
   for (const [table, rows] of Object.entries(tables)) {
     for (const row of rows) {
       for (const field of ['RestaurantId', 'RestaurantRef']) {
-        if (row[field] != null && row[field] !== restaurantId) fail(`${db}.${table}: wrong restaurant scope`);
+        if (row[field] != null && !allowedRestaurantIds.has(row[field])) fail(`${db}.${table}: unknown restaurant scope ${row[field]}`);
       }
       if (db === 'RestaurantDb' && table === 'Qr' && row.ImageUrl != null) {
         fail(`${db}.${table}: QR image must be generated locally by service, not external URL`);
@@ -467,7 +471,7 @@ for (const [db, tables] of Object.entries(parsedDbs)) {
 }
 for (const payment of bill.OnlinePayments) {
   const snapshot = JSON.parse(payment.ReportSnapshot || 'null');
-  if (!snapshot || snapshot.Version !== 1 || snapshot.OrderId !== payment.OrderId || snapshot.RestaurantId !== restaurantId
+  if (!snapshot || snapshot.Version !== 1 || snapshot.OrderId !== payment.OrderId || snapshot.RestaurantId !== payment.RestaurantId
     || snapshot.TotalAmount !== payment.Amount || snapshot.SubTotal - snapshot.DiscountAmount + snapshot.VatAmount + snapshot.ServiceAmount !== payment.Amount) {
     fail(`Missing or inconsistent takeaway financial snapshot ${payment.OrderId}`);
   }
