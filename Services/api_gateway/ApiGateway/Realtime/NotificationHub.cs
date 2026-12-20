@@ -14,6 +14,8 @@ public sealed class NotificationHub(
 
     public const string PlatformAdminGroup = "platform-admin";
 
+    public const string RestaurantAdminGroup = "restaurant-admin";
+
     public static string RestaurantMenuGroup(Guid restaurantId)
     {
         return $"restaurant-menu:{restaurantId:N}";
@@ -52,6 +54,10 @@ public sealed class NotificationHub(
         if (string.Equals(user.RoleId, "platform_admin", StringComparison.OrdinalIgnoreCase))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, PlatformAdminGroup, Context.ConnectionAborted);
+        }
+        else if (string.Equals(user.RoleId, "admin", StringComparison.OrdinalIgnoreCase))
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, RestaurantAdminGroup, Context.ConnectionAborted);
         }
 
         await base.OnConnectedAsync();

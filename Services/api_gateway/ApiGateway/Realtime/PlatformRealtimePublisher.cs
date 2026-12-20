@@ -13,6 +13,13 @@ public sealed class PlatformRealtimePublisher(
             await hubContext.Clients
                 .Group(NotificationHub.PlatformAdminGroup)
                 .SendAsync("PlatformUpdated", payload, ct);
+
+            if (string.Equals(payload.Scope, "roles", StringComparison.OrdinalIgnoreCase))
+            {
+                await hubContext.Clients
+                    .Group(NotificationHub.RestaurantAdminGroup)
+                    .SendAsync("RolesUpdated", payload, ct);
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

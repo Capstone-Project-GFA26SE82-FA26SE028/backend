@@ -45,4 +45,27 @@ public sealed class NotificationRealtimePublisher(
                 payload.NotificationId);
         }
     }
+
+    public async Task PublishUserEventAsync(Guid userId, string eventName, object payload, CancellationToken ct)
+    {
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(eventName))
+        {
+            return;
+        }
+
+        try
+        {
+            await hubContext.Clients
+                .Group(NotificationHub.UserGroup(userId))
+                .SendAsync(eventName, payload, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                ex,
+                "Failed to publish realtime event {EventName} to user {UserId}.",
+                eventName,
+                userId);
+        }
+    }
 }
