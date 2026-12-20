@@ -69,13 +69,16 @@ public sealed class RestaurantGrpcService(IRestaurantService service) : Restaura
     public override async Task<RestaurantLocationReply> GetLocation(IdRequest request, ServerCallContext context)
     {
         var restaurant = await service.GetLocation(ManagementMapping.Id(request.Id), context.CancellationToken);
+        var info = ManagementMapping.ToWire(restaurant);
         var reply = new RestaurantLocationReply
         {
             RestaurantId = restaurant.RestaurantId.ToString(),
             RestaurantName = restaurant.RestaurantName ?? "",
             Address = restaurant.Address ?? "",
-            Hotline = restaurant.Hotline ?? ""
+            Hotline = restaurant.Hotline ?? "",
+            TimeZone = info.TimeZone
         };
+        reply.OpeningHours.AddRange(info.OpeningHours);
         if (restaurant.Latitude.HasValue)
         {
             reply.Latitude = restaurant.Latitude.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);

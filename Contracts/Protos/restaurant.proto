@@ -149,6 +149,8 @@ message RestaurantLocationReply {
   string hotline = 4;
   optional string latitude = 5;
   optional string longitude = 6;
+  string time_zone = 7;
+  repeated OpeningHourInfo opening_hours = 8;
 }
 message RestaurantPage { repeated RestaurantInfo items = 1; int32 total_count = 2; int32 page = 3; int32 page_size = 4; }
 service RestaurantGrpc {

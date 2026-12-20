@@ -6,6 +6,8 @@ public sealed record ChatContextDTO
     public IReadOnlyList<Guid> ExcludedItems { get; init; } = [];
     public IReadOnlyList<string> ExcludedTerms { get; init; } = [];
     public bool RequiresLightMeal { get; init; }
+    public decimal? MinimumPrice { get; init; }
+    public bool StrictMinimumPrice { get; init; }
     public decimal? MaximumPrice { get; init; }
     public bool StrictPriceLimit { get; init; }
     public string Preference { get; init; } = "none";

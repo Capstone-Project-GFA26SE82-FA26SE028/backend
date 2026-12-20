@@ -60,10 +60,12 @@ public sealed class AssistantTestContext : IGuestAccessClient, ICatalogMenuClien
         Cart = new CartContextDTO(Guid.NewGuid(), Guest.TableSessionId, RestaurantId, DateTimeOffset.UtcNow.AddHours(1), "v1", [new CartLineDTO(Menu[0].ItemId, 1)]);
     }
 
-    public ChatService Chat(IAssistantModelClient? model = null)
+    public ChatService Chat(IAssistantModelClient? model = null, TimeProvider? clock = null,
+        IRestaurantChatClient? restaurantClient = null)
     {
         var options = Options.Create(Settings);
-        return new ChatService(this, new MenuContextReader(this, options), model ?? this, tokens, options, TimeProvider.System);
+        return new ChatService(this, new MenuContextReader(this, options), model ?? this, tokens, options,
+            clock ?? TimeProvider.System, restaurantClient: restaurantClient);
     }
 
     public RecommendationService Recommendations(IAssistantModelClient? model = null)

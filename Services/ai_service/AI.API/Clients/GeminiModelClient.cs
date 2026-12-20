@@ -80,6 +80,7 @@ public sealed class GeminiModelClient(
                 request.ExcludedTerms,
                 request.RequiresLightMeal,
                 request.Preference,
+                request.RestaurantContext,
                 request.MaximumPrice
             },
             Menu = request.Menu.Select(item => new object?[]

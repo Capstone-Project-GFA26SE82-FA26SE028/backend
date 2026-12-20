@@ -26,6 +26,7 @@ public sealed record ChatModelRequestDTO(string Message, IReadOnlyList<Conversat
     public string Preference { get; init; } = "none";
     public string DefaultLanguage { get; init; } = "vi";
     public decimal? MaximumPrice { get; init; }
+    public RestaurantChatContextDTO? RestaurantContext { get; init; }
     public string? MealPeriod { get; init; }
     public IReadOnlyList<string> TopOrderedSummary { get; init; } = [];
     public IReadOnlyList<string> Categories { get; init; } = [];

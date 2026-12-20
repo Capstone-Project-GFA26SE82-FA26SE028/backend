@@ -22,7 +22,7 @@ internal static class ChatConversation
     private static readonly Regex PresentedLine = Pattern(@"^.+:\s*(?:[0-9]|price not available|chua co gia)");
     private static readonly Regex Restore = Pattern($@"\b(?:{RestoreVietnamese}|{RestoreEnglish})\b");
     private static readonly Regex ClearBudget = Pattern(@"\b(?:khong (?:gioi han|can gioi han) gia|bo gioi han (?:gia|ngan sach)|ngan sach khong gioi han|no (?:price limit|budget limit)|any price|remove the budget)\b");
-    private static readonly Regex Budget = Pattern(@"\b(?<op>duoi|toi da|khong qua|khong vuot qua|tam|khoang|ngan sach(?: la)?|under|below|less than|up to|at most|budget(?: of| is)?|around|about)\s*(?<amount>[0-9]+(?:[.,][0-9]{3})*)(?:\s*(?<scale>k|nghin|ngan|thousand))?\b");
+    private static readonly Regex Budget = Pattern(@"\b(?<op>it nhat|toi thieu|khong duoi|khong tren|tren|cao hon|lon hon|hon|duoi|thap hon|nho hon|toi da|khong qua|khong vuot qua|tam|khoang|ngan sach(?: la)?|at least|no less than|no more than|more than|greater than|above|over|under|below|less than|up to|at most|budget(?: of| is)?|around|about)\s*(?<amount>[0-9]+(?:[.,][0-9]{3})*)(?:\s*(?<scale>k|nghin|ngan|thousand))?\b");
     private static readonly Regex FoodFacts = Pattern(@"\b(?:allerg\w*|vegan|vegetarian|halal|kosher|gluten|spicy|spice|ingredient\w*|nut.free|dairy.free|di ung|an chay|thuan chay|(?:it|khong|do|mon|co) cay|cay khong|mon chay|thanh phan|nguyen lieu|co (?:chua |dung )?(?:dau phong|lac|hai san|sua|trung)|moi sung|sung moi|noi me day|noi man|noi ban|kho tho|khong an duoc|cannot eat|can.t eat|throat (?:closes|swells)|lips? swell|break out|food reaction)\b");
     private static readonly Regex Allergy = Pattern(@"\b(?:allerg\w*|di ung|moi sung|sung moi|noi me day|noi man|noi ban|kho tho|throat (?:closes|swells)|lips? swell|break out|food reaction)\b");
     private static readonly Regex DietaryRestriction = Pattern(@"\b(?:khong (?:an|dung) duoc|khong an cay|minh an chay|toi an chay|chi an chay|it cay|i (?:am|m) (?:vegan|vegetarian)|i can.t eat|i cannot eat|no spicy food|not (?:too )?spicy|avoid (?:spice|gluten|dairy))\b");
@@ -172,10 +172,21 @@ internal static class ChatConversation
         };
     }
 
+    public static bool HasPriceFilter(string question)
+    {
+        return Budget.IsMatch(question);
+    }
+
     public static bool WithinBudget(MenuItemDTO item, ChatContextDTO context, decimal? cheaperThan)
     {
         if (context.MaximumPrice is decimal limit && (item.Price is not decimal amount
             || amount > limit || (context.StrictPriceLimit && amount == limit)))
+        {
+            return false;
+        }
+
+        if (context.MinimumPrice is decimal minimum && (item.Price is not decimal minimumCandidate
+            || minimumCandidate < minimum || (context.StrictMinimumPrice && minimumCandidate == minimum)))
         {
             return false;
         }
@@ -397,23 +408,41 @@ internal static class ChatConversation
                 .Distinct().TakeLast(MaximumExclusions).ToArray();
         }
 
+        var minimum = state.MinimumPrice;
         var maximum = state.MaximumPrice;
-        var strict = state.StrictPriceLimit;
-        var budget = Budget.Matches(question).Cast<Match>().LastOrDefault();
-        if (budget is not null && decimal.TryParse(budget.Groups["amount"].Value.Replace(".", "").Replace(",", ""),
-            NumberStyles.None, CultureInfo.InvariantCulture, out var amount))
+        var strictMinimum = state.StrictMinimumPrice;
+        var strictMaximum = state.StrictPriceLimit;
+        var budgets = Budget.Matches(question);
+        if (budgets.Count > 0 || ClearBudget.IsMatch(question))
         {
+            minimum = null;
+            maximum = null;
+            strictMinimum = false;
+            strictMaximum = false;
+        }
+
+        foreach (Match budget in budgets)
+        {
+            var digits = budget.Groups["amount"].Value.Replace(".", "").Replace(",", "");
             var scale = budget.Groups["scale"].Success ? 1000 : 1;
-            if (amount <= decimal.MaxValue / scale)
+            if (!decimal.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var amount)
+                || amount > decimal.MaxValue / scale)
+            {
+                continue;
+            }
+
+            var op = budget.Groups["op"].Value;
+            if (op is "tren" or "cao hon" or "lon hon" or "hon" or "more than" or "greater than" or "above" or "over"
+                or "it nhat" or "toi thieu" or "khong duoi" or "at least" or "no less than")
+            {
+                minimum = amount * scale;
+                strictMinimum = op is "tren" or "cao hon" or "lon hon" or "hon" or "more than" or "greater than" or "above" or "over";
+            }
+            else
             {
                 maximum = amount * scale;
-                strict = budget.Groups["op"].Value is "duoi" or "under" or "below" or "less than";
+                strictMaximum = op is "duoi" or "thap hon" or "nho hon" or "under" or "below" or "less than";
             }
-        }
-        else if (ClearBudget.IsMatch(question))
-        {
-            maximum = null;
-            strict = false;
         }
 
         var preference = RequestedPreference(question) ?? state.Preference;
@@ -437,8 +466,10 @@ internal static class ChatConversation
             ExcludedTerms = excludedTerms,
             RequiresLightMeal = lightMeal,
             ExcludedItems = excluded,
+            MinimumPrice = minimum,
+            StrictMinimumPrice = strictMinimum,
             MaximumPrice = maximum,
-            StrictPriceLimit = strict,
+            StrictPriceLimit = strictMaximum,
             Preference = preference,
             HasDietaryRestriction = !ClearDiet.IsMatch(question) && (state.HasDietaryRestriction || DietaryRestriction.IsMatch(question)),
             HasAllergyConcern = state.HasAllergyConcern || Allergy.IsMatch(question)
