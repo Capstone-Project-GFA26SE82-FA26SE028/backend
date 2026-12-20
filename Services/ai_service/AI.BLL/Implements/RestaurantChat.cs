@@ -8,7 +8,7 @@ internal static class RestaurantChat
 {
     private static readonly Regex ClockQuestion = Pattern(@"\b(?:hom nay (?:la )?(?:ngay (?:may|bao nhieu|gi)|thu may)|(?:bay gio|hien tai)(?: la)? (?:may gio|ngay may)|gio (?:utc|hien tai)|what(?: is|'s) (?:the (?:date|time)|today's date)|what (?:day is (?:it|today)|time is it))\b");
     private static readonly Regex SeasonQuestion = Pattern(@"\b(?:mua (?:gi|j|nao)(?: vay)?|what season is it)\b");
-    private static readonly Regex HoursQuestion = Pattern(@"\b(?:gio (?:mo cua|dong cua|hoat dong)|lich mo cua|(?:mo cua|dong cua) (?:luc )?may gio|opening hours|business hours|what time (?:do you|does (?:the )?restaurant) (?:open|close))\b");
+    private static readonly Regex HoursQuestion = Pattern(@"\b(?:gio (?:mo cua|dong cua|hoat dong)|lich mo cua|(?:mo cua|dong cua) (?:luc )?may gio|may gio (?:(?:quan|nha hang) )?(?:mo cua|dong cua)|opening hours|business hours|what time (?:do you|does (?:the )?restaurant) (?:open|close))\b");
     private static readonly Regex OpenQuestion = Pattern(@"\b(?:(?:quan|nha hang)(?: (?:minh|nay))? (?:dang |con )?(?:mo cua|phuc vu)(?: chua| khong)|(?:dang|con) mo cua (?:khong|chua)|(?:mo|dong) cua chua|(?:is (?:it|the restaurant)|are you) (?:still )?open)\b");
     private static readonly Regex TravelQuestion = Pattern(@"\b(?:bao nhieu (?:km|ki lo met|kilometers?)|(?:cach|xa) bao xa|(?:di|chay xe) (?:tu .+ )?den .+ mat bao lau|(?:chi|huong dan) duong|duong (?:di|den) (?:toi |den )?(?:quan|nha hang)|how far|directions to|how (?:do|can) i get to|how long (?:does it take|to get) to)\b");
     private static readonly Regex AddressQuestion = Pattern(@"\b(?:dia chi|(?:quan|nha hang)(?: (?:minh|nay|cua minh|cua ban))? (?:nam )?(?:o dau|cho nao|thuoc duong nao)|(?:quan|nha hang) (?:nam )?o (?:duong|quan|phuong) nao|vi tri (?:cua )?(?:quan|nha hang)|(?:restaurant )?address|where (?:are you|is the restaurant))\b");
@@ -73,7 +73,7 @@ internal static class RestaurantChat
         }
     }
 
-    public static string Answer(string fact, RestaurantChatContextDTO context, string language, bool utcRequested)
+    public static string Answer(string fact, RestaurantChatContextDTO context, string language, bool utcRequested, bool todayRequested)
     {
         var restaurant = context.Restaurant;
         var culture = CultureInfo.GetCultureInfo(language == "vi" ? "vi-VN" : "en-US");
@@ -117,6 +117,15 @@ internal static class RestaurantChat
             case "hours" when utcRequested:
                 return ChatText.Pick(language, "I couldn't verify an opening window in UTC for today.",
                     "Mình chưa xác nhận được khung giờ mở cửa hôm nay theo UTC.");
+            case "hours" when todayRequested && context.LocalNow is { } localNow
+                && restaurant is { OpeningHours.Count: > 0 }:
+                var today = restaurant.OpeningHours.FirstOrDefault(hour => hour.Day == localNow.DayOfWeek);
+                return today is not null
+                    ? ChatText.Pick(language,
+                        $"Today's opening hours are {today.OpenAt:HH:mm}–{today.CloseAt:HH:mm} ({restaurant.TimeZone}).",
+                        $"Giờ mở cửa hôm nay là {today.OpenAt:HH:mm}–{today.CloseAt:HH:mm} ({restaurant.TimeZone}).")
+                    : ChatText.Pick(language, "There are no published opening hours for today.",
+                        "Hôm nay không có khung giờ mở cửa trong lịch của nhà hàng.");
             case "hours" when restaurant is { OpeningHours.Count: > 0 }:
                 var days = restaurant.OpeningHours.OrderBy(hour => ((int)hour.Day + 6) % 7)
                     .Select(hour => $"{culture.DateTimeFormat.GetDayName(hour.Day)} {hour.OpenAt:HH:mm}–{hour.CloseAt:HH:mm}");

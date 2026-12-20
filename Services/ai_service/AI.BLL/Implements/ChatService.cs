@@ -18,6 +18,9 @@ public sealed class ChatService(
     IPopularMenuClient? popularMenu = null,
     IRestaurantChatClient? restaurantClient = null) : IChatService
 {
+    private static readonly Regex NonSpicy = new(@"\b(?:khong cay|not spicy|non[- ]spicy)\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     public async Task<ChatResponseDTO> Chat(ChatRequestDTO request, CancellationToken ct)
     {
         AssistantRules.ValidateGuest(request.Guest);
@@ -35,8 +38,14 @@ public sealed class ChatService(
         {
             var context = await ReadRestaurantContext(guest, ct);
             AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
-            var factAnswer = RestaurantChat.Answer(restaurantFact, context, language, question.Contains("utc", StringComparison.Ordinal));
+            var factAnswer = RestaurantChat.Answer(restaurantFact, context, language, question.Contains("utc", StringComparison.Ordinal), Regex.IsMatch(question, @"\b(?:hom nay|today)\b"));
             return Reply(factAnswer, [], false, state, guest);
+        }
+
+        if (NonSpicy.IsMatch(question) && ChatConversation.WantsSelection(question)
+            && !ChatConversation.AsksFoodFacts(NonSpicy.Replace(question, "")))
+        {
+            return await ReplyWithNonSpicyDishes(request, guest, state, question, ct);
         }
 
         if (options.Value.NaturalReply)
@@ -377,6 +386,54 @@ public sealed class ChatService(
         return Reply(answer, selected, limited, state, guest);
     }
 
+    private async Task<ChatResponseDTO> ReplyWithNonSpicyDishes(
+        ChatRequestDTO request, VerifiedGuest guest, ChatContextDTO state, string question, CancellationToken ct)
+    {
+        var source = await menu.Read(request.Guest, guest.RestaurantId, ct);
+        if (request.ConversationContext is null)
+        {
+            var language = state.Language;
+            state = ChatConversation.FromHistory(request.History, source.Items) with { Language = language };
+        }
+
+        state = ChatConversation.Update(state, question, []);
+        var limited = source.TotalCount > source.Items.Count;
+        if (state.HasAllergyConcern || state.HasDietaryRestriction)
+        {
+            return Reply(ChatText.MissingFoodFacts(state.Language), [], limited, state, guest);
+        }
+
+        var orderable = source.Items.Where(AssistantRules.CanRecommend).ToArray();
+        AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+        var matches = await ReadSelected(request, guest, orderable.Where(IsListedNonSpicy).Select(item => item.ItemId).ToArray(),
+            state, true, null, ct, IsListedNonSpicy);
+        if (matches.Count > 0)
+        {
+            return Reply(Answer(matches, state.Language, state, true, false, limited), matches, limited, state, guest);
+        }
+
+        var answer = ChatText.Pick(state.Language,
+            "I couldn't verify any available non-spicy dishes in the menu I checked.",
+            "Hiện tại mình chưa tìm thấy món đang phục vụ được ghi rõ là không cay trong thực đơn đã kiểm tra.");
+        var alternatives = await ReadSelected(request, guest, orderable.Select(item => item.ItemId).ToArray(),
+            state, true, null, ct);
+        if (alternatives.Count > 0)
+        {
+            answer += ChatText.Pick(state.Language,
+                "\nHere are other dishes. Please check their spice level with staff.\n",
+                "\nBạn có thể xem các món khác dưới đây và hỏi nhân viên về độ cay trước khi đặt.\n")
+                + Answer(alternatives, state.Language, state, true, false, limited);
+        }
+
+        return Reply(answer, alternatives, limited, state, guest);
+    }
+
+    private static bool IsListedNonSpicy(MenuItemDTO item)
+    {
+        return NonSpicy.IsMatch(ChatConversation.Fold(item.ItemName))
+            || NonSpicy.IsMatch(ChatConversation.Fold(item.Description ?? ""));
+    }
+
     private async Task<ChatResponseDTO> ReplyWithPriceMatches(
         ChatRequestDTO request,
         VerifiedGuest guest,
@@ -407,10 +464,27 @@ public sealed class ChatService(
 
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
         var selected = await ReadSelected(request, guest, ids, state, true, null, ct);
-        var answer = selected.Count > 0
-            ? Answer(selected, state.Language, state, true, false, limited)
-            : ChatText.Pick(state.Language, "I couldn't find any available dishes matching that price in the menu I checked.",
-                "Mình chưa tìm thấy món đang phục vụ phù hợp với mức giá này trong thực đơn đã kiểm tra.");
+        if (selected.Count > 0)
+        {
+            return Reply(Answer(selected, state.Language, state, true, false, limited), selected, limited, state, guest);
+        }
+
+        var answer = limited
+            ? ChatText.Pick(state.Language,
+                "I couldn't find any available dishes matching that price in the menu I checked.",
+                "Mình chưa tìm thấy món đang phục vụ phù hợp với mức giá này trong phần thực đơn đã kiểm tra.")
+            : ChatText.Pick(state.Language,
+                "The restaurant currently has no available dishes matching that price.",
+                "Hiện tại nhà hàng chưa phục vụ món nào phù hợp với mức giá này.");
+
+        var alternativeIds = source.Items.Where(AssistantRules.CanRecommend).Select(item => item.ItemId).ToArray();
+        var alternativeState = state with { MinimumPrice = null, MaximumPrice = null };
+        selected = await ReadSelected(request, guest, alternativeIds, alternativeState, true, null, ct);
+        if (selected.Count > 0)
+        {
+            answer += "\n" + Answer(selected, state.Language, alternativeState, true, false, limited);
+        }
+
         return Reply(answer, selected, limited, state, guest);
     }
 
@@ -967,7 +1041,7 @@ public sealed class ChatService(
     }
 
     private async Task<List<MenuItemDTO>> ReadSelected(ChatRequestDTO request, VerifiedGuest guest, IReadOnlyList<Guid> ids,
-        ChatContextDTO state, bool recommend, decimal? cheaperThan, CancellationToken ct)
+        ChatContextDTO state, bool recommend, decimal? cheaperThan, CancellationToken ct, Func<MenuItemDTO, bool>? matches = null)
     {
         var selected = new List<MenuItemDTO>();
         foreach (var id in ids)
@@ -978,7 +1052,7 @@ public sealed class ChatService(
             }
 
             var item = await menu.Refresh(request.Guest, guest.RestaurantId, id, ct);
-            if (item is null || recommend && (!AssistantRules.CanRecommend(item)
+            if (item is null || matches?.Invoke(item) == false || recommend && (!AssistantRules.CanRecommend(item)
                 || !ChatConversation.MatchesPreference(item, state) || ChatConversation.IsExcluded(item, state)
                 || !ChatConversation.WithinBudget(item, state, cheaperThan)))
             {
