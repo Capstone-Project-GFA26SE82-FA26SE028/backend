@@ -11,7 +11,7 @@ namespace Identity.BLL.Implements;
 
 public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserManagementSettings> settings,
     IUserRestaurantAccess? restaurants = null, IStaffProvisioner? provisioner = null, IRestaurantNames? restaurantNames = null,
-    Shared.Common.Images.IImageStorage? images = null) : IUserService
+    Shared.Common.Images.IImageStorage? images = null, IIdentityRealtimeDispatcher? realtimeDispatcher = null) : IUserService
 {
     private static readonly string[] StaffRoles = ["manager", "waiter", "cashier", "kitchen", "inventory"];
 
@@ -72,6 +72,13 @@ public sealed partial class UserService(IUnitOfWork unitOfWork, IOptions<UserMan
         await unitOfWork.ExecuteInTransactionAsync(() => unitOfWork.UserRepo.CompleteProvisioningAsync(user.UserId, ct), ct);
         user.ProvisioningPending = false;
         user.IsActive = true;
+        if (realtimeDispatcher is not null)
+        {
+            await realtimeDispatcher.DispatchAsync(
+                new IdentityRealtimeDispatch("users", "user_provisioned", user.UserId, user.RestaurantId),
+                ct);
+        }
+
         return true;
     }
 

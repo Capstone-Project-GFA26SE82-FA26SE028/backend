@@ -1,3 +1,4 @@
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Notifications;
 using Microsoft.AspNetCore.Mvc;
@@ -14,12 +15,19 @@ public sealed class AnnouncementSend
 [RequireBearerToken]
 [RequestSizeLimit(16384)]
 [Route("api/restaurants/{restaurantId:guid}/announcements")]
-public sealed class AnnouncementController(AnnouncementGrpc.AnnouncementGrpcClient client) : NotificationControllerBase
+public sealed class AnnouncementController(
+    AnnouncementGrpc.AnnouncementGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : NotificationControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Create(Guid restaurantId, AnnouncementWrite body, CancellationToken ct)
     {
-        return Execute(async () => Reply(await client.CreateAsync(RequestFor(restaurantId, body: body), Options(ct)), 201), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.CreateAsync(RequestFor(restaurantId, body: body), Options(ct));
+            await PublishAdminUpdateAsync(restaurantId, reply, "announcement_created", ct);
+            return Reply(reply, 201);
+        }, ct);
     }
 
     [HttpGet]
@@ -41,18 +49,48 @@ public sealed class AnnouncementController(AnnouncementGrpc.AnnouncementGrpcClie
     [HttpPut("{id:guid}")]
     public Task<IActionResult> Update(Guid restaurantId, Guid id, AnnouncementWrite body, CancellationToken ct)
     {
-        return Execute(async () => Reply(await client.UpdateAsync(RequestFor(restaurantId, id, body), Options(ct))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.UpdateAsync(RequestFor(restaurantId, id, body), Options(ct));
+            await PublishAdminUpdateAsync(restaurantId, reply, "announcement_updated", ct);
+            return Reply(reply);
+        }, ct);
     }
 
     [HttpDelete("{id:guid}")]
     public Task<IActionResult> Delete(Guid restaurantId, Guid id, [FromQuery] Guid version, CancellationToken ct)
     {
-        return Execute(async () => Reply(await client.DeleteAsync(RequestFor(restaurantId, id, version: version), Options(ct))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.DeleteAsync(RequestFor(restaurantId, id, version: version), Options(ct));
+            await PublishAdminUpdateAsync(restaurantId, reply, "announcement_deleted", ct);
+            return Reply(reply);
+        }, ct);
     }
 
     [HttpPost("{id:guid}/send")]
     public Task<IActionResult> Send(Guid restaurantId, Guid id, AnnouncementSend body, CancellationToken ct)
     {
-        return Execute(async () => Reply(await client.SendAsync(RequestFor(restaurantId, id, version: body.Version), Options(ct))), ct);
+        return Execute(async () =>
+        {
+            var reply = await client.SendAsync(RequestFor(restaurantId, id, version: body.Version), Options(ct));
+            await PublishAdminUpdateAsync(restaurantId, reply, "announcement_sent", ct);
+            return Reply(reply);
+        }, ct);
+    }
+
+    private Task PublishAdminUpdateAsync(Guid restaurantId, NotificationReply reply, string action, CancellationToken ct)
+    {
+        if (staffRealtimePublisher is null || restaurantId == Guid.Empty || reply.StatusCode is < 200 or >= 300)
+        {
+            return Task.CompletedTask;
+        }
+
+        return staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+        {
+            RestaurantId = restaurantId,
+            Scope = "notifications-admin",
+            Action = action
+        }, ct);
     }
 }

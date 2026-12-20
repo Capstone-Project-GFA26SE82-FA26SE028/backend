@@ -11,7 +11,7 @@ namespace Identity.BLL.Implements;
 
 public sealed class StaffTransferService(IStaffTransferRepository transfers, IUserRepository users,
     ISessionRepository sessions, IUnitOfWork work, IStaffTransferRemote remote, IRestaurantNames names,
-    IOptions<UserManagementSettings> settings) : IStaffTransferService
+    IOptions<UserManagementSettings> settings, IIdentityRealtimeDispatcher? realtimeDispatcher = null) : IStaffTransferService
 {
     private static readonly string[] Roles = ["manager", "waiter", "cashier", "kitchen", "inventory"];
 
@@ -127,7 +127,7 @@ public sealed class StaffTransferService(IStaffTransferRepository transfers, IUs
             return;
         }
 
-        await work.ExecuteInTransactionAsync(async () =>
+        var updated = await work.ExecuteInTransactionAsync(async () =>
         {
             var user = await users.LockAsync(initial.UserId, ct);
             // Refresh tracked state when another worker completed this operation while waiting for the user lock.
@@ -159,6 +159,19 @@ public sealed class StaffTransferService(IStaffTransferRepository transfers, IUs
                 });
             return true;
         }, ct);
+
+        if (updated && realtimeDispatcher is not null)
+        {
+            await realtimeDispatcher.DispatchAsync(
+                new IdentityRealtimeDispatch(
+                    "staff-transfer",
+                    result.Status == "Completed" ? "staff_transfer_completed" : "staff_transfer_rejected",
+                    initial.UserId,
+                    initial.TargetRestaurantId,
+                    initial.SourceRestaurantId,
+                    initial.TargetRestaurantId),
+                ct);
+        }
     }
 
     private static ResponseDTO Response(StaffTransfer transfer)

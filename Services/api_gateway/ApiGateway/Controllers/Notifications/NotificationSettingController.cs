@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Notifications;
 using Microsoft.AspNetCore.Mvc;
@@ -14,7 +15,9 @@ public sealed class NotificationSettingWrite
 [ApiController]
 [RequireBearerToken]
 [Route("api/restaurants/{restaurantId:guid}/notification-settings")]
-public sealed class NotificationSettingController(NotificationSettingGrpc.NotificationSettingGrpcClient client) : NotificationControllerBase
+public sealed class NotificationSettingController(
+    NotificationSettingGrpc.NotificationSettingGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null) : NotificationControllerBase
 {
     [HttpGet]
     public Task<IActionResult> GetAll(Guid restaurantId, CancellationToken ct)
@@ -25,11 +28,25 @@ public sealed class NotificationSettingController(NotificationSettingGrpc.Notifi
     [HttpPatch("{type}")]
     public Task<IActionResult> Update(Guid restaurantId, string type, NotificationSettingWrite body, CancellationToken ct)
     {
-        return Execute(async () => Reply(await client.UpdateAsync(new NotificationRequest
+        return Execute(async () =>
         {
-            RestaurantId = restaurantId.ToString(),
-            Type = type,
-            Enabled = body.Enabled!.Value
-        }, Options(ct))), ct);
+            var reply = await client.UpdateAsync(new NotificationRequest
+            {
+                RestaurantId = restaurantId.ToString(),
+                Type = type,
+                Enabled = body.Enabled!.Value
+            }, Options(ct));
+            if (staffRealtimePublisher is not null && restaurantId != Guid.Empty && reply.StatusCode is >= 200 and < 300)
+            {
+                await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+                {
+                    RestaurantId = restaurantId,
+                    Scope = "notifications-admin",
+                    Action = "setting_updated"
+                }, ct);
+            }
+
+            return Reply(reply);
+        }, ct);
     }
 }

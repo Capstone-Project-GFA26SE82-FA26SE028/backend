@@ -33,6 +33,10 @@ builder.Services.AddHttpClient<INotificationRealtimeDispatcher, Identity.API.Cli
 {
     client.Timeout = TimeSpan.FromSeconds(3);
 });
+builder.Services.AddHttpClient<IIdentityRealtimeDispatcher, Identity.API.Clients.GatewayIdentityRealtimeDispatcher>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(3);
+});
 builder.Services.AddScoped<INotificationSettingService, NotificationSettingService>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IAuthService, AuthService>();

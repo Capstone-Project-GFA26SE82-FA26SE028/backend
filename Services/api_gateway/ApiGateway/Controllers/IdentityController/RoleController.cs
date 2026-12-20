@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Identity;
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -9,7 +10,9 @@ namespace ApiGateway.Controllers.IdentityController;
 [ApiController]
 [Route("api/roles")]
 [RequireBearerToken]
-public sealed class RoleController(RoleGrpc.RoleGrpcClient client) : IdentityControllerBase
+public sealed class RoleController(
+    RoleGrpc.RoleGrpcClient client,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : IdentityControllerBase
 {
     [HttpGet]
     public Task<IActionResult> GetAll(CancellationToken ct, [FromQuery] string? search = null)
@@ -58,6 +61,15 @@ public sealed class RoleController(RoleGrpc.RoleGrpcClient client) : IdentityCon
                 Response.Headers.Location = $"/api/roles/{Uri.EscapeDataString(reply.Result.RoleId)}";
             }
 
+            if (reply.IsSuccess && platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "roles",
+                    Action = "role_created"
+                }, ct);
+            }
+
             return ToResponse(reply);
         }, ct);
     }
@@ -69,6 +81,15 @@ public sealed class RoleController(RoleGrpc.RoleGrpcClient client) : IdentityCon
         return Execute(async () =>
         {
             var reply = await client.UpdateAsync(ToRequest(id, body), Options(ct));
+            if (reply.IsSuccess && platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "roles",
+                    Action = "role_updated"
+                }, ct);
+            }
+
             return ToResponse(reply);
         }, ct);
     }
@@ -83,6 +104,15 @@ public sealed class RoleController(RoleGrpc.RoleGrpcClient client) : IdentityCon
             {
                 RoleId = id
             }, Options(ct));
+            if (reply.IsSuccess && platformRealtimePublisher is not null)
+            {
+                await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                {
+                    Scope = "roles",
+                    Action = "role_deleted"
+                }, ct);
+            }
+
             return ToResponse(reply);
         }, ct);
     }

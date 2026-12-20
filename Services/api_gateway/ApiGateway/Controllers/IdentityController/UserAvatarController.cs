@@ -1,3 +1,4 @@
+using ApiGateway.Realtime;
 using ApiGateway.Swagger;
 using Backend.Contracts.Identity;
 using Google.Protobuf;
@@ -10,7 +11,10 @@ namespace ApiGateway.Controllers.IdentityController;
 [ApiController]
 [Route("api/users")]
 [RequireBearerToken]
-public sealed class UserAvatarController(UserGrpc.UserGrpcClient client) : IdentityControllerBase
+public sealed class UserAvatarController(
+    UserGrpc.UserGrpcClient client,
+    INotificationRealtimePublisher? notificationRealtimePublisher = null,
+    IPlatformRealtimePublisher? platformRealtimePublisher = null) : IdentityControllerBase
 {
     [HttpPost("me/avatar")]
     [Consumes("multipart/form-data")]
@@ -50,6 +54,32 @@ public sealed class UserAvatarController(UserGrpc.UserGrpcClient client) : Ident
             }
 
             var reply = await client.UploadAvatarAsync(request, Options(ct));
+            if (reply.IsSuccess && reply.Result is not null && Guid.TryParse(reply.Result.UserId, out var userId) && userId != Guid.Empty)
+            {
+                if (notificationRealtimePublisher is not null)
+                {
+                    await notificationRealtimePublisher.PublishUserEventAsync(
+                        userId,
+                        "UserProfileUpdated",
+                        new
+                        {
+                            UserId = userId,
+                            Action = "avatar_updated"
+                        },
+                        ct);
+                }
+
+                if (platformRealtimePublisher is not null)
+                {
+                    await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
+                    {
+                        Scope = "users",
+                        Action = "avatar_updated",
+                        UserId = userId
+                    }, ct);
+                }
+            }
+
             return StatusCode(reply.StatusCode, new ResponseDTO
             {
                 StatusCode = reply.StatusCode,

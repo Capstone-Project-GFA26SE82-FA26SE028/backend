@@ -17,7 +17,8 @@ namespace ApiGateway.Controllers.IdentityController;
 public sealed class UserController(
     UserGrpc.UserGrpcClient client,
     IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
-    IPlatformRealtimePublisher? platformRealtimePublisher = null) : IdentityControllerBase
+    IPlatformRealtimePublisher? platformRealtimePublisher = null,
+    INotificationRealtimePublisher? notificationRealtimePublisher = null) : IdentityControllerBase
 {
     [HttpGet("me")]
     public Task<IActionResult> GetMe(CancellationToken ct)
@@ -42,7 +43,9 @@ public sealed class UserController(
             request.AvatarUrl = body.AvatarUrl;
         }
 
-        return UserResponse(await client.UpdateMeAsync(request, Options(ct)));
+        var reply = await client.UpdateMeAsync(request, Options(ct));
+        await PublishStaffActivityAsync(reply, "profile_updated", ct);
+        return UserResponse(reply);
     }, ct);
     }
 
@@ -194,13 +197,27 @@ public sealed class UserController(
         }
 
         Guid? parsedRestaurantId = Guid.TryParse(reply.Result.RestaurantId, out var rid) && rid != Guid.Empty ? rid : null;
+        Guid? parsedUserId = Guid.TryParse(reply.Result.UserId, out var uid) && uid != Guid.Empty ? uid : null;
+        if (notificationRealtimePublisher is not null && parsedUserId.HasValue)
+        {
+            await notificationRealtimePublisher.PublishUserEventAsync(
+                parsedUserId.Value,
+                "UserProfileUpdated",
+                new
+                {
+                    UserId = parsedUserId.Value,
+                    Action = action
+                },
+                ct);
+        }
+
         if (platformRealtimePublisher is not null)
         {
             await platformRealtimePublisher.PublishPlatformUpdatedAsync(new PlatformRealtimeEvent
             {
                 Scope = "users",
                 Action = action,
-                UserId = Guid.TryParse(reply.Result.UserId, out var uid) && uid != Guid.Empty ? uid : null,
+                UserId = parsedUserId,
                 RestaurantId = parsedRestaurantId
             }, ct);
         }
