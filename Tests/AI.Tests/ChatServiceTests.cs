@@ -5,15 +5,62 @@ namespace AI.Tests;
 
 public sealed class ChatServiceTests
 {
+    [Fact]
+    public async Task NaturalReplyUsesRefreshedCatalogDataInsteadOfModelClaims()
+    {
+        var context = new AssistantTestContext
+        {
+            Plan = new ChatPlanDTO
+            {
+                Intent = "recommendation",
+                RecommendationKeys = ["m0"],
+                Reply = "Món này rất cay, bán chạy nhất và có giá 999.000 đồng."
+            }
+        };
+        context.Settings.NaturalReply = true;
+        context.Refresh = id =>
+        {
+            var item = context.Menu.Single(dish => dish.ItemId == id);
+            item.Price = 67000;
+            item.Description = "Món ăn dùng kèm rau.";
+            return item;
+        };
+
+        var result = await context.Chat().Chat(context.Question("Gợi ý món cho mình"), default);
+
+        Assert.Equal(67000m, Assert.Single(result.Items).Price);
+        Assert.Contains("67.000", result.Answer);
+        Assert.Contains("Món ăn dùng kèm rau.", result.Answer);
+        Assert.DoesNotContain("rất cay", result.Answer);
+        Assert.DoesNotContain("bán chạy nhất", result.Answer);
+        Assert.DoesNotContain("999.000", result.Answer);
+    }
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task NonSpicySuggestionsRequireExplicitMenuEvidence(bool hasEvidence)
+    [InlineData("Món bò nào ngon?")]
+    [InlineData("Tôi kêu bò mà")]
+    public async Task BeefRecommendationsOnlyReturnCatalogDishesWithBeef(string question)
     {
         var context = new AssistantTestContext();
-        context.Menu[0].Description = hasEvidence ? "Món này không cay." : "Món này có vị đậm đà.";
+        context.Settings.NaturalReply = true;
 
-        var result = await context.Chat().Chat(context.Question("Có món nào không cay không?"), default);
+        var result = await context.Chat().Chat(context.Question(question), default);
+
+        Assert.Equal("Beef rice", Assert.Single(result.Items).ItemName);
+        Assert.Equal(0, context.ModelCalls);
+    }
+
+    [Theory]
+    [InlineData("Có món nào không cay không?", "không cay", true)]
+    [InlineData("Có món nào không cay không?", "không cay", false)]
+    [InlineData("Tôi thích ăn cay", "cay", true)]
+    [InlineData("Tôi thích ăn cay", "cay", false)]
+    public async Task SpiceSuggestionsRequireExplicitMenuEvidence(string question, string spice, bool hasEvidence)
+    {
+        var context = new AssistantTestContext();
+        context.Menu[0].Description = hasEvidence ? $"Món này {spice}." : "Món này có vị đậm đà.";
+
+        var result = await context.Chat().Chat(context.Question(question), default);
 
         if (hasEvidence)
         {
@@ -21,7 +68,7 @@ public sealed class ChatServiceTests
         }
         else
         {
-            Assert.Contains("chưa tìm thấy món đang phục vụ được ghi rõ là không cay", result.Answer);
+            Assert.Contains($"chưa tìm thấy món đang phục vụ được ghi rõ là {spice}", result.Answer);
             Assert.Contains("hỏi nhân viên về độ cay", result.Answer);
             Assert.NotEmpty(result.Items);
         }

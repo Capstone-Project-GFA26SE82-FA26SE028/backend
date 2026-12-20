@@ -21,6 +21,18 @@ public sealed class ChatService(
     private static readonly Regex NonSpicy = new(@"\b(?:khong cay|not spicy|non[- ]spicy)\b",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
+    private static readonly Regex SpicyRequest = new(
+        @"\b(?:(?<!khong )thich (?:an )?cay|(?:goi y|tim|co|chon) mon(?: (?:nao|an))? cay|mon (?:nao|gi) cay|spicy (?:food|dishes|options))\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex SpicyLabel = new(@"\b(?:cay|spicy)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    private static readonly Regex BeefRequest = new(
+        @"\b(?:mon bo (?:nao|gi|ngon)|(?:keu|hoi|muon|chon|tim|goi y) (?:mon )?bo|beef (?:dishes|options))\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex BeefLabel = new(@"\b(?:bò|beef)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     public async Task<ChatResponseDTO> Chat(ChatRequestDTO request, CancellationToken ct)
     {
         AssistantRules.ValidateGuest(request.Guest);
@@ -42,10 +54,17 @@ public sealed class ChatService(
             return Reply(factAnswer, [], false, state, guest);
         }
 
-        if (NonSpicy.IsMatch(question) && ChatConversation.WantsSelection(question)
-            && !ChatConversation.AsksFoodFacts(NonSpicy.Replace(question, "")))
+        if (BeefRequest.IsMatch(question) && !ChatConversation.AsksFoodFacts(question)
+            && !ChatConversation.ExcludesDishes(question))
         {
-            return await ReplyWithNonSpicyDishes(request, guest, state, question, ct);
+            return await ReplyWithBeefDishes(request, guest, state, question, ct);
+        }
+
+        var wantsNonSpicy = NonSpicy.IsMatch(question) && ChatConversation.WantsSelection(question);
+        var spiceRequest = wantsNonSpicy ? NonSpicy : SpicyRequest;
+        if (spiceRequest.IsMatch(question) && !ChatConversation.AsksFoodFacts(spiceRequest.Replace(question, "")))
+        {
+            return await ReplyWithSpicePreference(request, guest, state, question, wantsNonSpicy, ct);
         }
 
         if (options.Value.NaturalReply)
@@ -366,28 +385,68 @@ public sealed class ChatService(
             return Reply(preferenceAnswer, matches, limited, state, guest);
         }
 
-        var selected = await ReadNaturalSelectedAsync(request, guest, selectedIds, state, wantsAlternative, ct);
+        if (ChatConversation.AsksFoodFacts(question) || plan.NeedsFoodVerification)
+        {
+            return Reply(ChatText.MissingFoodFacts(state.Language), [], limited, state, guest);
+        }
+
+        var recommend = wantsAlternative || plan.Intent == "recommendation"
+            || (activeReferences.Count == 0 && ChatConversation.WantsSelection(question));
+        if (recommend && (state.HasAllergyConcern || state.HasDietaryRestriction))
+        {
+            return Reply(ChatText.MissingFoodFacts(state.Language), [], limited, state, guest);
+        }
+
+        var selected = await ReadSelected(request, guest, selectedIds, state, recommend, null, ct);
         if (wantsAlternative && selected.Count == 0)
         {
             var fallbackIds = SelectFreshAlternativeIds(candidates, state, options.Value.MaximumSuggestions);
-            selected = await ReadNaturalSelectedAsync(request, guest, fallbackIds, state, true, ct);
+            selected = await ReadSelected(request, guest, fallbackIds, state, true, null, ct);
         }
 
-        var cleanedReply = CleanNaturalReply(plan.Reply);
-        var needsFallbackReply = string.IsNullOrWhiteSpace(cleanedReply)
-            || !VietnameseTextGuard.IsVietnameseText(cleanedReply)
-            || (wantsAlternative && MentionsAnyDishName(cleanedReply, modelRequest.ExcludedDishNames))
-            || (wantsAlternative && selected.Count > 0 && !MentionsAnySelectedDish(cleanedReply, selected));
-
-        var answer = needsFallbackReply
-            ? BuildNaturalVietnameseReply(selected, wantsAlternative, limited)
-            : cleanedReply;
+        var answer = selected.Count == 0 && plan.Intent == "greeting"
+            ? NonMenuReply("greeting", state.Language)
+            : Answer(selected, state.Language, state, recommend, false, limited, ChatAnswer.Focus(question));
 
         return Reply(answer, selected, limited, state, guest);
     }
 
-    private async Task<ChatResponseDTO> ReplyWithNonSpicyDishes(
+    private async Task<ChatResponseDTO> ReplyWithBeefDishes(
         ChatRequestDTO request, VerifiedGuest guest, ChatContextDTO state, string question, CancellationToken ct)
+    {
+        var source = await menu.Read(request.Guest, guest.RestaurantId, ct);
+        if (request.ConversationContext is null)
+        {
+            var language = state.Language;
+            state = ChatConversation.FromHistory(request.History, source.Items) with { Language = language };
+        }
+
+        state = ChatConversation.Update(state, question, []);
+        var limited = source.TotalCount > source.Items.Count;
+        if (state.HasAllergyConcern || state.HasDietaryRestriction)
+        {
+            return Reply(ChatText.MissingFoodFacts(state.Language), [], limited, state, guest);
+        }
+
+        var ids = source.Items.Where(item => AssistantRules.CanRecommend(item) && IsListedBeef(item))
+            .Select(item => item.ItemId).ToArray();
+        AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+        var selected = await ReadSelected(request, guest, ids, state, true, null, ct, IsListedBeef);
+        var answer = selected.Count > 0
+            ? Answer(selected, state.Language, state, true, false, limited)
+            : ChatText.Pick(state.Language,
+                "I couldn't find any available beef dishes matching your request in the menu I checked.",
+                "Mình chưa tìm thấy món bò đang phục vụ phù hợp với yêu cầu trong thực đơn đã kiểm tra.");
+        return Reply(answer, selected, limited, state, guest);
+    }
+
+    private static bool IsListedBeef(MenuItemDTO item)
+    {
+        return BeefLabel.IsMatch(item.ItemName) || BeefLabel.IsMatch(item.Description ?? "");
+    }
+
+    private async Task<ChatResponseDTO> ReplyWithSpicePreference(
+        ChatRequestDTO request, VerifiedGuest guest, ChatContextDTO state, string question, bool wantsNonSpicy, CancellationToken ct)
     {
         var source = await menu.Read(request.Guest, guest.RestaurantId, ct);
         if (request.ConversationContext is null)
@@ -405,16 +464,21 @@ public sealed class ChatService(
 
         var orderable = source.Items.Where(AssistantRules.CanRecommend).ToArray();
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
-        var matches = await ReadSelected(request, guest, orderable.Where(IsListedNonSpicy).Select(item => item.ItemId).ToArray(),
-            state, true, null, ct, IsListedNonSpicy);
+        Func<MenuItemDTO, bool> matchesSpice = wantsNonSpicy ? IsListedNonSpicy : IsListedSpicy;
+        var matches = await ReadSelected(request, guest, orderable.Where(matchesSpice).Select(item => item.ItemId).ToArray(),
+            state, true, null, ct, matchesSpice);
         if (matches.Count > 0)
         {
             return Reply(Answer(matches, state.Language, state, true, false, limited), matches, limited, state, guest);
         }
 
-        var answer = ChatText.Pick(state.Language,
-            "I couldn't verify any available non-spicy dishes in the menu I checked.",
-            "Hiện tại mình chưa tìm thấy món đang phục vụ được ghi rõ là không cay trong thực đơn đã kiểm tra.");
+        var answer = wantsNonSpicy
+            ? ChatText.Pick(state.Language,
+                "I couldn't verify any available non-spicy dishes in the menu I checked.",
+                "Hiện tại mình chưa tìm thấy món đang phục vụ được ghi rõ là không cay trong thực đơn đã kiểm tra.")
+            : ChatText.Pick(state.Language,
+                "I couldn't verify any available spicy dishes in the menu I checked.",
+                "Hiện tại mình chưa tìm thấy món đang phục vụ được ghi rõ là cay trong thực đơn đã kiểm tra.");
         var alternatives = await ReadSelected(request, guest, orderable.Select(item => item.ItemId).ToArray(),
             state, true, null, ct);
         if (alternatives.Count > 0)
@@ -432,6 +496,12 @@ public sealed class ChatService(
     {
         return NonSpicy.IsMatch(ChatConversation.Fold(item.ItemName))
             || NonSpicy.IsMatch(ChatConversation.Fold(item.Description ?? ""));
+    }
+
+    private static bool IsListedSpicy(MenuItemDTO item)
+    {
+        return !IsListedNonSpicy(item)
+            && (SpicyLabel.IsMatch(item.ItemName) || SpicyLabel.IsMatch(item.Description ?? ""));
     }
 
     private async Task<ChatResponseDTO> ReplyWithPriceMatches(
@@ -486,30 +556,6 @@ public sealed class ChatService(
         }
 
         return Reply(answer, selected, limited, state, guest);
-    }
-
-    private static string CleanNaturalReply(string? reply)
-    {
-        if (string.IsNullOrWhiteSpace(reply))
-        {
-            return string.Empty;
-        }
-
-        var withoutKeys = Regex.Replace(
-            reply,
-            @"\s*[\(\[]\s*m\d+(?:\s*,\s*m\d+)*\s*[\)\]]",
-            string.Empty,
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-            TimeSpan.FromMilliseconds(100));
-
-        var collapsedSpaces = Regex.Replace(
-            withoutKeys,
-            @"[ \t]{2,}",
-            " ",
-            RegexOptions.CultureInvariant,
-            TimeSpan.FromMilliseconds(100));
-
-        return collapsedSpaces.Trim();
     }
 
     private async Task<IReadOnlyList<MenuItemDTO>> NaturalCandidates(
@@ -817,129 +863,6 @@ public sealed class ChatService(
         return DiversifyByCourse(eligible, Math.Min(3, maximumSuggestions))
             .Select(item => item.ItemId)
             .ToArray();
-    }
-
-    private async Task<List<MenuItemDTO>> ReadNaturalSelectedAsync(
-        ChatRequestDTO request,
-        VerifiedGuest guest,
-        IReadOnlyList<Guid> ids,
-        ChatContextDTO state,
-        bool enforceOrderableNonExcluded,
-        CancellationToken ct)
-    {
-        var selected = new List<MenuItemDTO>();
-        foreach (var id in ids)
-        {
-            var item = await menu.Refresh(request.Guest, guest.RestaurantId, id, ct);
-            if (item is null)
-            {
-                continue;
-            }
-
-            if (enforceOrderableNonExcluded && (!AssistantRules.CanRecommend(item) || ChatConversation.IsExcluded(item, state)))
-            {
-                continue;
-            }
-
-            selected.Add(item);
-            if (selected.Count == options.Value.MaximumSuggestions)
-            {
-                break;
-            }
-        }
-
-        return selected;
-    }
-
-    private static bool MentionsAnyDishName(string reply, IReadOnlyList<string> dishNames)
-    {
-        if (string.IsNullOrWhiteSpace(reply) || dishNames.Count == 0)
-        {
-            return false;
-        }
-
-        var foldedReply = ChatConversation.Fold(reply);
-        foreach (var name in dishNames)
-        {
-            var foldedName = ChatConversation.Fold(name);
-            if (foldedName.Length >= 4 && foldedReply.Contains(foldedName, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            var baseName = ChatConversation.StripParentheticalSuffix(name);
-            if (baseName.Length > 0)
-            {
-                var foldedBase = ChatConversation.Fold(baseName);
-                if (foldedBase.Length >= 6
-                    && foldedBase.Contains(' ', StringComparison.Ordinal)
-                    && foldedReply.Contains(foldedBase, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool MentionsAnySelectedDish(string reply, IReadOnlyList<MenuItemDTO> selected)
-    {
-        var foldedReply = ChatConversation.Fold(reply);
-        foreach (var item in selected)
-        {
-            var foldedName = ChatConversation.Fold(item.ItemName);
-            if (foldedName.Length > 0 && foldedReply.Contains(foldedName, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            var baseName = ChatConversation.StripParentheticalSuffix(item.ItemName);
-            if (baseName.Length > 0)
-            {
-                var foldedBase = ChatConversation.Fold(baseName);
-                if (foldedBase.Length >= 6
-                    && foldedBase.Contains(' ', StringComparison.Ordinal)
-                    && foldedReply.Contains(foldedBase, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static string BuildNaturalVietnameseReply(IReadOnlyList<MenuItemDTO> selected, bool wantsAlternative, bool limited)
-    {
-        if (selected.Count == 0)
-        {
-            return "Mình có thể hỗ trợ bạn chọn món ăn, đồ uống, xem giá hoặc kiểm tra món còn phục vụ trong thực đơn nhà hàng. Bạn đang muốn tìm nhóm món nào ạ?";
-        }
-
-        var formatted = selected.Select(item =>
-        {
-            var name = ChatText.ItemLabel(item.ItemName);
-            return item.Price.HasValue ? $"{name} ({ChatText.Money(item.Price.Value, "vi")})" : name;
-        }).ToArray();
-
-        var listText = formatted.Length switch
-        {
-            1 => formatted[0],
-            2 => $"{formatted[0]} và {formatted[1]}",
-            _ => $"{string.Join(", ", formatted[..^1])} và {formatted[^1]}"
-        };
-
-        var reply = wantsAlternative
-            ? $"Mình đổi sang lựa chọn khác cho bạn nhé: {listText}. Bạn muốn thử món nào trong các món này hoặc muốn mình lọc thêm theo nhóm món ạ?"
-            : $"Bạn có thể tham khảo {listText}. Bạn muốn xem thêm chi tiết món nào hay cần mình gợi ý theo tầm giá không ạ?";
-
-        if (limited)
-        {
-            reply += " (Danh sách gợi ý được chọn từ phần thực đơn đang mở phục vụ.)";
-        }
-
-        return reply;
     }
 
     private void Validate(ChatRequestDTO request)
