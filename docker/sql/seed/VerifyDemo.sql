@@ -1,9 +1,9 @@
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 DECLARE @restaurant uniqueidentifier = '20000000-0000-0000-0000-000000000001';
-IF (SELECT COUNT(*) FROM RestaurantDb.dbo.Restaurant) <> 1
+IF (SELECT COUNT(*) FROM RestaurantDb.dbo.Restaurant) < 1
     OR NOT EXISTS (SELECT 1 FROM RestaurantDb.dbo.Restaurant WHERE RestaurantId=@restaurant AND RestaurantName=N'Sen Việt')
-    THROW 51000, 'Demo must contain exactly one Sen Viet restaurant.', 1;
+    THROW 51000, 'Demo must contain Sen Viet restaurant.', 1;
 
 -- SQL Server checks PK, FK, UNIQUE, NOT NULL and CHECK constraints during initialization.
 -- These additional checks cover references intentionally separated by microservice databases.

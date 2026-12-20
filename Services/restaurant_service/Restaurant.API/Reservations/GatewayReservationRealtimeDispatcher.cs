@@ -1,19 +1,44 @@
 using System.Net.Http.Json;
 using Restaurant.BLL.Interfaces;
 using Restaurant.Common.DTOs;
+using Shared.Common.Messaging;
 
 namespace Restaurant.API.Reservations;
 
 public sealed class GatewayReservationRealtimeDispatcher(
     HttpClient httpClient,
     IConfiguration configuration,
-    ILogger<GatewayReservationRealtimeDispatcher> logger) : IReservationExpirationRealtimeDispatcher
+    ILogger<GatewayReservationRealtimeDispatcher> logger,
+    IMessageBrokerPublisher? messageBroker = null) : IReservationExpirationRealtimeDispatcher
 {
     public async Task DispatchAsync(IReadOnlyList<ReservationExpirationEvent> events, CancellationToken ct)
     {
         if (events.Count == 0)
         {
             return;
+        }
+
+        if (messageBroker is { IsEnabled: true })
+        {
+            var payload = events.Select(item => new ReservationRealtimeMessage
+            {
+                ReservationId = item.ReservationId,
+                RestaurantId = item.RestaurantId,
+                RestaurantName = item.RestaurantName,
+                CustomerUserRef = item.CustomerUserRef,
+                Action = item.Action,
+                Status = item.Status,
+                TableSessionId = item.TableSessionId
+            }).ToList();
+
+            var published = await messageBroker.TryPublishAsync(
+                RabbitMqRoutingKeys.RealtimeReservation,
+                payload,
+                ct: ct);
+            if (published)
+            {
+                return;
+            }
         }
 
         var gatewayUrl = configuration["Notifications:GatewayUrl"]?.TrimEnd('/');

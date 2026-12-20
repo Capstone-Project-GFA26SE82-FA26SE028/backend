@@ -1,13 +1,17 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Shared.Common.Messaging;
 using Shared.Common.Realtime;
 using Shared.Persistence.Notifications;
 
 namespace RestaurantIsolation;
 
-public sealed class CashierRealtimeOutboxWorker<TContext>(IServiceScopeFactory scopes, IConfiguration configuration,
-    ILogger<CashierRealtimeOutboxWorker<TContext>> logger) : BackgroundService where TContext : DbContext
+public sealed class CashierRealtimeOutboxWorker<TContext>(
+    IServiceScopeFactory scopes,
+    IConfiguration configuration,
+    ILogger<CashierRealtimeOutboxWorker<TContext>> logger,
+    IMessageBrokerPublisher? messageBroker = null) : BackgroundService where TContext : DbContext
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -31,10 +35,12 @@ public sealed class CashierRealtimeOutboxWorker<TContext>(IServiceScopeFactory s
 
     private async Task DispatchPending(CancellationToken ct)
     {
+        var useBroker = messageBroker is { IsEnabled: true };
         var key = configuration["Notifications:ServiceKey"];
         var gateway = configuration["Notifications:GatewayUrl"]?.TrimEnd('/');
-        if (string.IsNullOrEmpty(key) || key.Length < 32
-            || !Uri.TryCreate(gateway, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        if (!useBroker
+            && (string.IsNullOrEmpty(key) || key.Length < 32
+                || !Uri.TryCreate(gateway, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")))
         {
             return;
         }
@@ -69,12 +75,28 @@ public sealed class CashierRealtimeOutboxWorker<TContext>(IServiceScopeFactory s
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, gateway + "/api/internal/cashier/realtime");
-            request.Headers.Add("x-notification-key", key);
-            request.Content = JsonContent.Create(batch.Select(value => value.Payload));
-            using var client = scope.ServiceProvider.GetRequiredService<IHttpClientFactory>().CreateClient("CashierRealtime");
-            using var response = await client.SendAsync(request, ct);
-            response.EnsureSuccessStatusCode();
+            if (useBroker)
+            {
+                var published = await messageBroker!.TryPublishAsync(
+                    RabbitMqRoutingKeys.RealtimeCashier,
+                    batch.Select(value => value.Payload).ToList(),
+                    batch[0].Row.NotificationOutboxId,
+                    ct);
+                if (!published)
+                {
+                    throw new InvalidOperationException("RabbitMqPublishFailed");
+                }
+            }
+            else
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, gateway + "/api/internal/cashier/realtime");
+                request.Headers.Add("x-notification-key", key);
+                request.Content = JsonContent.Create(batch.Select(value => value.Payload));
+                using var client = scope.ServiceProvider.GetRequiredService<IHttpClientFactory>().CreateClient("CashierRealtime");
+                using var response = await client.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+            }
+
             foreach (var value in batch)
             {
                 await repository.CompleteAsync(value.Row.NotificationOutboxId, ct);
