@@ -1,5 +1,6 @@
 using System.Globalization;
 using ApiGateway.DTOs.Restaurant;
+using ApiGateway.Realtime;
 using Backend.Contracts.Restaurant;
 using Microsoft.AspNetCore.Mvc;
 using Grpc.Core;
@@ -10,7 +11,10 @@ namespace ApiGateway.Controllers.RestaurantManagement;
 [ApiController]
 [Route("api/table-sessions/{sessionId:guid}/guest-access")]
 public sealed class GuestAccessController(
-    GuestAccessGrpc.GuestAccessGrpcClient client) : ManagementControllerBase
+    GuestAccessGrpc.GuestAccessGrpcClient client,
+    ITableSessionRealtimePublisher? sessionRealtimePublisher = null,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    RestaurantAccessGrpc.RestaurantAccessGrpcClient? restaurantAccessClient = null) : ManagementControllerBase
 {
     [HttpPost("join")]
     public Task<IActionResult> Join(Guid sessionId, JoinTableSessionDto body, CancellationToken ct)
@@ -56,6 +60,48 @@ public sealed class GuestAccessController(
                 Path = "/api",
                 Expires = new DateTimeOffset(result.ExpiresAt)
             });
+
+            if (result.CustomerId.HasValue)
+            {
+                if (sessionRealtimePublisher is not null)
+                {
+                    await sessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+                    {
+                        TableSessionId = sessionId,
+                        Action = "guest_loyalty_linked"
+                    }, ct);
+                }
+
+                if (staffRealtimePublisher is not null && restaurantAccessClient is not null)
+                {
+                    try
+                    {
+                        var scope = await restaurantAccessClient.ResolveDataScopeAsync(
+                            new RestaurantDataScopeRequest
+                            {
+                                TableSessionId = sessionId.ToString(),
+                                GuestToken = reply.Token,
+                                AllowCustomer = true
+                            },
+                            deadline: DateTime.UtcNow.AddSeconds(5),
+                            cancellationToken: ct);
+                        if (Guid.TryParse(scope.RestaurantId, out var restaurantId) && restaurantId != Guid.Empty)
+                        {
+                            await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+                            {
+                                RestaurantId = restaurantId,
+                                Scope = "tables",
+                                Action = "guest_loyalty_linked",
+                                TableSessionId = sessionId
+                            }, ct);
+                        }
+                    }
+                    catch (RpcException) when (!ct.IsCancellationRequested)
+                    {
+                    }
+                }
+            }
+
             return result;
         }, ct);
     }

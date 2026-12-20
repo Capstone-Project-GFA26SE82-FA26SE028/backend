@@ -31,6 +31,16 @@ public sealed class ItemController(
                 RestaurantId = restaurantId.ToString(),
                 Version = version
             }, Options(ct));
+            if (reply.IsSuccess && menuRealtimePublisher is not null && restaurantId != Guid.Empty)
+            {
+                await menuRealtimePublisher.PublishMenuUpdatedAsync(new MenuRealtimeEvent
+                {
+                    RestaurantId = restaurantId,
+                    Action = "item_updated",
+                    ItemId = id
+                }, ct);
+            }
+
             return StatusCode(reply.StatusCode, new ResponseDTO(reply.Message, reply.StatusCode, reply.IsSuccess));
         }, ct);
     }

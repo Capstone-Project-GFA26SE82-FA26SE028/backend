@@ -1,4 +1,5 @@
 using ApiGateway.DTOs.Customer;
+using ApiGateway.Realtime;
 using Backend.Contracts.Customer;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.AspNetCore.Mvc;
@@ -7,7 +8,11 @@ namespace ApiGateway.Controllers.Customer;
 
 [ApiController]
 [Route("api/feedbacks")]
-public sealed class FeedbackController(Backend.Contracts.Customer.FeedbackGrpc.FeedbackGrpcClient client) : CustomerControllerBase
+public sealed class FeedbackController(
+    Backend.Contracts.Customer.FeedbackGrpc.FeedbackGrpcClient client,
+    IRestaurantStaffRealtimePublisher? staffRealtimePublisher = null,
+    ITableSessionRealtimePublisher? sessionRealtimePublisher = null,
+    IRestaurantStaffScopeResolver? scopeResolver = null) : CustomerControllerBase
 {
     [HttpPost]
     public Task<IActionResult> Submit([FromBody] SubmitFeedbackRequestDTO request, CancellationToken ct)
@@ -51,6 +56,7 @@ public sealed class FeedbackController(Backend.Contracts.Customer.FeedbackGrpc.F
             }
 
             var reply = await client.SubmitAsync(rpcRequest, Options(ct));
+            await PublishFeedbackSubmittedAsync(request.OrderRef, ct);
             return MapFeedback(reply);
         }, ct, 201);
     }
@@ -130,6 +136,46 @@ public sealed class FeedbackController(Backend.Contracts.Customer.FeedbackGrpc.F
                 }
             };
         }, ct);
+    }
+
+    private async Task PublishFeedbackSubmittedAsync(Guid orderRef, CancellationToken ct)
+    {
+        if (sessionRealtimePublisher is not null
+            && Guid.TryParse(Request.Headers["x-table-session-id"].ToString(), out var tableSessionId)
+            && tableSessionId != Guid.Empty)
+        {
+            await sessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+            {
+                TableSessionId = tableSessionId,
+                Action = "feedback_submitted"
+            }, ct);
+        }
+
+        if (staffRealtimePublisher is null)
+        {
+            return;
+        }
+
+        Guid? restaurantId = null;
+        if (scopeResolver is not null)
+        {
+            restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+        }
+        else if (Guid.TryParse(Request.Headers["x-restaurant-id"].ToString(), out var headerId) && headerId != Guid.Empty)
+        {
+            restaurantId = headerId;
+        }
+
+        if (restaurantId.HasValue && restaurantId.Value != Guid.Empty)
+        {
+            await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
+            {
+                RestaurantId = restaurantId.Value,
+                Scope = "feedback",
+                Action = "feedback_submitted",
+                OrderId = orderRef
+            }, ct);
+        }
     }
 
     private static object MapFeedback(FeedbackInfo info)

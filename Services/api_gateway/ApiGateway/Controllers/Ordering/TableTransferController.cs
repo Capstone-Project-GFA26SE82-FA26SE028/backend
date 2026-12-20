@@ -17,7 +17,8 @@ public sealed class TableTransferController(
     IRestaurantStaffRealtimePublisher staffRealtimePublisher,
     IRestaurantStaffScopeResolver scopeResolver,
     IOptions<OrderingClientSettings> settings,
-    IKitchenRealtimePublisher? kitchenRealtimePublisher = null) : OrderingControllerBase(settings)
+    IKitchenRealtimePublisher? kitchenRealtimePublisher = null,
+    ITableSessionRealtimePublisher? sessionRealtimePublisher = null) : OrderingControllerBase(settings)
 {
     [HttpPost("/api/table-sessions/{sessionId:guid}/split")]
     public Task<IActionResult> Split(Guid sessionId, TableSplitRequest body,
@@ -64,10 +65,11 @@ public sealed class TableTransferController(
             {
                 Payload = JsonSerializer.Serialize(request)
             }, Options(ct));
+            var result = JsonSerializer.Deserialize<TableTransferResultDTO>(reply.Payload);
             var restaurantId = await scopeResolver.ResolveRestaurantIdAsync(HttpContext, ct);
+            var action = mode.ToLowerInvariant();
             if (restaurantId.HasValue)
             {
-                var action = mode.ToLowerInvariant();
                 await staffRealtimePublisher.PublishWaiterUpdatedAsync(new RestaurantStaffRealtimeEvent
                 {
                     RestaurantId = restaurantId.Value,
@@ -92,7 +94,27 @@ public sealed class TableTransferController(
                 }
             }
 
-            return Result(JsonSerializer.Deserialize<TableTransferResultDTO>(reply.Payload));
+            if (sessionRealtimePublisher is not null)
+            {
+                var sessionIds = new[] { sessionId, result?.TargetSessionId ?? Guid.Empty }
+                    .Where(id => id != Guid.Empty)
+                    .Distinct();
+                foreach (var targetSessionId in sessionIds)
+                {
+                    await sessionRealtimePublisher.PublishOrdersUpdatedAsync(new TableSessionOrdersRealtimeEvent
+                    {
+                        TableSessionId = targetSessionId,
+                        Action = "table_transfer_" + action
+                    }, ct);
+                    await sessionRealtimePublisher.PublishBillingUpdatedAsync(new TableSessionBillingRealtimeEvent
+                    {
+                        TableSessionId = targetSessionId,
+                        Action = "table_transfer_" + action
+                    }, ct);
+                }
+            }
+
+            return Result(result);
         }, ct);
     }
 }
