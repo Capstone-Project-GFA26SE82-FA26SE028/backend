@@ -19,6 +19,7 @@ public sealed class RestaurantChatTests
     [InlineData("Chỉ đường đến nhà hàng giúp mình", "Đường Nguyễn Huệ")]
     [InlineData("Hotline của quán?", "02812345678")]
     [InlineData("Hiện tại đang mùa j?", "chưa có thông tin xác nhận về mùa")]
+    [InlineData("Hôm nay mấy giờ nhà hàng đóng cửa?", "Giờ mở cửa hôm nay là 01:00–03:00")]
     public async Task AnswersKnownFactsFromRestaurantClockAndProfile(string question, string expected)
     {
         var context = new AssistantTestContext();

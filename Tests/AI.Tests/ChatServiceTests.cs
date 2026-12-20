@@ -6,6 +6,30 @@ namespace AI.Tests;
 public sealed class ChatServiceTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NonSpicySuggestionsRequireExplicitMenuEvidence(bool hasEvidence)
+    {
+        var context = new AssistantTestContext();
+        context.Menu[0].Description = hasEvidence ? "Món này không cay." : "Món này có vị đậm đà.";
+
+        var result = await context.Chat().Chat(context.Question("Có món nào không cay không?"), default);
+
+        if (hasEvidence)
+        {
+            Assert.Equal(context.Menu[0].ItemId, Assert.Single(result.Items).ItemId);
+        }
+        else
+        {
+            Assert.Contains("chưa tìm thấy món đang phục vụ được ghi rõ là không cay", result.Answer);
+            Assert.Contains("hỏi nhân viên về độ cay", result.Answer);
+            Assert.NotEmpty(result.Items);
+        }
+
+        Assert.Equal(0, context.ModelCalls);
+    }
+
+    [Theory]
     [InlineData("Iced Tea giá bao nhiêu và có đặt được không?", "10.000")]
     [InlineData("How much is Iced Tea and can I order it?", "10000.00")]
     [InlineData("Giá Iced Tea bao nhiêu?", "10.000")]
@@ -456,6 +480,9 @@ public sealed class ChatServiceTests
     [InlineData("món nào dưới 60.000 đồng", 55000)]
     [InlineData("món nào tối đa 55 nghìn", 55000)]
     [InlineData("món nào trên 55k và dưới 65k", 60000)]
+    [InlineData("Có món nào dưới 60.000đ?", 55000)]
+    [InlineData("Có món nào 60k ko?", 60000)]
+    [InlineData("Có món nào 500k ko?", null)]
     public async Task NaturalPriceQueriesUseCurrentMenuPrices(string question, int? expectedPrice)
     {
         var context = new AssistantTestContext();
@@ -474,15 +501,15 @@ public sealed class ChatServiceTests
         }
         else
         {
-            Assert.Empty(result.Items);
-            Assert.Contains("chưa tìm thấy món", result.Answer);
+            Assert.NotEmpty(result.Items);
+            Assert.Contains("chưa phục vụ món nào phù hợp với mức giá này", result.Answer);
         }
 
         Assert.Null(context.ChatModelRequest);
     }
 
     [Fact]
-    public async Task NaturalPriceQueryRejectsDishWhoseRefreshedPriceEqualsStrictMinimum()
+    public async Task NaturalPriceQueryLabelsDishesAtStrictMinimumAsAlternatives()
     {
         var context = new AssistantTestContext();
         context.Settings.NaturalReply = true;
@@ -496,8 +523,8 @@ public sealed class ChatServiceTests
 
         var result = await context.Chat().Chat(context.Question("Món nào trên 60k?"), default);
 
-        Assert.Empty(result.Items);
-        Assert.Contains("chưa tìm thấy món", result.Answer);
+        Assert.NotEmpty(result.Items);
+        Assert.Contains("chưa phục vụ món nào phù hợp với mức giá này", result.Answer);
     }
 
     [Fact]
@@ -514,7 +541,8 @@ public sealed class ChatServiceTests
             return item;
         };
         var initial = await context.Chat().Chat(context.Question("Gợi ý món dưới 80.000 đồng"), default);
-        Assert.Empty(initial.Items);
+        Assert.NotEmpty(initial.Items);
+        Assert.All(initial.Items, item => Assert.Equal(80000m, item.Price));
 
         var next = await context.Chat().Chat(context.Question("Bỏ giới hạn giá, gợi ý món cho mình") with
         {
