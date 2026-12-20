@@ -129,6 +129,8 @@ builder.Services.AddSingleton<ApiGateway.Realtime.ICustomerReservationRealtimePu
 builder.Services.AddSingleton<ApiGateway.Realtime.IMenuRealtimePublisher, ApiGateway.Realtime.MenuRealtimePublisher>();
 builder.Services.AddSingleton<ApiGateway.Realtime.IPlatformRealtimePublisher, ApiGateway.Realtime.PlatformRealtimePublisher>();
 builder.Services.AddScoped<ApiGateway.Realtime.IRestaurantStaffScopeResolver, ApiGateway.Realtime.RestaurantStaffScopeResolver>();
+Shared.Common.Messaging.RabbitMqServiceCollectionExtensions.AddRabbitMqMessaging(builder.Services, builder.Configuration);
+builder.Services.AddHostedService<ApiGateway.Realtime.RabbitMqRealtimeConsumer>();
 builder.Services.AddGrpcClient<Backend.Contracts.Catalog.ItemImageGrpc.ItemImageGrpcClient>(options =>
 {
     options.Address = catalogUri;

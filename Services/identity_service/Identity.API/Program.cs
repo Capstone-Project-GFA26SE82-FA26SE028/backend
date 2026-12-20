@@ -84,6 +84,8 @@ builder.Services.AddGrpcClient<Backend.Contracts.Restaurant.StaffTransferReceipt
     options.Address = new Uri(builder.Configuration["GrpcServices:Restaurant"] ?? "http://localhost:5002");
 });
 builder.Services.AddHostedService<Identity.API.Workers.StaffTransferWorker>();
+Shared.Common.Messaging.RabbitMqServiceCollectionExtensions.AddRabbitMqMessaging(builder.Services, builder.Configuration);
+builder.Services.AddHostedService<Identity.API.Workers.RabbitMqNotificationConsumer>();
 var app = builder.Build();
 app.MapGrpcService<Identity.API.GrpcServices.StaffTransferGrpcService>();
 
