@@ -14,7 +14,9 @@ internal static class ChatConversation
     private const string UnwantedVietnamese = @"khong muon(?: (?:an|uong|dung))?";
 
     private static readonly Regex Ordinal = Pattern(@"\b(?:mon (?:thu |so )?(?<vi>dau tien|mot|hai(?! san\b)|ba|nhat|cuoi|tu|bon|nam|[0-9]+)|(?<en>first|second|third|last) (?:one|dish|item)|(?:the|your) (?<en>first|second|third|last)|(?:dish|item) (?:number )?(?<vi>[0-9]+))\b");
-    private static readonly Regex SingularReference = Pattern(@"\b(?:mon (?:do|ay|nay|(?:(?:ban|ai) )?vua (?:noi|goi y|gioi thieu))|(?:that|this) (?:dish|one|item)|you (?:just )?(?:suggested|recommended|mentioned)|(?:does|is|was|order|costs?) it)\b");
+    private static readonly Regex SingularReference = Pattern(@"\b(?:mon (?:do|ay|nay|(?:(?:ban|ai) )?vua (?:noi|goi y|gioi thieu))|(?:mo ta|gioi thieu|huong vi cua) no|no (?:co huong vi|co vi|gia bao nhieu|con dat duoc)|(?:that|this) (?:dish|one|item)|you (?:just )?(?:suggested|recommended|mentioned)|(?:does|is|was|order|costs?|describe) it)\b");
+    private static readonly Regex SelectReferencedDish = Pattern(@"^(?:(?:toi|minh|em|anh|chi) )?(?:muon (?:an|uong|goi|dat|chon)|chon|lay|goi|dat)\s+");
+    private static readonly Regex PhotoRequest = Pattern(@"\b(?:xem (?:anh|hinh)|(?:anh|hinh) (?:cua |mon )|co (?:anh|hinh)|photo|picture|image)\b");
     private static readonly Regex ShortReference = Pattern(@"^\s*(?:vay |the )?(?:con khong|con hang khong|gia bao nhieu|bao nhieu|dat duoc khong|how much|still available|in stock)\s*\??\s*$");
     private static readonly Regex MultipleReference = Pattern(@"\b(?:ca hai mon|hai mon do|nhung mon do|both (?:ones|dishes|items)|those (?:dishes|items))\b");
     private static readonly Regex Drop = Pattern($@"\b(?:bo (?:mon|no|di)|dung (?:goi y|chon)|{UnwantedVietnamese}|remove|exclude|avoid|skip|don.t suggest)\b");
@@ -142,6 +144,21 @@ internal static class ChatConversation
     public static bool WantsSelection(string question)
     {
         return SelectionQuery.IsMatch(question);
+    }
+
+    public static bool ChoosesDish(string question)
+    {
+        return SelectReferencedDish.IsMatch(question);
+    }
+
+    public static bool HasDishPosition(string question)
+    {
+        return Ordinal.IsMatch(question);
+    }
+
+    public static bool AsksForPhoto(string question)
+    {
+        return PhotoRequest.IsMatch(question);
     }
 
     public static bool AsksForAdditionalSuggestions(string question)

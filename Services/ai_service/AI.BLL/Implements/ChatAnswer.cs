@@ -29,10 +29,7 @@ internal static class ChatAnswer
     {
         if (focus == "description")
         {
-            var description = string.IsNullOrWhiteSpace(item.Description)
-                ? ChatText.Pick(language, "The restaurant has not provided a description for this dish.", "Nhà hàng chưa bổ sung mô tả cho món này.")
-                : ChatText.Pick(language, "Menu description: ", "Mô tả trên thực đơn: ")
-                    + item.Description.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            var description = MenuDescription(item, language);
             var category = string.IsNullOrWhiteSpace(item.CategoryName) ? string.Empty
                 : ChatText.Pick(language, $" Category: {ChatText.ItemLabel(item.CategoryName)}.", $" Nhóm món: {ChatText.ItemLabel(item.CategoryName)}.");
             return $"{ChatText.ItemLabel(item.ItemName)} — {description}{category}";
@@ -55,6 +52,14 @@ internal static class ChatAnswer
         }
 
         return ChatText.Item(item, language, budget, strict);
+    }
+
+    public static string MenuDescription(MenuItemDTO item, string language)
+    {
+        return string.IsNullOrWhiteSpace(item.Description)
+            ? ChatText.Pick(language, "The restaurant has not provided a description for this dish.", "Nhà hàng chưa bổ sung mô tả cho món này.")
+            : ChatText.Pick(language, "Menu description: ", "Mô tả trên thực đơn: ")
+                + item.Description.Replace('\r', ' ').Replace('\n', ' ').Trim();
     }
 
     public static string Compare(IReadOnlyList<MenuItemDTO> items, string language)
