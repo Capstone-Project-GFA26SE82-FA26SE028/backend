@@ -7,6 +7,100 @@ namespace AI.Tests;
 public sealed class ChatServiceTests
 {
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task OtherHotPotQuestionStaysInTheSameCourse(bool naturalReply, bool hasAnotherHotPot)
+    {
+        var restaurant = new AssistantTestContext();
+        restaurant.Settings.NaturalReply = naturalReply;
+        restaurant.Settings.MaximumSuggestions = 1;
+        restaurant.Plan.Intent = "restaurant";
+        restaurant.Menu[0].CategoryName = "Lẩu & Cơm hải sản";
+        restaurant.Menu[0].ItemName = "Lẩu hải sản Biển Đông";
+        restaurant.Menu[1].CategoryName = "Lẩu & Cơm hải sản";
+        restaurant.Menu[1].ItemName = "Lẩu cá bớp";
+        restaurant.Menu[1].CanOrder = hasAnotherHotPot;
+        restaurant.Menu[2].CategoryName = "Lẩu & Cơm hải sản";
+        restaurant.Menu[2].ItemName = "Cơm chiên hải sản";
+        var chat = restaurant.Chat();
+        var first = await chat.Chat(restaurant.Question("nhà hàng có các món lẩu nào"), default);
+        var firstItem = Assert.Single(first.Items);
+
+        var result = await chat.Chat(restaurant.Question("còn món lẩu nào khác ko") with
+        {
+            ConversationContext = first.ConversationContext
+        }, default);
+
+        if (hasAnotherHotPot)
+        {
+            var other = Assert.Single(result.Items);
+            Assert.NotEqual(firstItem.ItemId, other.ItemId);
+            Assert.StartsWith("Lẩu", other.ItemName);
+        }
+        else
+        {
+            Assert.Empty(result.Items);
+            Assert.Contains("chưa tìm thấy món lẩu nào khác", result.Answer);
+        }
+
+        Assert.Null(restaurant.ChatModelRequest);
+    }
+
+    [Theory]
+    [InlineData("món dành cho 4 người", true)]
+    [InlineData("có món lẩu không", true)]
+    [InlineData("có món lẩu không", false)]
+    public async Task MixedHotPotCategoryReturnsTheHotPotInsteadOfOtherMeals(string question, bool hotPotAvailable)
+    {
+        var restaurant = new AssistantTestContext();
+        restaurant.Settings.NaturalReply = true;
+        restaurant.Menu[0].CategoryName = "Lẩu & Cơm hải sản";
+        restaurant.Menu[0].ItemName = "Mì xào hải sản giòn";
+        restaurant.Menu[1].CategoryName = "Lẩu & Cơm hải sản";
+        restaurant.Menu[1].ItemName = "Cơm chiên hải sản hoàng kim";
+        restaurant.Menu[2].CategoryName = "Lẩu & Cơm hải sản";
+        restaurant.Menu[2].ItemName = "Lẩu hải sản Biển Đông";
+        restaurant.Menu[2].Price = 389000;
+        restaurant.Menu[2].CanOrder = hotPotAvailable;
+
+        var result = await restaurant.Chat().Chat(restaurant.Question(question), default);
+
+        if (hotPotAvailable)
+        {
+            Assert.Equal(restaurant.Menu[2].ItemId, Assert.Single(result.Items).ItemId);
+            Assert.Contains("389.000", result.Answer);
+        }
+        else
+        {
+            Assert.Empty(result.Items);
+            Assert.Contains("chưa tìm thấy món lẩu", result.Answer);
+        }
+
+        Assert.Null(restaurant.ChatModelRequest);
+    }
+
+    [Theory]
+    [InlineData("Tôi muốn uống nước", 0)]
+    [InlineData("Tôi muốn gọi tráng miệng", 1)]
+    public async Task MixedDrinkAndDessertCategoryUsesTheItemNameToSeparateCourses(string question, int expectedItem)
+    {
+        var restaurant = new AssistantTestContext();
+        restaurant.Settings.NaturalReply = true;
+        restaurant.Menu[0].CategoryName = "Nước ép & Tráng miệng";
+        restaurant.Menu[0].ItemName = "Nước ép dưa hấu";
+        restaurant.Menu[1].CategoryName = "Nước ép & Tráng miệng";
+        restaurant.Menu[1].ItemName = "Bánh flan";
+        restaurant.Menu[2].CategoryName = "Lẩu & Cơm hải sản";
+
+        var result = await restaurant.Chat().Chat(restaurant.Question(question), default);
+
+        Assert.Equal(restaurant.Menu[expectedItem].ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Null(restaurant.ChatModelRequest);
+    }
+
+    [Theory]
     [InlineData("Tôi đi 4 người thì gọi những món nào?")]
     [InlineData("Gợi ý món cho 4-5 người.")]
     [InlineData("Tôi đi 4 5 người, gọi những món nào?")]

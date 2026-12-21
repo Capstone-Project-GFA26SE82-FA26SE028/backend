@@ -41,15 +41,21 @@ internal static class ChatConversation
     private static readonly Regex LightDescription = Pattern(@"\b(?:nhe bung|mon nhe|thanh dam|light meal|light dish|light and fresh)\b");
     private static readonly Regex PriceQuery = Pattern(@"\b(?:gia|bao nhieu|duoi|re hon|price|cost|how much|under|below|cheaper)\b");
     private static readonly Regex AvailabilityQuery = Pattern(@"\b(?:con khong|con (?:hang|dat|ban)|het hang|dat duoc|available|in stock|sold out|can i order)\b");
-    private static readonly Regex SelectionQuery = Pattern(@"\b(?:goi y|tim mon|mon nao|co mon|mon gi|goi (?:nhung |cac )?mon nao|an (?:nhung |cac )?mon gi|lua chon|what .+ (?:order|choose)|recommend|suggest|show (?:me )?(?:dishes|meals|options)|anything|something|alternatives?)\b");
+    private static readonly Regex SelectionQuery = Pattern(@"\b(?:goi y|tim mon|mon nao|co mon|mon gi|mon (?:danh )?cho|goi (?:nhung |cac )?mon nao|an (?:nhung |cac )?mon gi|lua chon|what .+ (?:order|choose)|recommend|suggest|show (?:me )?(?:dishes|meals|options)|anything|something|alternatives?)\b");
     private static readonly Regex PartyCount = Pattern(@"\b(?:[1-9][0-9]?(?:\s*[-–/]\s*|\s+(?:(?:den|toi|to)\s+)?)(?=[1-9][0-9]?))?(?<count>[1-9][0-9]?|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi|two|three|four|five|six|seven|eight|nine|ten)\s*(?:nguoi|khach|people|guests|persons)\b");
     private static readonly Regex DrinksRequest = Pattern(@"\b(?:do uong|thuc uong|uong (?:nuoc|gi|mon gi)|nuoc (?:gi|nao|uong)|drinks?|beverages?)\b");
     private static readonly Regex DessertRequest = Pattern(@"\b(?:trang mieng|desserts?)\b");
+    private static readonly Regex HotPotRequest = Pattern(@"\b(?:mon lau|(?:co|goi|muon|an|chon|tim) lau|(?:noi|loai) lau|lau (?:gi|nao|khong)|hot[ -]?pots?)\b");
     private static readonly Regex CourseOrder = Pattern(@"\b(?:muon|goi|chon|xem|co|tim|uong (?:nuoc gi|gi)|want|order|choose|show|have)\b");
 
     public static string? RequestedCourse(string question)
     {
-        if (!WantsSelection(question) && !CourseOrder.IsMatch(question))
+        if (HotPotRequest.IsMatch(question))
+        {
+            return MealCourseClassifier.HotPot;
+        }
+
+        if (!WantsSelection(question) && !CourseOrder.IsMatch(question) && !AsksForAlternatives(question))
         {
             return null;
         }
@@ -68,9 +74,9 @@ internal static class ChatConversation
         @"\b(?:va|roi|dong thoi) (?:goi y|cho minh them|cho toi them)\b|\b(?:and|then|also) (?:recommend|suggest|find me)\b"
         + @"|(?:^|[.!?;,])\s*(?:(?:ban |vui long )?(?:goi y them|cho minh them|cho toi them)|(?:please )?(?:recommend|suggest|find me))\b");
     private static readonly Regex Alternatives = Pattern(
-        @"\b(?:goi y (?:mon |cai |nuoc )?khac|mon (?:an |uong |nao |gi )?khac|doi mon(?: khac)?|chon mon khac|xem mon khac|thu mon khac|nuoc khac|do uong khac|cai khac|khac di|con mon (?:nao |gi )?khac|co mon (?:nao |gi )?khac|(?:khong thich|chan) (?:may |nhung |cac |hai |2 )?mon nay|thay the|thay vao do|instead|alternative|other (?:dish|option))\b");
+        @"\b(?:goi y (?:mon |cai |nuoc )?khac|mon (?:an |uong |nao |gi )?khac|doi mon(?: khac)?|chon mon khac|xem mon khac|thu mon khac|nuoc khac|do uong khac|cai khac|khac di|con mon (?:nao |gi )?khac|co mon (?:nao |gi )?khac|(?:mon lau|noi lau|lau|do uong|thuc uong|(?:mon )?trang mieng) (?:nao |gi )?khac|(?:khong thich|chan) (?:may |nhung |cac |hai |2 )?mon nay|thay the|thay vao do|instead|alternative|other (?:dish|option|hot[ -]?pot|drink|dessert)s?)\b");
     private static readonly Regex NegatedAlternatives = Pattern(
-        @"\b(?:dung|khong can|khong muon|do not|don.t)\s+(?:goi y|de xuat|suggest|recommend)(?:\s+them)?\s+(?:mon khac|anything else)\b");
+        @"\b(?:dung|khong can|khong muon|do not|don.t)\s+(?:goi y|de xuat|suggest|recommend)(?:\s+them)?\s+(?:(?:mon|mon lau|lau|do uong|thuc uong|(?:mon )?trang mieng) (?:nao )?khac|anything else|other (?:hot[ -]?pots?|drinks?|desserts?))\b");
     private static readonly Regex Cheaper = Pattern(@"\b(?:re hon|cheaper|less expensive)\b");
     private static readonly Regex Vietnamese = Pattern(@"\b(?:xin chao|cam on|tiep di|minh|chao ban|goi y|mon (?:do|ay|nay|thu|gi|nao|an|nong|nhe)|gia bao nhieu|bao nhieu|con hang|con khong|an gi|am bung|am nguoi|nhe bung|it cay|khong cay|khong an|dau phong|di ung|phuc vu|thuc don|nha hang|duoi|dat duoc|ke chuyen|viet cho|cho hoi)\b");
 

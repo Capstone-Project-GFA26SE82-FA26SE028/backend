@@ -554,8 +554,8 @@ public sealed class ChatService(
         bool MatchesCategory(MenuItemDTO item)
         {
             return course is null
-                ? MealCourseClassifier.IsSharingCategory(item.CategoryName)
-                : MealCourseClassifier.IsRequestedCategory(item.CategoryName, course);
+                ? MealCourseClassifier.IsSharingDish(item)
+                : MealCourseClassifier.IsRequestedCategory(item, course);
         }
 
         var available = source.Items.Where(item => MatchesCategory(item) && AssistantRules.CanRecommend(item)
@@ -580,8 +580,20 @@ public sealed class ChatService(
             return null;
         }
 
-        var label = course == MealCourseClassifier.Drink ? "đồ uống" : "món tráng miệng";
-        var english = course == MealCourseClassifier.Drink ? "drinks" : "desserts";
+        var (label, english) = course switch
+        {
+            MealCourseClassifier.HotPot => ("món lẩu", "hot pot dishes"),
+            MealCourseClassifier.Drink => ("đồ uống", "drinks"),
+            _ => ("món tráng miệng", "desserts")
+        };
+        if (ChatConversation.AsksForAlternatives(question))
+        {
+            var alternativeAnswer = ChatText.Pick(state.Language,
+                $"I couldn't find any other available {english} matching your request.",
+                $"Mình chưa tìm thấy {label} nào khác đang phục vụ phù hợp với yêu cầu của bạn.");
+            return Reply(alternativeAnswer, [], limited, state, guest);
+        }
+
         var answer = ChatText.Pick(state.Language,
             $"I couldn't verify any available {english} matching your request.",
             $"Mình chưa tìm thấy {label} đang phục vụ phù hợp với yêu cầu của bạn.");
