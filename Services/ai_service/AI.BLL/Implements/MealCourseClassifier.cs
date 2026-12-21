@@ -9,10 +9,19 @@ internal static class MealCourseClassifier
     public const string Starter = "Khai vị / Món ăn kèm";
     public const string Drink = "Đồ uống";
     public const string Dessert = "Tráng miệng";
+    public const string HotPot = "Lẩu";
     public const string Other = "Món khác";
 
     private static readonly Regex SharingCategory = new(
-        @"\b(?:lau|hot[ -]?pot|mon chia se|mon dung chung|sharing plates?|family[- ]style)\b",
+        @"\b(?:mon chia se|mon dung chung|sharing plates?|family[- ]style)\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex HotPotCategory = new(
+        @"\b(?:lau|hot[ -]?pots?)\b", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex HotPotName = new(
+        @"^(?:(?:combo|set|noi)\s+)?(?:lau|hot[ -]?pot)\b|\bhot[ -]?pot$",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex MixedFoodCategory = new(
+        @"\b(?:com|mi|bun|pho|nuong|hap|khai vi|rice|noodles?|grill(?:ed)?|starters?)\b",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private static readonly Regex DrinkCategory = new(
@@ -21,18 +30,32 @@ internal static class MealCourseClassifier
     private static readonly Regex DessertCategory = new(
         @"^(?:kem|che)(?:\s|$)|\b(?:trang mieng|banh ngot|trai cay|hoa qua|desserts?|sweets?|cakes?|puddings?|flan|fruit|ice cream)\b",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex DrinkName = new(
+        @"^(?:tra|nuoc|ca phe|cafe|coffee|sinh to|bia|ruou|soda|juice|tea|cocktail|mocktail|coca|pepsi|sprite)\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
-    public static bool IsSharingCategory(string category)
+    public static bool IsSharingDish(MenuItemDTO item)
     {
-        return SharingCategory.IsMatch(ChatConversation.Fold(category));
+        var category = ChatConversation.Fold(item.CategoryName);
+        return SharingCategory.IsMatch(category)
+            || (HotPotCategory.IsMatch(category) && IsRequestedCategory(item, HotPot));
     }
 
-    public static bool IsRequestedCategory(string category, string course)
+    public static bool IsRequestedCategory(MenuItemDTO item, string course)
     {
-        var folded = ChatConversation.Fold(category);
+        var category = ChatConversation.Fold(item.CategoryName);
+        var name = ChatConversation.Fold(item.ItemName).Trim();
+        if (course == HotPot)
+        {
+            return HotPotName.IsMatch(name)
+                || (HotPotCategory.IsMatch(category) && !MixedFoodCategory.IsMatch(category));
+        }
+
+        var hasDrinks = DrinkCategory.IsMatch(category);
+        var hasDesserts = DessertCategory.IsMatch(category);
         return course == Drink
-            ? DrinkCategory.IsMatch(folded)
-            : DessertCategory.IsMatch(folded);
+            ? hasDrinks && (!hasDesserts || DrinkName.IsMatch(name))
+            : hasDesserts && (!hasDrinks || (!DrinkName.IsMatch(name) && DessertCategory.IsMatch(name)));
     }
 
     private static readonly string[] DrinkKeywords =
