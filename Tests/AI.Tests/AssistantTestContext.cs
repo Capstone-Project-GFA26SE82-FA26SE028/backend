@@ -61,11 +61,11 @@ public sealed class AssistantTestContext : IGuestAccessClient, ICatalogMenuClien
     }
 
     public ChatService Chat(IAssistantModelClient? model = null, TimeProvider? clock = null,
-        IRestaurantChatClient? restaurantClient = null)
+        IRestaurantChatClient? restaurantClient = null, IPopularMenuClient? popularMenu = null)
     {
         var options = Options.Create(Settings);
         return new ChatService(this, new MenuContextReader(this, options), model ?? this, tokens, options,
-            clock ?? TimeProvider.System, restaurantClient: restaurantClient);
+            clock ?? TimeProvider.System, popularMenu, restaurantClient);
     }
 
     public RecommendationService Recommendations(IAssistantModelClient? model = null)

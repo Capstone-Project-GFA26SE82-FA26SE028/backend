@@ -4,6 +4,7 @@ namespace AI.Common.DTOs;
 
 public sealed record ModelItemDTO(string Key, string Name, string Category, string? Description, decimal? Price, bool CanOrder)
 {
+    public string? ImageUrl { get; init; }
     public int? PreparationTimeMinutes { get; init; }
     public string? OptionSummary { get; init; }
     public int OrderedQuantity { get; init; }
@@ -25,7 +26,11 @@ public sealed record ChatModelRequestDTO(string Message, IReadOnlyList<Conversat
     public bool RequiresLightMeal { get; init; }
     public string Preference { get; init; } = "none";
     public string DefaultLanguage { get; init; } = "vi";
+    public string? QuestionGuidance { get; init; }
     public decimal? MaximumPrice { get; init; }
+    public decimal? MinimumPrice { get; init; }
+    public bool StrictMinimumPrice { get; init; }
+    public bool StrictMaximumPrice { get; init; }
     public RestaurantChatContextDTO? RestaurantContext { get; init; }
     public string? MealPeriod { get; init; }
     public IReadOnlyList<string> TopOrderedSummary { get; init; } = [];

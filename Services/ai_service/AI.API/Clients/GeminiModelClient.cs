@@ -21,6 +21,10 @@ public sealed class GeminiModelClient(
     ILogger<GeminiModelClient> logger) : IAssistantModelClient, IAssistantToolsModelClient, IModelStatusProvider
 {
     private const string ApiKeyHeader = "x-goog-api-key";
+    private static readonly HttpClient MenuImages = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    {
+        MaxResponseContentBufferSize = 1024 * 1024
+    };
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -63,7 +67,12 @@ public sealed class GeminiModelClient(
             For price/details AND a food concern, return menu + informationKeys + needsFoodVerification. For facts AND extra suggestions, menu with both key lists.
             food_concern: food complaints. restaurant: address/hours/contact/policy. greeting: small talk. out_of_scope: unrelated.
             maximumPrice: explicit VND ceiling or null. Unmatched named dishes: no informationKeys. No invented discounts/combos/facts.
-            """, ChatInput(request), schema, ct);
+            Vietnamese examples: "món thứ hai bao nhiêu?" asks for the referenced dish's price; "có món khác không?" requests alternatives; "bỏ giới hạn giá" clears the budget; "món này có đậu phộng không?" requires food verification; "quán mở cửa mấy giờ?" asks for restaurant hours.
+            questionGuidance describes how to handle a matched common question. Resolve dish references using context and keep current constraints. Menu details are keyed by dish. Sales figures cover 30 days only. Use data matching the requested period and category. Missing data requires clarification or an empty selection.
+            Menu photos may accompany the input with a matching key. Use photos only for visible presentation. Prices, availability, ingredients and allergens cannot be verified from a photo.
+            """, ChatInput(request), schema, ct,
+            request.Menu.OrderByDescending(item => request.ReferencedItems.Contains(item.Key))
+                .Where(item => !string.IsNullOrEmpty(item.ImageUrl)).Take(2).ToArray());
     }
 
     private static object ChatInput(ChatModelRequestDTO request)
@@ -72,6 +81,7 @@ public sealed class GeminiModelClient(
         {
             request.Message,
             request.DefaultLanguage,
+            request.QuestionGuidance,
             History = request.History.Select(turn => new[] { turn.Role, turn.Content }).ToArray(),
             Context = new
             {
@@ -82,12 +92,21 @@ public sealed class GeminiModelClient(
                 request.RequiresLightMeal,
                 request.Preference,
                 request.RestaurantContext,
-                request.MaximumPrice
+                request.MaximumPrice,
+                request.MinimumPrice,
+                request.StrictMinimumPrice,
+                request.StrictMaximumPrice
             },
             Menu = request.Menu.Select(item => new object?[]
             {
                 item.Key, item.Name, item.Category, item.Price, item.CanOrder, item.Description
-            }).ToArray()
+            }).ToArray(),
+            MenuDetails = request.QuestionGuidance is null ? null : request.Menu.ToDictionary(item => item.Key, item => new
+            {
+                item.PreparationTimeMinutes,
+                item.OptionSummary,
+                OrderedPortionsLast30Days = item.OrderedQuantity > 0 ? (int?)item.OrderedQuantity : null
+            })
         };
     }
 
@@ -200,7 +219,50 @@ public sealed class GeminiModelClient(
         };
     }
 
-    private async Task<T> Generate<T>(string instructions, object data, object schema, CancellationToken ct)
+    private static async Task<object[]> ReadMenuImage(ModelItemDTO item, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(item.ImageUrl, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps || uri.Host != "res.cloudinary.com"
+            || !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Query.Length != 0
+            || !uri.AbsolutePath.Contains("/image/upload/", StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        using var imageTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        imageTimeout.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            using var response = await MenuImages.GetAsync(uri, imageTimeout.Token);
+            var mimeType = response.Content.Headers.ContentType?.MediaType;
+            if (!response.IsSuccessStatusCode || mimeType is not ("image/jpeg" or "image/png" or "image/webp"))
+            {
+                return [];
+            }
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(imageTimeout.Token);
+            if (bytes.Length == 0)
+            {
+                return [];
+            }
+
+            return [
+                new { text = $"Catalog photo for menu key {item.Key}:" },
+                new { inlineData = new { mimeType, data = Convert.ToBase64String(bytes) } }
+            ];
+        }
+        catch (HttpRequestException)
+        {
+            return [];
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    private async Task<T> Generate<T>(string instructions, object data, object schema, CancellationToken ct,
+        IReadOnlyList<ModelItemDTO>? menuImages = null)
     {
         if (string.IsNullOrWhiteSpace(settings.Value.ApiKey))
         {
@@ -223,10 +285,20 @@ public sealed class GeminiModelClient(
                 throw new AIException(413, "The conversation is too long for the assistant. Please shorten your question or history.");
             }
 
+            var inputParts = new List<object> { new { text = content } };
+            if (menuImages is { Count: > 0 })
+            {
+                var imageParts = await Task.WhenAll(menuImages.Select(item => ReadMenuImage(item, timeout.Token)));
+                foreach (var imagePartsForItem in imageParts)
+                {
+                    inputParts.AddRange(imagePartsForItem);
+                }
+            }
+
             var payload = new
             {
                 systemInstruction = new { parts = new[] { new { text = instructions } } },
-                contents = new[] { new { role = "user", parts = new[] { new { text = content } } } },
+                contents = new[] { new { role = "user", parts = inputParts } },
                 generationConfig = new
                 {
                     maxOutputTokens = settings.Value.MaximumOutputTokens,

@@ -63,7 +63,10 @@ public static class AssistantRules
         return items.Select(pair => new ModelItemDTO(pair.Key,
             Shorten(pair.Value.ItemName, 80), Shorten(pair.Value.CategoryName, 60),
             pair.Value.Description is null ? null : Shorten(pair.Value.Description, 100),
-            pair.Value.Price, CanRecommend(pair.Value))).ToArray();
+            pair.Value.Price, CanRecommend(pair.Value))
+        {
+            ImageUrl = pair.Value.ImageUrl
+        }).ToArray();
     }
 
     private static string Shorten(string text, int maximum)

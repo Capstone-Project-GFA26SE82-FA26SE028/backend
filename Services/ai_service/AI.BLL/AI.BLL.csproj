@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../../docs/ai-chat-question-examples.md" LogicalName="AI.Chat.QuestionExamples" />
     <ProjectReference Include="../AI.Common/AI.Common.csproj" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="9.0.7" />
   </ItemGroup>
