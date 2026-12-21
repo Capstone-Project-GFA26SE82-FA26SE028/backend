@@ -22,7 +22,7 @@ internal static class ChatConversation
     private static readonly Regex PresentedLine = Pattern(@"^.+:\s*(?:[0-9]|price not available|chua co gia)");
     private static readonly Regex Restore = Pattern($@"\b(?:{RestoreVietnamese}|{RestoreEnglish})\b");
     private static readonly Regex ClearBudget = Pattern(@"\b(?:khong (?:gioi han|can gioi han) gia|bo gioi han (?:gia|ngan sach)|ngan sach khong gioi han|no (?:price limit|budget limit)|any price|remove the budget)\b");
-    private static readonly Regex Budget = Pattern(@"\b(?<op>it nhat|toi thieu|khong duoi|khong tren|tren|cao hon|lon hon|hon|duoi|thap hon|nho hon|toi da|khong qua|khong vuot qua|tam|khoang|ngan sach(?: la)?|at least|no less than|no more than|more than|greater than|above|over|under|below|less than|up to|at most|budget(?: of| is)?|around|about|mon nao(?: gia)?(?=\s+[0-9]+(?:[.,][0-9]{3})*\s*(?:k|nghin|ngan|thousand|vnd|dong|d)\b))\s*(?<amount>[0-9]+(?:[.,][0-9]{3})*)(?:\s*(?<scale>k|nghin|ngan|thousand)|\s*(?:vnd|dong|d))?\b(?![.,][0-9])");
+    private static readonly Regex Budget = Pattern(@"\b(?<op>it nhat|toi thieu|khong duoi|khong tren|tren|cao hon|lon hon|hon|duoi|thap hon|nho hon|toi da|khong qua|khong vuot qua|tam|khoang|ngan sach(?: la)?|at least|no less than|no more than|more than|greater than|above|over|under|below|less than|up to|at most|budget(?: of| is)?|around|about|mon nao(?: gia)?(?=\s+[0-9]+(?:[.,][0-9]{3})*\s*(?:k|nghin|ngan|thousand|vnd|dong|d)\b))\s*(?<amount>[0-9]+(?:[.,][0-9]{3})*)(?:\s*(?<scale>k|nghin|ngan|thousand)|\s*(?:vnd|dong|d))?\b(?![.,][0-9]|\s*(?:nguoi|khach|people|guests|persons)\b)");
     private static readonly Regex FoodFacts = Pattern(@"\b(?:allerg\w*|vegan|vegetarian|halal|kosher|gluten|spicy|spice|ingredient\w*|nut.free|dairy.free|di ung|an chay|thuan chay|(?:it|khong|do|mon|co) cay|cay khong|mon chay|thanh phan|nguyen lieu|co (?:chua |dung )?(?:dau phong|lac|hai san|sua|trung)|moi sung|sung moi|noi me day|noi man|noi ban|kho tho|khong an duoc|cannot eat|can.t eat|throat (?:closes|swells)|lips? swell|break out|food reaction)\b");
     private static readonly Regex Allergy = Pattern(@"\b(?:allerg\w*|di ung|moi sung|sung moi|noi me day|noi man|noi ban|kho tho|throat (?:closes|swells)|lips? swell|break out|food reaction)\b");
     private static readonly Regex DietaryRestriction = Pattern(@"\b(?:khong (?:an|dung) duoc|khong an cay|minh an chay|toi an chay|chi an chay|it cay|i (?:am|m) (?:vegan|vegetarian)|i can.t eat|i cannot eat|no spicy food|not (?:too )?spicy|avoid (?:spice|gluten|dairy))\b");
@@ -41,7 +41,29 @@ internal static class ChatConversation
     private static readonly Regex LightDescription = Pattern(@"\b(?:nhe bung|mon nhe|thanh dam|light meal|light dish|light and fresh)\b");
     private static readonly Regex PriceQuery = Pattern(@"\b(?:gia|bao nhieu|duoi|re hon|price|cost|how much|under|below|cheaper)\b");
     private static readonly Regex AvailabilityQuery = Pattern(@"\b(?:con khong|con (?:hang|dat|ban)|het hang|dat duoc|available|in stock|sold out|can i order)\b");
-    private static readonly Regex SelectionQuery = Pattern(@"\b(?:goi y|tim mon|mon nao|co mon|mon gi|lua chon|what .+ (?:order|choose)|recommend|suggest|show (?:me )?(?:dishes|meals|options)|anything|something|alternatives?)\b");
+    private static readonly Regex SelectionQuery = Pattern(@"\b(?:goi y|tim mon|mon nao|co mon|mon gi|goi (?:nhung |cac )?mon nao|an (?:nhung |cac )?mon gi|lua chon|what .+ (?:order|choose)|recommend|suggest|show (?:me )?(?:dishes|meals|options)|anything|something|alternatives?)\b");
+    private static readonly Regex PartyCount = Pattern(@"\b(?:[1-9][0-9]?(?:\s*[-–/]\s*|\s+(?:(?:den|toi|to)\s+)?)(?=[1-9][0-9]?))?(?<count>[1-9][0-9]?|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi|two|three|four|five|six|seven|eight|nine|ten)\s*(?:nguoi|khach|people|guests|persons)\b");
+    private static readonly Regex DrinksRequest = Pattern(@"\b(?:do uong|thuc uong|uong (?:nuoc|gi|mon gi)|nuoc (?:gi|nao|uong)|drinks?|beverages?)\b");
+    private static readonly Regex DessertRequest = Pattern(@"\b(?:trang mieng|desserts?)\b");
+    private static readonly Regex CourseOrder = Pattern(@"\b(?:muon|goi|chon|xem|co|tim|uong (?:nuoc gi|gi)|want|order|choose|show|have)\b");
+
+    public static string? RequestedCourse(string question)
+    {
+        if (!WantsSelection(question) && !CourseOrder.IsMatch(question))
+        {
+            return null;
+        }
+
+        var drinks = DrinksRequest.IsMatch(question);
+        var dessert = DessertRequest.IsMatch(question);
+        if (drinks == dessert)
+        {
+            return null;
+        }
+
+        return drinks ? MealCourseClassifier.Drink : MealCourseClassifier.Dessert;
+    }
+    private static readonly Regex KeepBudget = Pattern(@"\b(?:giu (?:nguyen )?(?:muc gia|ngan sach)|ngan sach (?:cu|do|vua roi)|muc gia (?:cu|do|vua roi)|same budget|same price range)\b");
     private static readonly Regex AdditionalSelection = Pattern(
         @"\b(?:va|roi|dong thoi) (?:goi y|cho minh them|cho toi them)\b|\b(?:and|then|also) (?:recommend|suggest|find me)\b"
         + @"|(?:^|[.!?;,])\s*(?:(?:ban |vui long )?(?:goi y them|cho minh them|cho toi them)|(?:please )?(?:recommend|suggest|find me))\b");
@@ -175,6 +197,29 @@ internal static class ChatConversation
     public static bool HasPriceFilter(string question)
     {
         return Budget.IsMatch(question);
+    }
+
+    public static int? MealPartySize(string question)
+    {
+        if (!WantsSelection(question))
+        {
+            return null;
+        }
+
+        var count = PartyCount.Match(question).Groups["count"].Value;
+        return count switch
+        {
+            "hai" or "two" => 2,
+            "ba" or "three" => 3,
+            "bon" or "tu" or "four" => 4,
+            "nam" or "five" => 5,
+            "sau" or "six" => 6,
+            "bay" or "seven" => 7,
+            "tam" or "eight" => 8,
+            "chin" or "nine" => 9,
+            "muoi" or "ten" => 10,
+            _ => int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out var size) ? size : null
+        };
     }
 
     public static bool WithinBudget(MenuItemDTO item, ChatContextDTO context, decimal? cheaperThan)
@@ -413,7 +458,9 @@ internal static class ChatConversation
         var strictMinimum = state.StrictMinimumPrice;
         var strictMaximum = state.StrictPriceLimit;
         var budgets = Budget.Matches(question);
-        if (budgets.Count > 0 || ClearBudget.IsMatch(question))
+        if (budgets.Count > 0 || ClearBudget.IsMatch(question)
+            || (!KeepBudget.IsMatch(question) && (MealPartySize(question).HasValue
+                || (RequestedCourse(question) is not null && !AsksForAlternatives(question)))))
         {
             minimum = null;
             maximum = null;

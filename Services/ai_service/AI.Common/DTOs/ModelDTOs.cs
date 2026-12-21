@@ -27,6 +27,7 @@ public sealed record ChatModelRequestDTO(string Message, IReadOnlyList<Conversat
     public string Preference { get; init; } = "none";
     public string DefaultLanguage { get; init; } = "vi";
     public string? QuestionGuidance { get; init; }
+    public int? PartySize { get; init; }
     public decimal? MaximumPrice { get; init; }
     public decimal? MinimumPrice { get; init; }
     public bool StrictMinimumPrice { get; init; }

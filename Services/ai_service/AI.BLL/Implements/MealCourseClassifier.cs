@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using AI.Common.DTOs;
 
 namespace AI.BLL.Implements;
@@ -9,6 +10,30 @@ internal static class MealCourseClassifier
     public const string Drink = "Đồ uống";
     public const string Dessert = "Tráng miệng";
     public const string Other = "Món khác";
+
+    private static readonly Regex SharingCategory = new(
+        @"\b(?:lau|hot[ -]?pot|mon chia se|mon dung chung|sharing plates?|family[- ]style)\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    private static readonly Regex DrinkCategory = new(
+        @"^(?:nuoc|tra)$|\b(?:do uong|thuc uong|giai khat|nuoc (?:ngot|ep|suoi|khoang|dong chai|dua)|ca phe|cafe|coffee|tra (?:sua|trai cay|nong|lanh)|sinh to|bia|ruou|drinks?|beverages?|tea|soda|juices?|cocktails?|mocktails?)\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex DessertCategory = new(
+        @"^(?:kem|che)(?:\s|$)|\b(?:trang mieng|banh ngot|trai cay|hoa qua|desserts?|sweets?|cakes?|puddings?|flan|fruit|ice cream)\b",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    public static bool IsSharingCategory(string category)
+    {
+        return SharingCategory.IsMatch(ChatConversation.Fold(category));
+    }
+
+    public static bool IsRequestedCategory(string category, string course)
+    {
+        var folded = ChatConversation.Fold(category);
+        return course == Drink
+            ? DrinkCategory.IsMatch(folded)
+            : DessertCategory.IsMatch(folded);
+    }
 
     private static readonly string[] DrinkKeywords =
     [
