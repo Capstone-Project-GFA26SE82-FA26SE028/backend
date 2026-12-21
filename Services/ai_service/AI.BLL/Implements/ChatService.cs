@@ -44,6 +44,13 @@ public sealed class ChatService(
         var detectedLanguage = ChatConversation.PreferredLanguage(request.Message);
         var language = detectedLanguage.Length > 0 ? detectedLanguage : state.Language;
         state = state with { Language = language };
+        var rankings = ChatPriceQuestion.Rankings(question);
+        if ((rankings.HighestPrice || rankings.BestSeller) && !ChatConversation.AsksFoodFacts(question)
+            && !ChatConversation.HasPriceFilter(question))
+        {
+            return await ReplyWithRankings(request, guest, state, rankings, ct);
+        }
+
         var restaurantFact = RestaurantChat.Fact(question);
         if (restaurantFact is "address" or "travel"
             || (restaurantFact is not null && !ChatConversation.WantsSelection(question)))
@@ -289,7 +296,7 @@ public sealed class ChatService(
         state = state with { Language = language };
 
         var named = ChatConversation.NamedItems(question, source.Items);
-        var (references, _) = ChatConversation.References(question, named, state.PresentedItems);
+        var (references, ambiguous) = ChatConversation.References(question, named, state.PresentedItems);
         var wantsAlternative = ChatConversation.AsksForAlternatives(question)
             && !(ChatConversation.Restores(question) && references.Count > 0);
         var previouslyPresented = state.PresentedItems;
@@ -314,6 +321,13 @@ public sealed class ChatService(
                 && !ChatConversation.WantsCheaper(question)))
         {
             return await ReplyWithPriceMatches(request, guest, source, state, wantsAlternative ? [] : references, question, ct);
+        }
+
+        if (ambiguous && !wantsAlternative)
+        {
+            AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+            return Reply("Bạn muốn hỏi món nào? Bạn có thể cho mình tên món hoặc vị trí của món trong danh sách vừa rồi.",
+                [], source.TotalCount > source.Items.Count, state, guest);
         }
 
         var activeReferences = wantsAlternative ? Array.Empty<Guid>() : references;
@@ -547,15 +561,120 @@ public sealed class ChatService(
                 "The restaurant currently has no available dishes matching that price.",
                 "Hiện tại nhà hàng chưa phục vụ món nào phù hợp với mức giá này.");
 
-        var alternativeIds = source.Items.Where(AssistantRules.CanRecommend).Select(item => item.ItemId).ToArray();
-        var alternativeState = state with { MinimumPrice = null, MaximumPrice = null };
-        selected = await ReadSelected(request, guest, alternativeIds, alternativeState, true, null, ct);
-        if (selected.Count > 0)
+        if (state.MinimumPrice is decimal minimum)
         {
-            answer += "\n" + Answer(selected, state.Language, alternativeState, true, false, limited);
+            var highest = await ReadHighestPriceAlternative(request, guest,
+                source.Items.Where(AssistantRules.CanRecommend).ToArray(), state, ct);
+            if (highest is not null)
+            {
+                if (ChatConversation.WithinBudget(highest, state, null)
+                    && (references.Count == 0 || references.Contains(highest.ItemId)))
+                {
+                    return Reply(Answer([highest], state.Language, state, true, false, limited), [highest], limited, state, guest);
+                }
+
+                if (highest.Price < minimum || (state.StrictMinimumPrice && highest.Price == minimum))
+                {
+                    var suggestion = ChatText.Pick(state.Language,
+                        "The restaurant has other dishes. You can try the highest-priced option I found:",
+                        "Nhà hàng còn có các món khác. Bạn có thể thử món có giá cao nhất mình tìm được:");
+                    answer += "\n" + suggestion + "\n" + ChatAnswer.Item(highest, state.Language, "recommendation", null, false);
+                    return Reply(answer, [highest], limited, state, guest);
+                }
+            }
         }
 
-        return Reply(answer, selected, limited, state, guest);
+        return Reply(answer, [], limited, state, guest);
+    }
+
+    private async Task<ChatResponseDTO> ReplyWithRankings(ChatRequestDTO request, VerifiedGuest guest,
+        ChatContextDTO state, (bool HighestPrice, bool BestSeller) rankings, CancellationToken ct)
+    {
+        var language = state.Language;
+        var answers = new List<string>();
+        var items = new List<MenuItemDTO>();
+        var limited = false;
+        if (rankings.HighestPrice)
+        {
+            var source = await menu.Read(request.Guest, guest.RestaurantId, ct);
+            limited = source.TotalCount > source.Items.Count;
+            var highest = await ReadHighestPriceAlternative(request, guest,
+                source.Items.Where(AssistantRules.CanRecommend).ToArray(), new ChatContextDTO(), ct);
+            if (highest is null)
+            {
+                answers.Add(ChatText.Pick(language, "I couldn't verify a highest-priced dish that is available to order.",
+                    "Mình chưa xác nhận được món có giá cao nhất đang phục vụ."));
+            }
+            else
+            {
+                var label = limited
+                    ? ChatText.Pick(language, "The highest-priced orderable dish in the menu I checked is", "Món đang phục vụ có giá cao nhất trong phần thực đơn mình đã kiểm tra là")
+                    : ChatText.Pick(language, "The highest-priced dish available to order is", "Món đắt nhất đang phục vụ là");
+                answers.Add($"{label} {ChatText.ItemLabel(highest.ItemName)} — {ChatText.Money(highest.Price!.Value, language)}.");
+                items.Add(highest);
+            }
+        }
+
+        if (rankings.BestSeller)
+        {
+            const int days = 30;
+            var insights = popularMenu is null ? null
+                : await popularMenu.GetMenuInsightsAsync(request.Guest, guest, 1, days, ct);
+            var top = insights?.RestaurantPopular.OrderByDescending(entry => entry.TotalQuantity)
+                .ThenByDescending(entry => entry.OrderCount).ThenBy(entry => entry.ItemId).FirstOrDefault();
+            var item = top is { TotalQuantity: > 0 }
+                ? await menu.Refresh(request.Guest, guest.RestaurantId, top.ItemId, ct)
+                : null;
+            if (item is null)
+            {
+                answers.Add(ChatText.Pick(language, "I don't have verified data to identify the bestseller over the last 30 days.",
+                    "Mình chưa có đủ dữ liệu đã xác nhận để xác định món bán chạy nhất trong 30 ngày qua."));
+            }
+            else
+            {
+                var name = ChatText.ItemLabel(item.ItemName);
+                var answer = ChatText.Pick(language,
+                    $"The bestseller over the last 30 days is {name}, with {top!.TotalQuantity} portions ordered.",
+                    $"Món bán chạy nhất trong 30 ngày qua là {name}, với {top!.TotalQuantity} phần được gọi.");
+                if (item.Price is decimal price)
+                {
+                    var amount = ChatText.Money(price, language);
+                    answer += ChatText.Pick(language, $" Current listed price: {amount}.", $" Giá hiện tại: {amount}.");
+                }
+
+                if (!item.CanOrder)
+                {
+                    answer += ChatText.Pick(language, " This dish is currently unavailable to order.", " Món này hiện chưa thể đặt.");
+                }
+
+                answers.Add(answer);
+                items.Add(item);
+            }
+        }
+
+        AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+        return Reply(string.Join("\n", answers), items.DistinctBy(item => item.ItemId).ToArray(), limited, state, guest);
+    }
+
+    private async Task<MenuItemDTO?> ReadHighestPriceAlternative(ChatRequestDTO request, VerifiedGuest guest,
+        IReadOnlyList<MenuItemDTO> items, ChatContextDTO state, CancellationToken ct)
+    {
+        MenuItemDTO? highest = null;
+        foreach (var batch in items.Where(item => !ChatConversation.IsExcluded(item, state)).Chunk(8))
+        {
+            var refreshed = await Task.WhenAll(batch.Select(item => menu.Refresh(request.Guest, guest.RestaurantId, item.ItemId, ct)));
+            foreach (var item in refreshed)
+            {
+                if (item is not null && AssistantRules.CanRecommend(item)
+                    && !ChatConversation.IsExcluded(item, state) && ChatConversation.MatchesPreference(item, state)
+                    && (highest is null || item.Price > highest.Price))
+                {
+                    highest = item;
+                }
+            }
+        }
+
+        return highest;
     }
 
     private async Task<IReadOnlyList<MenuItemDTO>> NaturalCandidates(
@@ -720,6 +839,7 @@ public sealed class ChatService(
                 item.Price,
                 item.CanOrder)
             {
+                ImageUrl = item.ImageUrl,
                 PreparationTimeMinutes = item.PreparationTimeMinutes,
                 OptionSummary = item.OptionSummary,
                 OrderedQuantity = soldCount,
@@ -774,6 +894,7 @@ public sealed class ChatService(
 
         return new ChatModelRequestDTO(request.Message, history, menuItems)
         {
+            QuestionGuidance = ChatQuestionExamples.Guidance(request.Message),
             PreviousItems = state.PresentedItems.Select(id => keysById.GetValueOrDefault(id)).ToArray(),
             ReferencedItems = references.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
             ExcludedItems = state.ExcludedItems.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
@@ -784,6 +905,9 @@ public sealed class ChatService(
             Preference = state.Preference,
             DefaultLanguage = "vi",
             MaximumPrice = state.MaximumPrice,
+            MinimumPrice = state.MinimumPrice,
+            StrictMinimumPrice = state.StrictMinimumPrice,
+            StrictMaximumPrice = state.StrictPriceLimit,
             TopOrderedSummary = topOrderedSummary,
             Categories = categories,
             IsCustomerLoggedIn = insights.IsCustomerAuthenticated,
@@ -916,6 +1040,7 @@ public sealed class ChatService(
                 .Select(turn => turn with { Content = turn.Content[..Math.Min(180, turn.Content.Length)] }).ToArray(),
             AssistantRules.ModelItems(keyed))
         {
+            QuestionGuidance = ChatQuestionExamples.Guidance(request.Message),
             PreviousItems = state.PresentedItems.Select(id => keysById.GetValueOrDefault(id)).ToArray(),
             ReferencedItems = references.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
             ExcludedItems = state.ExcludedItems.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
@@ -923,7 +1048,10 @@ public sealed class ChatService(
             RequiresLightMeal = state.RequiresLightMeal,
             Preference = state.Preference,
             DefaultLanguage = state.Language,
-            MaximumPrice = state.MaximumPrice
+            MaximumPrice = state.MaximumPrice,
+            MinimumPrice = state.MinimumPrice,
+            StrictMinimumPrice = state.StrictMinimumPrice,
+            StrictMaximumPrice = state.StrictPriceLimit
         };
     }
 

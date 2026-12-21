@@ -1,3 +1,4 @@
+using AI.BLL.Interfaces;
 using AI.Common.DTOs;
 using AI.Common.Exceptions;
 
@@ -5,6 +6,142 @@ namespace AI.Tests;
 
 public sealed class ChatServiceTests
 {
+    [Theory]
+    [InlineData(false, "GOI Y CHO MINH MOT MON CHINH!")]
+    [InlineData(true, "Gợi ý cho mình một món chính.")]
+    [InlineData(true, "Goi y cho minh mot mon chinh nhe")]
+    public async Task CommonQuestionPassesItsGuidanceWithCurrentMenu(bool naturalReply, string question)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = naturalReply;
+        context.Menu[0].Price = 73000;
+
+        await context.Chat().Chat(context.Question(question), default);
+
+        var request = Assert.IsType<ChatModelRequestDTO>(context.ChatModelRequest);
+        Assert.Contains("trạng thái món", request.QuestionGuidance);
+        Assert.Contains(request.Menu, item => item.Name == context.Menu[0].ItemName && item.Price == 73000);
+    }
+
+    [Fact]
+    public async Task ExpandedQuestionKeepsTheDishFromThePreviousReply()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        var chat = context.Chat();
+        var previous = await chat.Chat(context.Question("Món nào đắt nhất?"), default);
+        var item = Assert.Single(previous.Items);
+
+        await chat.Chat(context.Question("Cho mình xem ảnh món đầu tiên.") with
+        {
+            ConversationContext = previous.ConversationContext
+        }, default);
+
+        var request = Assert.IsType<ChatModelRequestDTO>(context.ChatModelRequest);
+        var key = Assert.Single(request.ReferencedItems);
+        Assert.Equal(item.ItemName, Assert.Single(request.Menu, dish => dish.Key == key).Name);
+        Assert.Contains("Gắn ảnh vào đúng món", request.QuestionGuidance);
+    }
+
+    [Fact]
+    public async Task NaturalChatAsksWhichDishWhenThePriorListDoesNotContainThatPosition()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+
+        var result = await context.Chat().Chat(context.Question("Cho mình xem ảnh món thứ hai."), default);
+
+        Assert.Contains("Bạn muốn hỏi món nào?", result.Answer);
+        Assert.Empty(result.Items);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Fact]
+    public async Task NaturalChatKeepsTheNamedSeafoodDishAsTheReference()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Menu[0].ItemName = "Món hải sản nướng";
+
+        await context.Chat().Chat(context.Question("Cho mình xem ảnh món hải sản nướng."), default);
+
+        var request = Assert.IsType<ChatModelRequestDTO>(context.ChatModelRequest);
+        var key = Assert.Single(request.ReferencedItems);
+        Assert.Equal(context.Menu[0].ItemName, Assert.Single(request.Menu, dish => dish.Key == key).Name);
+    }
+
+    [Theory]
+    [InlineData(false, "Món nào đắt nhất?")]
+    [InlineData(true, "Mon nao mac nhat?")]
+    [InlineData(true, "Món có giá cao nhất là món gì?")]
+    [InlineData(false, "What's the most expensive dish?")]
+    public async Task HighestPricedDishUsesRefreshedMenu(bool naturalReply, string question)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = naturalReply;
+        context.Menu[0].CanOrder = false;
+        context.Menu[0].Price = 300000;
+        context.Refresh = id =>
+        {
+            var item = context.Menu.Single(dish => dish.ItemId == id);
+            if (item.ItemId == context.Menu[1].ItemId)
+            {
+                item.Price = 120000;
+            }
+
+            return item;
+        };
+
+        var result = await context.Chat().Chat(context.Question(question), default);
+
+        Assert.Equal(context.Menu[1].ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Contains(context.Menu[1].ItemName, result.Answer);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Theory]
+    [InlineData("Món nào là best seller?")]
+    [InlineData("Món nào bán chạy nhất?")]
+    [InlineData("Món nào được gọi nhiều nhất?")]
+    public async Task BestSellerUsesRestaurantOrdersAndCurrentPrice(string question)
+    {
+        var context = new AssistantTestContext();
+        var top = context.Menu[1];
+        top.Price = 24000;
+        top.CanOrder = false;
+        var orders = new ChatSalesClient(new PopularMenuItemDTO(top.ItemId, 87, 16));
+
+        var result = await context.Chat(popularMenu: orders).Chat(context.Question(question), default);
+
+        Assert.Equal(top.ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Contains("87 phần", result.Answer);
+        Assert.Contains("24.000", result.Answer);
+        Assert.Contains("chưa thể đặt", result.Answer);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Fact]
+    public async Task RankingsReportBothCriteriaAndMissingSalesData()
+    {
+        var context = new AssistantTestContext();
+        var result = await context.Chat().Chat(context.Question("Món đắt nhất và best seller là món nào?"), default);
+
+        Assert.Equal(context.Menu[0].ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Contains("chưa có đủ dữ liệu", result.Answer);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    private sealed class ChatSalesClient(PopularMenuItemDTO top) : IPopularMenuClient
+    {
+        public Task<PopularMenuContextDTO> GetMenuInsightsAsync(GuestContext guest, VerifiedGuest verifiedGuest,
+            int limit, int days, CancellationToken ct)
+        {
+            Assert.Equal(1, limit);
+            Assert.Equal(30, days);
+            return Task.FromResult(new PopularMenuContextDTO([top], [], false, null));
+        }
+    }
+
     [Fact]
     public async Task NaturalReplyUsesRefreshedCatalogDataInsteadOfModelClaims()
     {
@@ -556,6 +693,29 @@ public sealed class ChatServiceTests
     }
 
     [Fact]
+    public async Task PriceAboveMenuSuggestsOnlyTheHighestOrderableDishWithItsPhoto()
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Menu[0].Price = 160000;
+        context.Menu[0].CanOrder = false;
+        context.Menu[1].Price = 90000;
+        context.Menu[2].Price = 120000;
+        context.Menu[2].ImageUrl = "https://res.cloudinary.com/example/image/upload/catalog/items/fries.jpg";
+
+        var result = await context.Chat().Chat(context.Question("có món nào trên 500k ko"), default);
+
+        var item = Assert.Single(result.Items);
+        Assert.Equal(context.Menu[2].ItemId, item.ItemId);
+        Assert.Equal(120000m, item.Price);
+        Assert.Equal(context.Menu[2].ImageUrl, item.ImageUrl);
+        Assert.Contains("Hiện tại nhà hàng chưa phục vụ món nào phù hợp với mức giá này.", result.Answer);
+        Assert.Contains("Nhà hàng còn có các món khác.", result.Answer);
+        Assert.Contains(item.ItemName, result.Answer);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Fact]
     public async Task NaturalPriceQueryLabelsDishesAtStrictMinimumAsAlternatives()
     {
         var context = new AssistantTestContext();
@@ -588,8 +748,8 @@ public sealed class ChatServiceTests
             return item;
         };
         var initial = await context.Chat().Chat(context.Question("Gợi ý món dưới 80.000 đồng"), default);
-        Assert.NotEmpty(initial.Items);
-        Assert.All(initial.Items, item => Assert.Equal(80000m, item.Price));
+        Assert.Empty(initial.Items);
+        Assert.Contains("chưa phục vụ món nào phù hợp với mức giá này", initial.Answer);
 
         var next = await context.Chat().Chat(context.Question("Bỏ giới hạn giá, gợi ý món cho mình") with
         {

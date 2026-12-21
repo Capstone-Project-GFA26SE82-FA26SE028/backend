@@ -13,7 +13,7 @@ internal static class ChatConversation
     private const string RestoreEnglish = @"(?:include|allow|suggest)(?=\s+[\p{L}\p{N} ]+\s+again\b)";
     private const string UnwantedVietnamese = @"khong muon(?: (?:an|uong|dung))?";
 
-    private static readonly Regex Ordinal = Pattern(@"\b(?:mon (?:thu |so )?(?<vi>mot|hai|ba|nhat|cuoi|tu|bon|nam|[0-9]+)|(?<en>first|second|third|last) (?:one|dish|item)|(?:the|your) (?<en>first|second|third|last)|(?:dish|item) (?:number )?(?<vi>[0-9]+))\b");
+    private static readonly Regex Ordinal = Pattern(@"\b(?:mon (?:thu |so )?(?<vi>dau tien|mot|hai(?! san\b)|ba|nhat|cuoi|tu|bon|nam|[0-9]+)|(?<en>first|second|third|last) (?:one|dish|item)|(?:the|your) (?<en>first|second|third|last)|(?:dish|item) (?:number )?(?<vi>[0-9]+))\b");
     private static readonly Regex SingularReference = Pattern(@"\b(?:mon (?:do|ay|nay|(?:(?:ban|ai) )?vua (?:noi|goi y|gioi thieu))|(?:that|this) (?:dish|one|item)|you (?:just )?(?:suggested|recommended|mentioned)|(?:does|is|was|order|costs?) it)\b");
     private static readonly Regex ShortReference = Pattern(@"^\s*(?:vay |the )?(?:con khong|con hang khong|gia bao nhieu|bao nhieu|dat duoc khong|how much|still available|in stock)\s*\??\s*$");
     private static readonly Regex MultipleReference = Pattern(@"\b(?:ca hai mon|hai mon do|nhung mon do|both (?:ones|dishes|items)|those (?:dishes|items))\b");
@@ -347,7 +347,7 @@ internal static class ChatConversation
                     "2" or "hai" or "second" => 1,
                     "3" or "ba" or "third" => 2,
                     "cuoi" or "last" => previous.Count - 1,
-                    "1" or "mot" or "nhat" or "first" => 0,
+                    "1" or "mot" or "nhat" or "dau tien" or "first" => 0,
                     _ => -1
                 };
                 if (index < 0 || index >= previous.Count || previous[index] == Guid.Empty)

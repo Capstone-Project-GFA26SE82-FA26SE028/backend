@@ -4,6 +4,8 @@ Giữ model hiện tại `gemini-3.1-flash-lite`. Thay đổi này sửa cách t
 
 ## Dữ liệu và câu trả lời
 
+Trợ lý dùng [300 câu hỏi mẫu của khách](ai-chat-question-examples.md) để nhận ra các câu thường gặp. Khi một câu khớp và cần gọi mô hình, trợ lý gửi hướng dẫn xử lý cùng món được tham chiếu, điều kiện còn hiệu lực và dữ liệu hiện tại. Câu hỏi món đắt nhất trên toàn thực đơn dùng giá hiện tại của các món đang phục vụ. Câu hỏi best seller chung dùng số phần được gọi trong 30 ngày qua của nhà hàng, kèm giá hiện tại và tình trạng đặt món.
+
 Mỗi yêu cầu vẫn phải có phiên khách QR hợp lệ. AI đọc thực đơn qua Catalog trong phạm vi nhà hàng đã xác thực, rồi đọc lại món được chọn trước khi trả lời. Không truy vấn trực tiếp database của service khác và không truyền token phiên/GUID khách sang Gemini.
 
 - Giá, tình trạng món, mô tả, nhóm món và so sánh giá của hai món đã xác định: trả lời trực tiếp từ Catalog, không gọi model.
