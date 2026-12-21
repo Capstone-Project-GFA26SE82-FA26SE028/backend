@@ -7,6 +7,83 @@ namespace AI.Tests;
 public sealed class ChatServiceTests
 {
     [Theory]
+    [InlineData("Tôi đi 4 người thì gọi những món nào?")]
+    [InlineData("Gợi ý món cho 4-5 người.")]
+    [InlineData("Tôi đi 4 5 người, gọi những món nào?")]
+    public async Task GroupMealPrefersHotPotFromTheCatalogCategory(string question)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = true;
+        context.Menu[0].CategoryName = "Lẩu";
+        context.Menu[0].ItemName = "Thái hải sản chua cay";
+        context.Menu[1].CanOrder = false;
+        context.Menu[1].CategoryName = "Lẩu";
+        context.Menu[2].ItemName = "Lẩu tên trùng nhưng thuộc danh mục khác";
+
+        var result = await context.Chat().Chat(context.Question(question), default);
+
+        Assert.Equal(context.Menu[0].ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Theory]
+    [InlineData(false, "Tôi muốn uống nước", "Đồ uống", null)]
+    [InlineData(true, "Tôi muốn gọi tráng miệng", "Tráng miệng", null)]
+    [InlineData(true, "Có đồ uống nào dưới 40k không?", "Đồ uống", 40000)]
+    public async Task DrinkAndDessertRequestsUseCatalogCategories(bool naturalReply, string question,
+        string category, int? budget)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = naturalReply;
+        context.Menu[0].CategoryName = "Món nước";
+        context.Menu[0].ItemName = "Nước lèo hải sản";
+        context.Menu[1].CategoryName = category;
+        context.Menu[1].ItemName = "Món đặc biệt";
+        context.Menu[1].Price = 30000;
+        context.Menu[2].CategoryName = category;
+        context.Menu[2].Price = 45000;
+        context.Menu[2].CanOrder = budget.HasValue;
+
+        var result = await context.Chat().Chat(context.Question(question), default);
+
+        Assert.Equal(context.Menu[1].ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Theory]
+    [InlineData(false, "tôi đi 4 người thì gọi những món nào")]
+    [InlineData(true, "tôi đi 4 người thì gọi những món nào")]
+    [InlineData(true, "Nhóm mình khoảng 4 người, gợi ý món giúp mình.")]
+    public async Task GroupMealStartsFreshAfterAnUnmatchedPriceQuestion(bool naturalReply, string question)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = naturalReply;
+        context.Plan = new ChatPlanDTO
+        {
+            Language = "vi",
+            Intent = "recommendation",
+            RecommendationKeys = ["m0", "m1"],
+            MaximumPrice = 4
+        };
+        var chat = context.Chat();
+        var previous = await chat.Chat(context.Question("có món nào trên 500k ko"), default);
+        Assert.Contains("chưa phục vụ món nào phù hợp", previous.Answer);
+
+        var result = await chat.Chat(context.Question(question) with
+        {
+            ConversationContext = previous.ConversationContext
+        }, default);
+
+        var request = Assert.IsType<ChatModelRequestDTO>(context.ChatModelRequest);
+        Assert.Equal(4, request.PartySize);
+        Assert.Null(request.MinimumPrice);
+        Assert.Null(request.MaximumPrice);
+        Assert.Equal(2, result.Items.Count);
+        Assert.Contains("nhóm 4 người", result.Answer);
+        Assert.DoesNotContain("chưa phục vụ món nào phù hợp", result.Answer);
+    }
+
+    [Theory]
     [InlineData(false, "GOI Y CHO MINH MOT MON CHINH!")]
     [InlineData(true, "Gợi ý cho mình một món chính.")]
     [InlineData(true, "Goi y cho minh mot mon chinh nhe")]
@@ -890,6 +967,7 @@ public sealed class ChatServiceTests
             }
         };
         context.Menu[0].ItemName = "Iced Tea";
+        context.Menu[0].CategoryName = "Drinks";
         var first = await context.Chat().Chat(context.Question("Gợi ý đồ uống cho tôi."), default);
         Assert.Contains(first.Items, item => item.ItemId == context.Menu[0].ItemId);
 

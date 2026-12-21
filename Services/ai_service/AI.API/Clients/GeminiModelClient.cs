@@ -69,6 +69,7 @@ public sealed class GeminiModelClient(
             maximumPrice: explicit VND ceiling or null. Unmatched named dishes: no informationKeys. No invented discounts/combos/facts.
             Vietnamese examples: "món thứ hai bao nhiêu?" asks for the referenced dish's price; "có món khác không?" requests alternatives; "bỏ giới hạn giá" clears the budget; "món này có đậu phộng không?" requires food verification; "quán mở cửa mấy giờ?" asks for restaurant hours.
             questionGuidance describes how to handle a matched common question. Resolve dish references using context and keep current constraints. Menu details are keyed by dish. Sales figures cover 30 days only. Use data matching the requested period and category. Missing data requires clarification or an empty selection.
+            partySize is the number of diners. Recommend a mix of compatible available dishes for the group. Never use partySize as a price or promise a dish's serving size without menu evidence.
             Menu photos may accompany the input with a matching key. Use photos only for visible presentation. Prices, availability, ingredients and allergens cannot be verified from a photo.
             """, ChatInput(request), schema, ct,
             request.Menu.OrderByDescending(item => request.ReferencedItems.Contains(item.Key))
@@ -82,6 +83,7 @@ public sealed class GeminiModelClient(
             request.Message,
             request.DefaultLanguage,
             request.QuestionGuidance,
+            request.PartySize,
             History = request.History.Select(turn => new[] { turn.Role, turn.Content }).ToArray(),
             Context = new
             {

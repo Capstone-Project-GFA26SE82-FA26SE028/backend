@@ -121,6 +121,11 @@ public sealed class ChatService(
             return Reply(ChatText.MissingFoodFacts(language), [], false, state, guest);
         }
 
+        if (await ReplyByCourse(request, guest, source, state, references, question, ct) is { } courseReply)
+        {
+            return courseReply;
+        }
+
         if (ChatConversation.HasPriceFilter(question) && (references.Count == 0 || ChatConversation.WantsSelection(question))
             || (references.Count == 0 && (state.MinimumPrice.HasValue || state.MaximumPrice.HasValue)
                 && (ChatConversation.WantsSelection(question) || ChatConversation.AsksForAlternatives(question))
@@ -213,7 +218,8 @@ public sealed class ChatService(
             state = state with { Preference = plan.Preference };
         }
 
-        if (recommend && plan.MaximumPrice is decimal maximum && state.MaximumPrice is null && question.Any(char.IsDigit))
+        if (recommend && plan.MaximumPrice is decimal maximum && state.MaximumPrice is null
+            && ChatConversation.MealPartySize(question) is null && question.Any(char.IsDigit))
         {
             state = state with { MaximumPrice = maximum };
         }
@@ -244,7 +250,7 @@ public sealed class ChatService(
         }
 
         var selected = await ReadSelected(request, guest, ids, state, recommend, cheaperThan, ct);
-        var answer = Answer(selected, language, state, recommend, uncertainFood, limited, focus);
+        var answer = Answer(selected, language, state, recommend, uncertainFood, limited, focus, modelRequest.PartySize);
         if (informationRequested && itemFacts && ChatConversation.AsksForAdditionalSuggestions(question)
             && !uncertainFood && !state.HasAllergyConcern && !state.HasDietaryRestriction)
         {
@@ -315,6 +321,11 @@ public sealed class ChatService(
             state = state with { ExcludedItems = excluded };
         }
 
+        if (await ReplyByCourse(request, guest, source, state, wantsAlternative ? [] : references, question, ct) is { } courseReply)
+        {
+            return courseReply;
+        }
+
         if (ChatConversation.HasPriceFilter(question)
             || ((references.Count == 0 || wantsAlternative) && (state.MinimumPrice.HasValue || state.MaximumPrice.HasValue)
                 && (ChatConversation.WantsSelection(question) || ChatConversation.AsksForAlternatives(question))
@@ -374,7 +385,8 @@ public sealed class ChatService(
             state = state with { HasDietaryRestriction = true };
         }
 
-        if (plan.MaximumPrice is decimal maximum && maximum >= 0 && state.MaximumPrice is null && question.Any(char.IsDigit))
+        if (plan.MaximumPrice is decimal maximum && maximum >= 0 && state.MaximumPrice is null
+            && modelRequest.PartySize is null && question.Any(char.IsDigit))
         {
             state = state with { MaximumPrice = maximum };
         }
@@ -394,7 +406,7 @@ public sealed class ChatService(
             var eligibleIds = selectedIds.Concat(candidates.Select(item => item.ItemId)).Distinct().ToArray();
             var matches = await ReadSelected(request, guest, eligibleIds, state, true, null, ct);
             var preferenceAnswer = matches.Count > 0
-                ? Answer(matches, state.Language, state, true, false, limited)
+                ? Answer(matches, state.Language, state, true, false, limited, partySize: modelRequest.PartySize)
                 : "Mình chưa tìm thấy món đang phục vụ có mô tả phù hợp với yêu cầu của bạn.";
             return Reply(preferenceAnswer, matches, limited, state, guest);
         }
@@ -420,7 +432,7 @@ public sealed class ChatService(
 
         var answer = selected.Count == 0 && plan.Intent == "greeting"
             ? NonMenuReply("greeting", state.Language)
-            : Answer(selected, state.Language, state, recommend, false, limited, ChatAnswer.Focus(question));
+            : Answer(selected, state.Language, state, recommend, false, limited, ChatAnswer.Focus(question), modelRequest.PartySize);
 
         return Reply(answer, selected, limited, state, guest);
     }
@@ -516,6 +528,64 @@ public sealed class ChatService(
     {
         return !IsListedNonSpicy(item)
             && (SpicyLabel.IsMatch(item.ItemName) || SpicyLabel.IsMatch(item.Description ?? ""));
+    }
+
+    private async Task<ChatResponseDTO?> ReplyByCourse(ChatRequestDTO request, VerifiedGuest guest, MenuPageDTO source,
+        ChatContextDTO state, IReadOnlyList<Guid> references, string question, CancellationToken ct)
+    {
+        if (references.Count > 0 || ChatConversation.AsksFoodFacts(question) || ChatConversation.WantsCheaper(question))
+        {
+            return null;
+        }
+
+        var course = ChatConversation.RequestedCourse(question);
+        var partySize = ChatConversation.MealPartySize(question);
+        if (course is null && partySize is not >= 4)
+        {
+            return null;
+        }
+
+        var limited = source.TotalCount > source.Items.Count;
+        if (state.HasAllergyConcern || state.HasDietaryRestriction)
+        {
+            return Reply(ChatText.MissingFoodFacts(state.Language), [], limited, state, guest);
+        }
+
+        bool MatchesCategory(MenuItemDTO item)
+        {
+            return course is null
+                ? MealCourseClassifier.IsSharingCategory(item.CategoryName)
+                : MealCourseClassifier.IsRequestedCategory(item.CategoryName, course);
+        }
+
+        var available = source.Items.Where(item => MatchesCategory(item) && AssistantRules.CanRecommend(item)
+            && !ChatConversation.IsExcluded(item, state) && ChatConversation.MatchesPreference(item, state)
+            && ChatConversation.WithinBudget(item, state, null)).ToArray();
+        if (course is null && available.Length == 0)
+        {
+            return null;
+        }
+
+        var ids = menu.Candidates(available, request.Message).Concat(available).Select(item => item.ItemId).Distinct().ToArray();
+        AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+        var selected = await ReadSelected(request, guest, ids, state, true, null, ct, MatchesCategory);
+        if (selected.Count > 0)
+        {
+            return Reply(Answer(selected, state.Language, state, true, false, limited, partySize: partySize),
+                selected, limited, state, guest);
+        }
+
+        if (course is null)
+        {
+            return null;
+        }
+
+        var label = course == MealCourseClassifier.Drink ? "đồ uống" : "món tráng miệng";
+        var english = course == MealCourseClassifier.Drink ? "drinks" : "desserts";
+        var answer = ChatText.Pick(state.Language,
+            $"I couldn't verify any available {english} matching your request.",
+            $"Mình chưa tìm thấy {label} đang phục vụ phù hợp với yêu cầu của bạn.");
+        return Reply(answer, [], limited, state, guest);
     }
 
     private async Task<ChatResponseDTO> ReplyWithPriceMatches(
@@ -894,6 +964,7 @@ public sealed class ChatService(
 
         return new ChatModelRequestDTO(request.Message, history, menuItems)
         {
+            PartySize = ChatConversation.MealPartySize(ChatConversation.Fold(request.Message)),
             QuestionGuidance = ChatQuestionExamples.Guidance(request.Message),
             PreviousItems = state.PresentedItems.Select(id => keysById.GetValueOrDefault(id)).ToArray(),
             ReferencedItems = references.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
@@ -1040,6 +1111,7 @@ public sealed class ChatService(
                 .Select(turn => turn with { Content = turn.Content[..Math.Min(180, turn.Content.Length)] }).ToArray(),
             AssistantRules.ModelItems(keyed))
         {
+            PartySize = ChatConversation.MealPartySize(ChatConversation.Fold(request.Message)),
             QuestionGuidance = ChatQuestionExamples.Guidance(request.Message),
             PreviousItems = state.PresentedItems.Select(id => keysById.GetValueOrDefault(id)).ToArray(),
             ReferencedItems = references.Where(keysById.ContainsKey).Select(id => keysById[id]).ToArray(),
@@ -1121,7 +1193,7 @@ public sealed class ChatService(
     }
 
     private static string Answer(IReadOnlyList<MenuItemDTO> items, string language, ChatContextDTO state,
-        bool recommend, bool foodFacts, bool limited, string focus = "general")
+        bool recommend, bool foodFacts, bool limited, string focus = "general", int? partySize = null)
     {
         var answer = items.Count > 0
             ? string.Join("\n", items.Select(item => ChatAnswer.Item(item, language, recommend ? "recommendation" : focus, recommend ? null : state.MaximumPrice, state.StrictPriceLimit)))
@@ -1138,7 +1210,10 @@ public sealed class ChatService(
 
         if (recommend && items.Count > 0)
         {
-            answer = ChatText.Pick(language, "You can consider:\n", "Bạn có thể cân nhắc:\n") + answer;
+            var introduction = partySize is int size
+                ? ChatText.Pick(language, $"For your group of {size}, you can consider:\n", $"Với nhóm {size} người, bạn có thể cân nhắc:\n")
+                : ChatText.Pick(language, "You can consider:\n", "Bạn có thể cân nhắc:\n");
+            answer = introduction + answer;
         }
 
         if (foodFacts)
