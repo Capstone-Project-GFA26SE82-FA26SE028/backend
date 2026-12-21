@@ -12,7 +12,7 @@ internal static class ChatAnswer
             return "compare";
         }
 
-        if (Matches(question, "mo ta|gioi thieu|la mon gi|nhom mon|danh muc|describe|description|category|tell me about"))
+        if (Matches(question, "mo ta|gioi thieu|la mon gi|nhom mon|danh muc|huong vi|vi (?:nhu the nao|the nao|gi)|describe|description|category|tell me about|flavou?r|taste"))
         {
             return "description";
         }
@@ -32,7 +32,7 @@ internal static class ChatAnswer
             var description = string.IsNullOrWhiteSpace(item.Description)
                 ? ChatText.Pick(language, "The restaurant has not provided a description for this dish.", "Nhà hàng chưa bổ sung mô tả cho món này.")
                 : ChatText.Pick(language, "Menu description: ", "Mô tả trên thực đơn: ")
-                    + item.Description.Replace('\r', ' ').Replace('\n', ' ').Trim()[..Math.Min(item.Description.Trim().Length, 300)];
+                    + item.Description.Replace('\r', ' ').Replace('\n', ' ').Trim();
             var category = string.IsNullOrWhiteSpace(item.CategoryName) ? string.Empty
                 : ChatText.Pick(language, $" Category: {ChatText.ItemLabel(item.CategoryName)}.", $" Nhóm món: {ChatText.ItemLabel(item.CategoryName)}.");
             return $"{ChatText.ItemLabel(item.ItemName)} — {description}{category}";

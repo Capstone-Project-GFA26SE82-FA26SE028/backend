@@ -7,6 +7,47 @@ namespace AI.Tests;
 public sealed class ChatServiceTests
 {
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task ThirdDishFlavorReadsOnlyThatDishesCurrentDescription(bool naturalReply, bool useToken)
+    {
+        var context = new AssistantTestContext();
+        var fullDescription = string.Concat(Enumerable.Repeat("Vị cà phê rang đậm, sữa tươi tạo độ béo nhẹ. ", 8))
+            + "Hậu vị caramel dịu, phục vụ với đá.";
+        context.Settings.NaturalReply = naturalReply;
+        context.Menu[0].ItemName = "Cà phê sữa đá Sài Gòn";
+        context.Menu[0].Description = fullDescription;
+        context.Menu[1].ItemName = "Chè hạt sen long nhãn";
+        context.Menu[2].ItemName = "Kem dừa Côn Đảo";
+        var chat = context.Chat();
+        var history = new[]
+        {
+            new ConversationTurn("assistant", "Bạn có thể cân nhắc:\nChè hạt sen long nhãn — 15.000 đ\nKem dừa Côn Đảo — 20.000 đ\nCà phê sữa đá Sài Gòn — 45.000 đ")
+        };
+        string? token = null;
+        var expected = context.Menu[0];
+        if (useToken)
+        {
+            var previous = await chat.Chat(context.Question("Có món nào dưới 100k không?"), default);
+            token = previous.ConversationContext;
+            expected = previous.Items[2];
+            expected.Description = fullDescription;
+        }
+
+        var result = await chat.Chat(context.Question("món thứ 3 có hương vị như thế nào") with
+        {
+            ConversationContext = token,
+            History = useToken ? [] : history
+        }, default);
+
+        Assert.Equal(expected.ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Contains(fullDescription, result.Answer);
+        Assert.DoesNotContain("Bạn có thể cân nhắc", result.Answer);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, false)]

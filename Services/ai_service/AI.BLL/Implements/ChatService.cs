@@ -342,6 +342,18 @@ public sealed class ChatService(
         }
 
         var activeReferences = wantsAlternative ? Array.Empty<Guid>() : references;
+        var focus = ChatAnswer.Focus(question);
+        if (activeReferences.Count == 1 && focus == "description"
+            && !ChatConversation.AsksFoodFacts(question) && !ChatConversation.AsksForAdditionalSuggestions(question)
+            && !state.HasAllergyConcern && !state.HasDietaryRestriction)
+        {
+            AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+            var described = await ReadSelected(request, guest, activeReferences, state, false, null, ct);
+            var searchLimited = source.TotalCount > source.Items.Count;
+            return Reply(Answer(described, language, state, false, false, searchLimited, focus),
+                described, searchLimited, state, guest);
+        }
+
         if (wantsAlternative)
         {
             var remainingOrderable = source.Items
@@ -432,7 +444,7 @@ public sealed class ChatService(
 
         var answer = selected.Count == 0 && plan.Intent == "greeting"
             ? NonMenuReply("greeting", state.Language)
-            : Answer(selected, state.Language, state, recommend, false, limited, ChatAnswer.Focus(question), modelRequest.PartySize);
+            : Answer(selected, state.Language, state, recommend, false, limited, focus, modelRequest.PartySize);
 
         return Reply(answer, selected, limited, state, guest);
     }
