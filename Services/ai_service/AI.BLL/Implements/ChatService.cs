@@ -109,6 +109,12 @@ public sealed class ChatService(
 
         var named = ChatConversation.NamedItems(question, source.Items);
         var (references, ambiguous) = ChatConversation.References(question, named, state.PresentedItems);
+        var choosesDish = references.Count == 1 && ChatConversation.ChoosesDish(question) && focus == "general";
+        if (choosesDish)
+        {
+            focus = "availability";
+        }
+
         var excluding = ChatConversation.ExcludesDishes(question);
         state = ChatConversation.Update(state, question, references);
         if (references.Count == 2 && ChatConversation.WantsCheaper(question))
@@ -119,6 +125,11 @@ public sealed class ChatService(
         if (foodFacts && !itemFacts)
         {
             return Reply(ChatText.MissingFoodFacts(language), [], false, state, guest);
+        }
+
+        if (await ReplyForPosition(request, guest, source, state, references, question, ct) is { } positionReply)
+        {
+            return positionReply;
         }
 
         if (await ReplyByCourse(request, guest, source, state, references, question, ct) is { } courseReply)
@@ -146,13 +157,14 @@ public sealed class ChatService(
         }
 
         if (!ambiguous && !foodFacts && !state.HasAllergyConcern && !state.HasDietaryRestriction
-            && (!ChatConversation.WantsSelection(question) || focus == "compare") && !ChatConversation.AsksForAdditionalSuggestions(question)
+            && (choosesDish || !ChatConversation.WantsSelection(question) || focus == "compare") && !ChatConversation.AsksForAdditionalSuggestions(question)
             && (references.Count == 1 && focus is "description" or "availability" || references.Count == 2 && focus == "compare"))
         {
             AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
             var directItems = await ReadSelected(request, guest, references, state, false, null, ct);
             var searchLimited = source.TotalCount > source.Items.Count;
-            return Reply(Answer(directItems, language, state, false, false, searchLimited, focus), directItems, searchLimited, state, guest);
+            var answerState = choosesDish ? state with { MaximumPrice = null } : state;
+            return Reply(Answer(directItems, language, answerState, false, false, searchLimited, focus), directItems, searchLimited, state, guest);
         }
 
         var candidates = await Candidates(request, guest, source.Items, state, references, ct);
@@ -321,6 +333,11 @@ public sealed class ChatService(
             state = state with { ExcludedItems = excluded };
         }
 
+        if (await ReplyForPosition(request, guest, source, state, references, question, ct) is { } positionReply)
+        {
+            return positionReply;
+        }
+
         if (await ReplyByCourse(request, guest, source, state, wantsAlternative ? [] : references, question, ct) is { } courseReply)
         {
             return courseReply;
@@ -343,15 +360,18 @@ public sealed class ChatService(
 
         var activeReferences = wantsAlternative ? Array.Empty<Guid>() : references;
         var focus = ChatAnswer.Focus(question);
-        if (activeReferences.Count == 1 && focus == "description"
+        var choosesDish = activeReferences.Count == 1 && ChatConversation.ChoosesDish(question) && focus == "general";
+        if (activeReferences.Count == 1 && (focus == "description" || choosesDish)
             && !ChatConversation.AsksFoodFacts(question) && !ChatConversation.AsksForAdditionalSuggestions(question)
             && !state.HasAllergyConcern && !state.HasDietaryRestriction)
         {
             AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
-            var described = await ReadSelected(request, guest, activeReferences, state, false, null, ct);
+            var matched = await ReadSelected(request, guest, activeReferences, state, false, null, ct);
             var searchLimited = source.TotalCount > source.Items.Count;
-            return Reply(Answer(described, language, state, false, false, searchLimited, focus),
-                described, searchLimited, state, guest);
+            var answerState = choosesDish ? state with { MaximumPrice = null } : state;
+            var answerFocus = choosesDish ? "availability" : focus;
+            return Reply(Answer(matched, language, answerState, false, false, searchLimited, answerFocus),
+                matched, searchLimited, state, guest);
         }
 
         if (wantsAlternative)
@@ -540,6 +560,42 @@ public sealed class ChatService(
     {
         return !IsListedNonSpicy(item)
             && (SpicyLabel.IsMatch(item.ItemName) || SpicyLabel.IsMatch(item.Description ?? ""));
+    }
+
+    private async Task<ChatResponseDTO?> ReplyForPosition(ChatRequestDTO request, VerifiedGuest guest, MenuPageDTO source,
+        ChatContextDTO state, IReadOnlyList<Guid> references, string question, CancellationToken ct)
+    {
+        if (references.Count != 1 || !ChatConversation.HasDishPosition(question)
+            || ChatConversation.AsksForAlternatives(question) || ChatConversation.AsksForAdditionalSuggestions(question)
+            || ChatConversation.AsksFoodFacts(question) || ChatConversation.AsksForPhoto(question)
+            || ChatConversation.ExcludesDishes(question) || ChatConversation.Restores(question)
+            || state.HasAllergyConcern || state.HasDietaryRestriction)
+        {
+            return null;
+        }
+
+        var focus = ChatAnswer.Focus(question);
+        if (focus == "compare" || ChatConversation.WantsCheaper(question))
+        {
+            return null;
+        }
+
+        if (focus == "general")
+        {
+            focus = "availability";
+        }
+
+        AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));
+        var selected = await ReadSelected(request, guest, references, state, false, null, ct);
+        var limited = source.TotalCount > source.Items.Count;
+        var answerState = ChatConversation.ChoosesDish(question) ? state with { MaximumPrice = null } : state;
+        var answer = Answer(selected, state.Language, answerState, false, false, limited, focus);
+        if (focus != "description" && selected.Count == 1)
+        {
+            answer += "\n" + ChatAnswer.MenuDescription(selected[0], state.Language);
+        }
+
+        return Reply(answer, selected, limited, state, guest);
     }
 
     private async Task<ChatResponseDTO?> ReplyByCourse(ChatRequestDTO request, VerifiedGuest guest, MenuPageDTO source,

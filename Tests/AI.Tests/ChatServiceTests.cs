@@ -7,6 +7,71 @@ namespace AI.Tests;
 public sealed class ChatServiceTests
 {
     [Theory]
+    [InlineData(true, "món thứ 1 giá bao nhiêu?", 0)]
+    [InlineData(true, "món thứ 2 còn đặt được không?", 1)]
+    [InlineData(false, "tôi muốn ăn món thứ 3", 2)]
+    public async Task SelectingOrAskingAboutAPositionIncludesItsDescription(bool naturalReply, string question, int position)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = naturalReply;
+        context.Menu[0].Description = "Mô tả riêng của món đầu tiên.";
+        context.Menu[1].Description = "Mô tả riêng của món thứ hai.";
+        context.Menu[2].Description = "Mô tả riêng của món thứ ba.";
+        var history = new[]
+        {
+            new ConversationTurn("assistant", string.Join("\n",
+                context.Menu.Select(item => $"{item.ItemName}: {item.Price}")))
+        };
+
+        var result = await context.Chat().Chat(context.Question(question) with { History = history }, default);
+
+        var expected = context.Menu[position];
+        Assert.Equal(expected.ItemId, Assert.Single(result.Items).ItemId);
+        Assert.Contains("Mô tả trên thực đơn:", result.Answer);
+        Assert.Contains(expected.Description!, result.Answer);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChoosingTheThirdDishAndDescribingItUsesTheSameCatalogItem(bool naturalReply)
+    {
+        var context = new AssistantTestContext();
+        context.Settings.NaturalReply = naturalReply;
+        context.Plan.Intent = "recommendation";
+        context.Plan.RecommendationKeys = ["m0", "m1"];
+        context.Menu[0].ItemName = "Phở bò tái lăn đặc biệt";
+        context.Menu[0].Price = 65000;
+        context.Menu[0].Description = "Phở bò mềm ngọt, sợi dai và nước dùng thanh đậm.";
+        context.Menu[1].ItemName = "Gỏi cuốn tôm thịt (3 cuốn)";
+        context.Menu[1].Price = 45000;
+        context.Menu[2].ItemName = "Nem rán Hà Nội giòn rụm";
+        context.Menu[2].Price = 55000;
+        var history = new[]
+        {
+            new ConversationTurn("user", "Gợi ý món dưới 100k"),
+            new ConversationTurn("assistant", "Gỏi cuốn tôm thịt (3 cuốn): 45000\nNem rán Hà Nội giòn rụm: 55000\nPhở bò tái lăn đặc biệt: 65000")
+        };
+        var chat = context.Chat();
+
+        var selected = await chat.Chat(context.Question("tôi muốn ăn món thứ 3") with { History = history }, default);
+        var described = await chat.Chat(context.Question("mô tả nó") with
+        {
+            ConversationContext = selected.ConversationContext
+        }, default);
+
+        var pho = context.Menu[0];
+        Assert.Equal(pho.ItemId, Assert.Single(selected.Items).ItemId);
+        Assert.Contains("hiện có thể đặt", selected.Answer, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Dưới 100.000", selected.Answer);
+        Assert.Equal(pho.ItemId, Assert.Single(described.Items).ItemId);
+        Assert.Contains(pho.Description!, described.Answer);
+        Assert.DoesNotContain("Gỏi cuốn", described.Answer);
+        Assert.Null(context.ChatModelRequest);
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, false)]
@@ -721,8 +786,7 @@ public sealed class ChatServiceTests
 
         var result = await context.Chat().Chat(request, default);
         Assert.Equal("Beef rice", Assert.Single(result.Items).ItemName);
-        Assert.All(context.ChatModelRequest!.History, turn => Assert.Equal("user", turn.Role));
-        Assert.Equal(2, context.ChatModelRequest.PreviousItems.Count);
+        Assert.Null(context.ChatModelRequest);
     }
 
     [Fact]
@@ -1229,8 +1293,7 @@ public sealed class ChatServiceTests
         }, default);
 
         Assert.Equal("Beef rice", Assert.Single(answer.Items).ItemName);
-        Assert.Null(context.ChatModelRequest!.PreviousItems[0]);
-        Assert.NotNull(context.ChatModelRequest.PreviousItems[1]);
+        Assert.Null(context.ChatModelRequest);
     }
 
     [Fact]
