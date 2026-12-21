@@ -19,7 +19,7 @@ internal static class ChatConversation
     private static readonly Regex MultipleReference = Pattern(@"\b(?:ca hai mon|hai mon do|nhung mon do|both (?:ones|dishes|items)|those (?:dishes|items))\b");
     private static readonly Regex Drop = Pattern($@"\b(?:bo (?:mon|no|di)|dung (?:goi y|chon)|{UnwantedVietnamese}|remove|exclude|avoid|skip|don.t suggest)\b");
     private static readonly Regex DishGroup = Pattern($@"\b(?:{RestoreVietnamese}|{RestoreEnglish}|dung goi y|khong goi y|{UnwantedVietnamese}|tranh|bo|exclude|avoid|skip|don.t suggest)\s+(?:cac mon |nhung mon |mon |any )?(?<name>[\p{{L}}\p{{N}} ]+?)(?=\s+(?:nua|anymore|any more|again|please|for me|cho minh|cho toi|giup minh|va|nhung)\b|[.!?,;]|$)");
-    private static readonly Regex PresentedLine = Pattern(@"^.+:\s*(?:[0-9]|price not available|chua co gia)");
+    private static readonly Regex PresentedLine = Pattern(@"^.+(?::\s*|\s+[—–-]\s+)(?:[0-9]|price not available|chua co gia)");
     private static readonly Regex Restore = Pattern($@"\b(?:{RestoreVietnamese}|{RestoreEnglish})\b");
     private static readonly Regex ClearBudget = Pattern(@"\b(?:khong (?:gioi han|can gioi han) gia|bo gioi han (?:gia|ngan sach)|ngan sach khong gioi han|no (?:price limit|budget limit)|any price|remove the budget)\b");
     private static readonly Regex Budget = Pattern(@"\b(?<op>it nhat|toi thieu|khong duoi|khong tren|tren|cao hon|lon hon|hon|duoi|thap hon|nho hon|toi da|khong qua|khong vuot qua|tam|khoang|ngan sach(?: la)?|at least|no less than|no more than|more than|greater than|above|over|under|below|less than|up to|at most|budget(?: of| is)?|around|about|mon nao(?: gia)?(?=\s+[0-9]+(?:[.,][0-9]{3})*\s*(?:k|nghin|ngan|thousand|vnd|dong|d)\b))\s*(?<amount>[0-9]+(?:[.,][0-9]{3})*)(?:\s*(?<scale>k|nghin|ngan|thousand)|\s*(?:vnd|dong|d))?\b(?![.,][0-9]|\s*(?:nguoi|khach|people|guests|persons)\b)");
@@ -252,11 +252,7 @@ internal static class ChatConversation
         {
             if (turn.Role == "assistant")
             {
-                var prior = turn.Content.Split('\n')
-                    .Where(line => PresentedLine.IsMatch(Fold(line.TrimStart())))
-                    .Select(line => FindPresentedItem(line, menu) ?? Guid.Empty)
-                    .Take(MaximumPriorItems)
-                    .ToArray();
+                var prior = ReadPresentedLines(turn.Content, menu);
                 if (prior.Length > 0)
                 {
                     context = context with { PresentedItems = prior };
@@ -286,12 +282,7 @@ internal static class ChatConversation
         {
             if (turn.Role == "assistant")
             {
-                var prior = turn.Content.Split('\n')
-                    .Where(line => PresentedLine.IsMatch(Fold(line.TrimStart())))
-                    .Select(line => FindPresentedItem(line, menu) ?? Guid.Empty)
-                    .Where(id => id != Guid.Empty)
-                    .Take(MaximumPriorItems)
-                    .ToArray();
+                var prior = ReadPresentedLines(turn.Content, menu);
                 if (prior.Length == 0)
                 {
                     prior = ExtractMentionedDishes(Fold(turn.Content), menu).Take(MaximumPriorItems).ToArray();
@@ -320,6 +311,12 @@ internal static class ChatConversation
             if (history[index].Role != "assistant")
             {
                 continue;
+            }
+
+            var presented = ReadPresentedLines(history[index].Content, menu);
+            if (presented.Length > 0)
+            {
+                return presented;
             }
 
             var mentioned = ExtractMentionedDishes(Fold(history[index].Content), menu).Take(MaximumPriorItems).ToArray();
@@ -557,10 +554,29 @@ internal static class ChatConversation
         return string.Join(" ", Regex.Matches(value, @"[\p{L}\p{N}]+").Select(match => match.Value));
     }
 
+    private static Guid[] ReadPresentedLines(string content, IReadOnlyList<MenuItemDTO> menu)
+    {
+        return content.Split('\n')
+            .Where(line => PresentedLine.IsMatch(Fold(line.TrimStart())))
+            .Select(line => FindPresentedItem(line, menu) ?? Guid.Empty)
+            .Take(MaximumPriorItems)
+            .ToArray();
+    }
+
     private static Guid? FindPresentedItem(string line, IReadOnlyList<MenuItemDTO> menu)
     {
-        var matches = menu.Where(item => line.TrimStart()
-            .StartsWith(ChatText.ItemLabel(item.ItemName) + ":", StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        var text = line.TrimStart();
+        var matches = menu.Where(item =>
+        {
+            var label = ChatText.ItemLabel(item.ItemName);
+            if (!text.StartsWith(label, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var suffix = text.AsSpan(label.Length);
+            return suffix.StartsWith(":") || suffix.StartsWith(" — ") || suffix.StartsWith(" – ") || suffix.StartsWith(" - ");
+        }).Take(2).ToArray();
         return matches.Length switch
         {
             0 => null,
