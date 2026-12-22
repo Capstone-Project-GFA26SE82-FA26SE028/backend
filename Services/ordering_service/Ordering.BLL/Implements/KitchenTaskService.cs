@@ -14,6 +14,8 @@ public sealed class KitchenTaskService(
     TimeProvider clock,
     ICheckoutLockRepository checkouts) : IKitchenTaskService
 {
+    private const int LatePendingThresholdMinutes = 10;
+
     public async Task<KitchenTaskPageDTO> GetAll(
         int page,
         int pageSize,
@@ -256,6 +258,7 @@ public sealed class KitchenTaskService(
         var (_, allowedStations) = await RequireActorAndStationScopeAsync(ct);
         EnsureStationScope(stationId, allowedStations, "Bạn không có quyền xem mẻ nấu của trạm bếp này.");
         var tasks = await repository.GetPendingForBatchesAsync(stationId, ct, allowedStations);
+        var lateCutoff = clock.GetUtcNow().UtcDateTime.AddMinutes(-LatePendingThresholdMinutes);
 
         var groups = tasks
             .GroupBy(t => new
@@ -266,29 +269,45 @@ public sealed class KitchenTaskService(
             })
             .Select(g =>
             {
-                var first = g.First();
-                return new KitchenBatchGroupDTO
+                var orderedTasks = g
+                    .OrderBy(t => OrderingRules.Utc(t.QueuedAt).UtcDateTime)
+                    .ThenBy(t => t.KitchenTaskId)
+                    .ToList();
+                var first = orderedTasks[0];
+                var earliestQueuedAt = OrderingRules.Utc(first.QueuedAt).UtcDateTime;
+                var hasLateTask = earliestQueuedAt <= lateCutoff;
+
+                return new
                 {
-                    ItemId = g.Key.ItemRef,
-                    ItemName = first.OrderItem?.NameSnapshot ?? string.Empty,
-                    KitchenStationId = g.Key.KitchenStationId,
-                    KitchenStationName = first.KitchenStation?.KitchenStationName ?? string.Empty,
-                    TotalQuantity = g.Sum(x => x.Quantity),
-                    Tasks = g.Select(t => new KitchenBatchItemDTO
+                    HasLateTask = hasLateTask,
+                    EarliestQueuedAt = earliestQueuedAt,
+                    Batch = new KitchenBatchGroupDTO
                     {
-                        KitchenTaskId = t.KitchenTaskId,
-                        OrderId = t.OrderItem.OrderId,
-                        OrderNumber = t.OrderItem.Order?.OrderNumber ?? string.Empty,
-                        TableCode = t.OrderItem.Order?.TableSessionRef.ToString() ?? string.Empty,
-                        Quantity = t.Quantity,
-                        Note = BuildBatchNote(t.OrderItem),
-                        Priority = t.Priority,
-                        EstimatedMinutes = t.EstimatedMinutes,
-                        QueuedAt = t.QueuedAt
-                    }).ToList()
+                        ItemId = g.Key.ItemRef,
+                        ItemName = first.OrderItem?.NameSnapshot ?? string.Empty,
+                        KitchenStationId = g.Key.KitchenStationId,
+                        KitchenStationName = first.KitchenStation?.KitchenStationName ?? string.Empty,
+                        TotalQuantity = orderedTasks.Sum(x => x.Quantity),
+                        Tasks = orderedTasks.Select(t => new KitchenBatchItemDTO
+                        {
+                            KitchenTaskId = t.KitchenTaskId,
+                            OrderId = t.OrderItem.OrderId,
+                            OrderNumber = t.OrderItem.Order?.OrderNumber ?? string.Empty,
+                            TableCode = t.OrderItem.Order?.TableSessionRef.ToString() ?? string.Empty,
+                            Quantity = t.Quantity,
+                            Note = BuildBatchNote(t.OrderItem),
+                            Priority = t.Priority,
+                            EstimatedMinutes = t.EstimatedMinutes,
+                            QueuedAt = OrderingRules.Utc(t.QueuedAt).UtcDateTime
+                        }).ToList()
+                    }
                 };
             })
-            .OrderByDescending(b => b.TotalQuantity)
+            .OrderByDescending(x => x.HasLateTask)
+            .ThenBy(x => x.HasLateTask ? x.EarliestQueuedAt : DateTime.MaxValue)
+            .ThenByDescending(x => x.Batch.TotalQuantity)
+            .ThenBy(x => x.EarliestQueuedAt)
+            .Select(x => x.Batch)
             .ToList();
 
         return groups;

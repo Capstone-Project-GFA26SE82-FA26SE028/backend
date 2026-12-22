@@ -358,17 +358,17 @@ public sealed class OrderingFlowTests
         var appTask = tasks.Single(t => t.OrderItem.ItemRef == appetizer);
         var slowTask = tasks.Single(t => t.OrderItem.ItemRef == slowCook);
 
-        // DineIn: Dessert is placed on Hold (Priority 20)
+        // DineIn: Dessert is placed on Hold (uniform FIFO Priority 0)
         Assert.Equal("Hold", dessertTask.Status);
-        Assert.Equal(20, dessertTask.Priority);
+        Assert.Equal(0, dessertTask.Priority);
 
-        // Appetizer: Pending, Priority 100
+        // Appetizer: Pending, Priority 0
         Assert.Equal("Pending", appTask.Status);
-        Assert.Equal(100, appTask.Priority);
+        Assert.Equal(0, appTask.Priority);
 
-        // Slow-cook: Pending, Priority 70
+        // Slow-cook: Pending, Priority 0
         Assert.Equal("Pending", slowTask.Status);
-        Assert.Equal(70, slowTask.Priority);
+        Assert.Equal(0, slowTask.Priority);
 
         // 2. Takeaway Order
         var takeawayDessert = Guid.NewGuid();
@@ -387,9 +387,9 @@ public sealed class OrderingFlowTests
         var takeawayTask = await app.Db.KitchenTasks.Include(t => t.OrderItem)
             .SingleAsync(t => t.OrderItem.ItemRef == takeawayDessert);
 
-        // Takeaway: No course delay/Hold, immediate cooking queue
+        // Takeaway: No course delay/Hold, immediate cooking queue with FIFO Priority 0
         Assert.Equal("Pending", takeawayTask.Status);
-        Assert.Equal(50, takeawayTask.Priority);
+        Assert.Equal(0, takeawayTask.Priority);
     }
 
     internal sealed class Fixture : IOrderingAccess, ICatalogOrderClient, ITakeawayAccess, ITakeawayPaymentClient, IImageStorage, IDisposable
