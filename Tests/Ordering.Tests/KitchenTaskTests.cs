@@ -114,7 +114,7 @@ public sealed class KitchenTaskTests
         // Active only (default: Pending + Cooking)
         var activePage = await fixture.Service.GetAll(1, 10, station1, "active", null, null, default);
         Assert.Equal(2, activePage.TotalCount);
-        // Priority 20 should come before priority 10
+        // Priority 20 (higher category priority) should come before priority 10; ties break by FIFO
         Assert.Equal(task2.KitchenTaskId, activePage.Items[0].KitchenTaskId);
         Assert.Equal(task1.KitchenTaskId, activePage.Items[1].KitchenTaskId);
 
@@ -229,6 +229,52 @@ public sealed class KitchenTaskTests
         var extraBeefBatch = Assert.Single(batches, b => b.Tasks.Any(t => t.KitchenTaskId == extraBeefTask.KitchenTaskId));
         Assert.Equal(1, extraBeefBatch.TotalQuantity);
         Assert.Equal("1 \u00d7 Thêm thịt bò tươi", Assert.Single(extraBeefBatch.Tasks).Note);
+    }
+
+    [Fact]
+    public async Task GetBatchesPrioritizesLateBatchesOldestFirstThenCategoryPriorityThenLargestQuantity()
+    {
+        using var fixture = new Fixture();
+        var oldestLateItem = Guid.NewGuid();
+        var newerLateItem = Guid.NewGuid();
+        var highPrioritySmallItem = Guid.NewGuid();
+        var lowPriorityLargeEarlierItem = Guid.NewGuid();
+        var lowPriorityLargeNewerItem = Guid.NewGuid();
+        var lowPrioritySmallItem = Guid.NewGuid();
+
+        var (_, station) = await fixture.SeedTaskCustomAsync("Pending", 20, null, oldestLateItem, "Món trễ 18p", null, 1);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(6));
+        await fixture.SeedTaskCustomAsync("Pending", 100, station, newerLateItem, "Món trễ 12p", null, 5);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(4));
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPrioritySmallItem, "Món chính ít phần chờ 8p", null, 3);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPriorityLargeEarlierItem, "Món chính nhiều phần chờ 5p", null, 6);
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPriorityLargeEarlierItem, "Món chính nhiều phần chờ 5p", null, 4);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPriorityLargeNewerItem, "Món chính nhiều phần chờ 3p", null, 10);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.SeedTaskCustomAsync("Pending", 100, station, highPrioritySmallItem, "Khai vị ưu tiên cao chờ 2p", null, 2);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+
+        var batches = await fixture.Service.GetBatches(station, default);
+
+        Assert.Equal(
+            new[]
+            {
+                oldestLateItem,
+                newerLateItem,
+                highPrioritySmallItem,
+                lowPriorityLargeEarlierItem,
+                lowPriorityLargeNewerItem,
+                lowPrioritySmallItem
+            },
+            batches.Select(b => b.ItemId).ToArray());
     }
 
     [Fact]

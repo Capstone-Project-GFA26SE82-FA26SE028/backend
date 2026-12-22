@@ -79,6 +79,7 @@ public sealed class QuotedItemDTO
     public int Quantity { get; set; }
     public decimal UnitPrice { get; set; }
     public int? PreparationTimeMinutes { get; set; }
+    public int CategoryKitchenPriority { get; set; }
     public List<QuotedOptionDTO> Options { get; set; } = [];
 }
 

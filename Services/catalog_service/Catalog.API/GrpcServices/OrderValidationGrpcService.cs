@@ -71,7 +71,8 @@ public sealed class OrderValidationGrpcService(IOrderValidationService service) 
                 UnitPriceSnapshot = Money(item.UnitPriceSnapshot),
                 OptionsTotalPerUnit = Money(item.OptionsTotalPerUnit),
                 UnitTotal = Money(item.UnitTotal),
-                LineTotal = Money(item.LineTotal)
+                LineTotal = Money(item.LineTotal),
+                CategoryKitchenPriority = item.CategoryKitchenPriority
             };
             if (item.ImageUrl is not null)
             {

@@ -85,6 +85,13 @@ public sealed class CategoryService(
             return InvalidName();
         }
 
+        if (request?.KitchenPriority is < 0)
+        {
+            return InvalidKitchenPriority();
+        }
+
+        var kitchenPriority = request?.KitchenPriority ?? 0;
+
         var code = CreateCode(name);
         if (code.Length is < 1 or > 50)
         {
@@ -115,7 +122,8 @@ public sealed class CategoryService(
                 CategoryId = Guid.NewGuid(),
                 CategoryCode = code,
                 CategoryName = name,
-                IsActive = true
+                IsActive = true,
+                KitchenPriority = kitchenPriority
             };
 
             categories.Create(category);
@@ -147,6 +155,11 @@ public sealed class CategoryService(
             return InvalidName();
         }
 
+        if (request?.KitchenPriority is < 0)
+        {
+            return InvalidKitchenPriority();
+        }
+
         return await WriteAsync(async () =>
         {
             var category = await categories.GetByIdAsync(
@@ -167,6 +180,10 @@ public sealed class CategoryService(
             }
 
             category.CategoryName = name;
+            if (request?.KitchenPriority.HasValue == true)
+            {
+                category.KitchenPriority = request.KitchenPriority.Value;
+            }
 
             return new ResponseDTO(
                 "Cập nhật danh mục thành công.",
@@ -389,6 +406,13 @@ public sealed class CategoryService(
             400);
     }
 
+    private static ResponseDTO InvalidKitchenPriority()
+    {
+        return new ResponseDTO(
+            "Độ ưu tiên bếp của danh mục không được là số âm.",
+            400);
+    }
+
     private static ResponseDTO NotFound()
     {
         return new ResponseDTO("Không tìm thấy danh mục.", 404);
@@ -406,7 +430,8 @@ public sealed class CategoryService(
             CategoryId = category.CategoryId,
             CategoryCode = category.CategoryCode,
             CategoryName = category.CategoryName,
-            IsActive = category.IsActive
+            IsActive = category.IsActive,
+            KitchenPriority = category.KitchenPriority
         };
     }
 }

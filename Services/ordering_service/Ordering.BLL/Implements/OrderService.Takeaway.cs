@@ -252,7 +252,14 @@ public sealed partial class OrderService
             {
                 var snapshot = quote.Items.First(value => value.ItemId == item.ItemRef);
                 item.Status = "Pending";
-                Enqueue(item, stations[item.ItemRef], actor.UserId, now, "Pending", 50, snapshot.PreparationTimeMinutes);
+                Enqueue(
+                    item,
+                    stations[item.ItemRef],
+                    actor.UserId,
+                    now,
+                    "Pending",
+                    Math.Max(0, snapshot.CategoryKitchenPriority),
+                    snapshot.PreparationTimeMinutes);
             }
 
             found.Status = "Accepted";

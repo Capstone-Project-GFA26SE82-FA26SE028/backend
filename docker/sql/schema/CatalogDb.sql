@@ -8,6 +8,7 @@ CREATE TABLE dbo.[Category]
     [CategoryCode] varchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [CategoryName] nvarchar(255) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL,
     [IsActive] bit NOT NULL,
+    [KitchenPriority] int NOT NULL CONSTRAINT [DF_Category_KitchenPriority] DEFAULT (0) CONSTRAINT [CK_Category_KitchenPriority] CHECK ([KitchenPriority] >= 0),
     [RestaurantId] uniqueidentifier NULL,
     [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_Category_CreatedAt] DEFAULT (SYSUTCDATETIME())
 );

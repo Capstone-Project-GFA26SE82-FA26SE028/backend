@@ -24,10 +24,16 @@ public sealed class CategoryController(
     {
         return Execute(async () =>
         {
-            var reply = await client.CreateAsync(new CreateCategoryRequest
+            var request = new CreateCategoryRequest
             {
                 CategoryName = body.CategoryName ?? string.Empty
-            }, Options(cancellationToken));
+            };
+            if (body.KitchenPriority.HasValue)
+            {
+                request.KitchenPriority = body.KitchenPriority.Value;
+            }
+
+            var reply = await client.CreateAsync(request, Options(cancellationToken));
 
             if (reply.IsSuccess && reply.StatusCode == 201 && reply.Result is not null)
             {
@@ -106,11 +112,17 @@ public sealed class CategoryController(
     {
         return Execute(async () =>
         {
-            var reply = await client.UpdateAsync(new UpdateCategoryRequest
+            var request = new UpdateCategoryRequest
             {
                 CategoryId = id.ToString(),
                 CategoryName = body.CategoryName ?? string.Empty
-            }, Options(cancellationToken));
+            };
+            if (body.KitchenPriority.HasValue)
+            {
+                request.KitchenPriority = body.KitchenPriority.Value;
+            }
+
+            var reply = await client.UpdateAsync(request, Options(cancellationToken));
             if (reply.IsSuccess)
             {
                 await menuRealtimePublisher.PublishMenuUpdatedAsync(
@@ -186,7 +198,8 @@ public sealed class CategoryController(
             CategoryId = Guid.Parse(category.CategoryId),
             CategoryCode = category.CategoryCode,
             CategoryName = category.CategoryName,
-            IsActive = category.IsActive
+            IsActive = category.IsActive,
+            KitchenPriority = category.KitchenPriority
         };
     }
 }

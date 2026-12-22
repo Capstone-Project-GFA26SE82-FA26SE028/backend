@@ -54,6 +54,8 @@ public partial class CatalogDbContext : Shared.Persistence.RestaurantIsolation.R
             entity.Property(e => e.CategoryName)
                 .IsRequired()
                 .HasMaxLength(255);
+            entity.Property(e => e.KitchenPriority)
+                .HasDefaultValue(0);
         });
 
         modelBuilder.Entity<Item>(entity =>
