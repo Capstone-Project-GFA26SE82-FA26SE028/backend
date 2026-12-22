@@ -502,7 +502,7 @@ public sealed partial class OrderService(
     {
         if (string.Equals(channel, "Takeaway", StringComparison.OrdinalIgnoreCase))
         {
-            return ("Pending", 50);
+            return ("Pending", 0);
         }
 
         var lower = name.ToLowerInvariant();
@@ -510,37 +510,10 @@ public sealed partial class OrderService(
             || lower.Contains("tráng miệng") || lower.Contains("trang mieng") || lower.Contains("pudding")
             || lower.Contains("trái cây") || lower.Contains("trai cay") || lower.Contains("bánh ngọt"))
         {
-            return ("Hold", 20);
+            return ("Hold", 0);
         }
 
-        if (lower.Contains("khai vị") || lower.Contains("khai vi") || lower.Contains("salad")
-            || lower.Contains("gỏi") || lower.Contains("goi") || lower.Contains("súp") || lower.Contains("soup")
-            || lower.Contains("khoai tây") || lower.Contains("chả giò") || lower.Contains("cha gio"))
-        {
-            return ("Pending", 100);
-        }
-
-        if (lower.Contains("trà") || lower.Contains("tra") || lower.Contains("cà phê") || lower.Contains("ca phe")
-            || lower.Contains("nước") || lower.Contains("nuoc") || lower.Contains("sinh tố")
-            || lower.Contains("soda") || lower.Contains("bia") || lower.Contains("juice"))
-        {
-            return ("Pending", 90);
-        }
-
-        if (lower.Contains("nướng") || lower.Contains("nuong") || lower.Contains("hầm") || lower.Contains("ham")
-            || lower.Contains("tiềm") || lower.Contains("tiem") || lower.Contains("lẩu") || lower.Contains("lau")
-            || lower.Contains("quay") || lower.Contains("ninh") || lower.Contains("nguyên con"))
-        {
-            return ("Pending", 70);
-        }
-
-        if (lower.Contains("xào") || lower.Contains("xao") || lower.Contains("chiên") || lower.Contains("chien")
-            || lower.Contains("lúc lắc") || lower.Contains("áp chảo") || lower.Contains("mì") || lower.Contains("mi"))
-        {
-            return ("Pending", 50);
-        }
-
-        return ("Pending", 40);
+        return ("Pending", 0);
     }
 
     private static void CheckOrder(Order? order, OrderingActor actor)

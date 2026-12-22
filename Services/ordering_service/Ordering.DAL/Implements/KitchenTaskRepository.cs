@@ -122,8 +122,8 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
                 .ThenInclude(i => i.OrderItemOptions)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.Order)
-            .OrderByDescending(t => t.Priority)
-            .ThenBy(t => t.QueuedAt)
+            .OrderBy(t => t.QueuedAt)
+            .ThenBy(t => t.KitchenTaskId)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
@@ -221,8 +221,8 @@ public sealed class KitchenTaskRepository(OrderingDbContext db) : IKitchenTaskRe
                 .ThenInclude(i => i.Order)
             .Include(t => t.OrderItem)
                 .ThenInclude(i => i.OrderItemOptions)
-            .OrderByDescending(t => t.Priority)
-            .ThenBy(t => t.QueuedAt)
+            .OrderBy(t => t.QueuedAt)
+            .ThenBy(t => t.KitchenTaskId)
             .ToListAsync(ct);
     }
 
