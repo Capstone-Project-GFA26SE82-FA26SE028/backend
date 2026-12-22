@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param([switch]$KeepEnvironment, [switch]$SkipJointBills, [string]$OutputDirectory = 'TestResults/DemoSeed', [string]$ReuseProject = '')
 $ErrorActionPreference = 'Stop'
@@ -83,6 +83,8 @@ try {
         CLOUDINARY_API_KEY = 'isolated-no-upload'
         CLOUDINARY_API_SECRET = 'isolated-no-upload'
         GATEWAY_HTTP_PORT = '0'
+        RABBITMQ_PORT = '0'
+        RABBITMQ_MANAGEMENT_PORT = '0'
         PAYOS_RETURN_URL = 'https://dinelink.online/payment/success'
         PAYOS_CANCEL_URL = 'https://dinelink.online/payment/cancel'
         PAYOS_WEBHOOK_BASE_URL = 'https://api.dinelink.online'
@@ -97,7 +99,7 @@ try {
     [IO.File]::WriteAllText($override, $yaml, $utf8NoBom)
     $compose = @('compose', '--parallel', '2', '--project-name', $project, '--env-file', $envFile, '-f', (Join-Path $root 'compose.yaml'), '-f', $override)
     Invoke-Compose (@('build', 'db-init') + $services) 'build.log'
-    Invoke-Compose @('up', '-d', '--no-deps', '--wait', 'sqlserver') 'sql-start.log'
+    Invoke-Compose @('up', '-d', '--no-deps', '--wait', 'sqlserver', 'rabbitmq') 'sql-start.log'
     Invoke-Compose @('run', '--rm', '--no-deps', 'db-init') 'init.log'
     Invoke-Compose @('run', '--rm', '--no-deps', 'db-init') 'repeat-init.log'
     } else {

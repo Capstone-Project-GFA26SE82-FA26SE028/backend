@@ -100,6 +100,7 @@ public sealed class CatalogOrderClient(OrderValidationGrpc.OrderValidationGrpcCl
                 RecipeVersionId = Guid.Parse(item.RecipeVersionId),
                 KitchenStationId = item.HasKitchenStationId ? Guid.Parse(item.KitchenStationId) : null,
                 PreparationTimeMinutes = item.HasPreparationTimeMinutes ? item.PreparationTimeMinutes : null,
+                CategoryKitchenPriority = item.CategoryKitchenPriority,
                 Quantity = item.Quantity,
                 UnitPrice = decimal.Parse(item.UnitPriceSnapshot, CultureInfo.InvariantCulture),
                 Options = item.Options.Select(option => new QuotedOptionDTO

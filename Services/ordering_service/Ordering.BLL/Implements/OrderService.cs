@@ -221,7 +221,10 @@ public sealed partial class OrderService(
                 order.OrderItems.Add(item);
                 if (!actor.IsGuest)
                 {
-                    var (initialStatus, priority) = DetermineCourseAndPriority(item.NameSnapshot, order.Channel);
+                    var (initialStatus, priority) = DetermineCourseAndPriority(
+                        item.NameSnapshot,
+                        order.Channel,
+                        snapshot.CategoryKitchenPriority);
                     item.Status = initialStatus;
                     var estimatedMinutes = snapshot.PreparationTimeMinutes.HasValue && snapshot.PreparationTimeMinutes.Value > 0
                         ? snapshot.PreparationTimeMinutes.Value
@@ -343,10 +346,12 @@ public sealed partial class OrderService(
 
             var stations = new Dictionary<Guid, Guid>();
             var prepTimes = new Dictionary<Guid, int?>();
+            var priorities = new Dictionary<Guid, int>();
             foreach (var snapshot in quote.Items)
             {
                 stations[snapshot.ItemId] = await Station(snapshot.KitchenStationId, ct);
                 prepTimes[snapshot.ItemId] = snapshot.PreparationTimeMinutes;
+                priorities[snapshot.ItemId] = snapshot.CategoryKitchenPriority;
             }
 
             await access.RequireAsync(sessionId, null, string.Empty, ct);
@@ -357,7 +362,10 @@ public sealed partial class OrderService(
             found.ConfirmedByRef = actor.UserId;
             foreach (var item in found.OrderItems.Where(item => item.Quantity > item.CancelledQuantity))
             {
-                var (initialStatus, priority) = DetermineCourseAndPriority(item.NameSnapshot, found.Channel);
+                var (initialStatus, priority) = DetermineCourseAndPriority(
+                    item.NameSnapshot,
+                    found.Channel,
+                    priorities.GetValueOrDefault(item.ItemRef));
                 item.Status = initialStatus;
                 var estimatedMinutes = prepTimes.TryGetValue(item.ItemRef, out var pt) && pt.HasValue && pt.Value > 0
                     ? pt.Value
@@ -498,11 +506,12 @@ public sealed partial class OrderService(
         });
     }
 
-    private static (string Status, int Priority) DetermineCourseAndPriority(string name, string? channel)
+    private static (string Status, int Priority) DetermineCourseAndPriority(string name, string? channel, int categoryPriority)
     {
+        var priority = Math.Max(0, categoryPriority);
         if (string.Equals(channel, "Takeaway", StringComparison.OrdinalIgnoreCase))
         {
-            return ("Pending", 0);
+            return ("Pending", priority);
         }
 
         var lower = name.ToLowerInvariant();
@@ -510,10 +519,10 @@ public sealed partial class OrderService(
             || lower.Contains("tráng miệng") || lower.Contains("trang mieng") || lower.Contains("pudding")
             || lower.Contains("trái cây") || lower.Contains("trai cay") || lower.Contains("bánh ngọt"))
         {
-            return ("Hold", 0);
+            return ("Hold", priority);
         }
 
-        return ("Pending", 0);
+        return ("Pending", priority);
     }
 
     private static void CheckOrder(Order? order, OrderingActor actor)

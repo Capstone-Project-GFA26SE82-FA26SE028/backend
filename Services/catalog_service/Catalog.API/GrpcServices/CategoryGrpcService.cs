@@ -17,7 +17,8 @@ public sealed class CategoryGrpcService(
         var response = await service.Create(
             new CreateCategoryDTO
             {
-                CategoryName = request.CategoryName
+                CategoryName = request.CategoryName,
+                KitchenPriority = request.HasKitchenPriority ? request.KitchenPriority : null
             },
             context.CancellationToken);
 
@@ -75,7 +76,8 @@ public sealed class CategoryGrpcService(
             ParseId(request.CategoryId),
             new UpdateCategoryDTO
             {
-                CategoryName = request.CategoryName
+                CategoryName = request.CategoryName,
+                KitchenPriority = request.HasKitchenPriority ? request.KitchenPriority : null
             },
             context.CancellationToken);
 
@@ -140,7 +142,8 @@ public sealed class CategoryGrpcService(
             CategoryId = category.CategoryId.ToString(),
             CategoryCode = category.CategoryCode,
             CategoryName = category.CategoryName,
-            IsActive = category.IsActive
+            IsActive = category.IsActive,
+            KitchenPriority = category.KitchenPriority
         };
     }
 }

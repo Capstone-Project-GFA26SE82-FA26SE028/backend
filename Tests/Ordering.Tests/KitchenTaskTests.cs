@@ -114,9 +114,9 @@ public sealed class KitchenTaskTests
         // Active only (default: Pending + Cooking)
         var activePage = await fixture.Service.GetAll(1, 10, station1, "active", null, null, default);
         Assert.Equal(2, activePage.TotalCount);
-        // Pure FIFO: task1 was queued earlier so it comes before task2 regardless of priority
-        Assert.Equal(task1.KitchenTaskId, activePage.Items[0].KitchenTaskId);
-        Assert.Equal(task2.KitchenTaskId, activePage.Items[1].KitchenTaskId);
+        // Priority 20 (higher category priority) should come before priority 10; ties break by FIFO
+        Assert.Equal(task2.KitchenTaskId, activePage.Items[0].KitchenTaskId);
+        Assert.Equal(task1.KitchenTaskId, activePage.Items[1].KitchenTaskId);
 
         // Ready only
         var readyPage = await fixture.Service.GetAll(1, 10, station1, "Ready", null, null, default);
@@ -232,29 +232,33 @@ public sealed class KitchenTaskTests
     }
 
     [Fact]
-    public async Task GetBatchesPrioritizesLateBatchesOldestFirstThenLargestQuantity()
+    public async Task GetBatchesPrioritizesLateBatchesOldestFirstThenCategoryPriorityThenLargestQuantity()
     {
         using var fixture = new Fixture();
         var oldestLateItem = Guid.NewGuid();
         var newerLateItem = Guid.NewGuid();
-        var largeEarlierItem = Guid.NewGuid();
-        var largeNewerItem = Guid.NewGuid();
-        var smallFreshItem = Guid.NewGuid();
+        var highPrioritySmallItem = Guid.NewGuid();
+        var lowPriorityLargeEarlierItem = Guid.NewGuid();
+        var lowPriorityLargeNewerItem = Guid.NewGuid();
+        var lowPrioritySmallItem = Guid.NewGuid();
 
-        var (_, station) = await fixture.SeedTaskCustomAsync("Pending", 0, null, oldestLateItem, "Món trễ 18p", null, 1);
+        var (_, station) = await fixture.SeedTaskCustomAsync("Pending", 20, null, oldestLateItem, "Món trễ 18p", null, 1);
 
         fixture.Clock.Advance(TimeSpan.FromMinutes(6));
-        await fixture.SeedTaskCustomAsync("Pending", 0, station, newerLateItem, "Món trễ 12p", null, 5);
+        await fixture.SeedTaskCustomAsync("Pending", 100, station, newerLateItem, "Món trễ 12p", null, 5);
 
         fixture.Clock.Advance(TimeSpan.FromMinutes(4));
-        await fixture.SeedTaskCustomAsync("Pending", 0, station, smallFreshItem, "Món ít phần chờ 8p", null, 3);
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPrioritySmallItem, "Món chính ít phần chờ 8p", null, 3);
 
         fixture.Clock.Advance(TimeSpan.FromMinutes(3));
-        await fixture.SeedTaskCustomAsync("Pending", 0, station, largeEarlierItem, "Món nhiều phần chờ 5p", null, 6);
-        await fixture.SeedTaskCustomAsync("Pending", 0, station, largeEarlierItem, "Món nhiều phần chờ 5p", null, 4);
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPriorityLargeEarlierItem, "Món chính nhiều phần chờ 5p", null, 6);
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPriorityLargeEarlierItem, "Món chính nhiều phần chờ 5p", null, 4);
 
-        fixture.Clock.Advance(TimeSpan.FromMinutes(3));
-        await fixture.SeedTaskCustomAsync("Pending", 0, station, largeNewerItem, "Món nhiều phần chờ 2p", null, 10);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        await fixture.SeedTaskCustomAsync("Pending", 50, station, lowPriorityLargeNewerItem, "Món chính nhiều phần chờ 3p", null, 10);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.SeedTaskCustomAsync("Pending", 100, station, highPrioritySmallItem, "Khai vị ưu tiên cao chờ 2p", null, 2);
 
         fixture.Clock.Advance(TimeSpan.FromMinutes(2));
 
@@ -265,9 +269,10 @@ public sealed class KitchenTaskTests
             {
                 oldestLateItem,
                 newerLateItem,
-                largeEarlierItem,
-                largeNewerItem,
-                smallFreshItem
+                highPrioritySmallItem,
+                lowPriorityLargeEarlierItem,
+                lowPriorityLargeNewerItem,
+                lowPrioritySmallItem
             },
             batches.Select(b => b.ItemId).ToArray());
     }

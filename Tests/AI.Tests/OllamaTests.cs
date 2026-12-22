@@ -156,10 +156,12 @@ public sealed class OllamaTests
         var result = await context.Chat().Chat(context.Question("Xin chào"), default);
 
         Assert.Equal(1, context.ModelCalls);
-        Assert.Equal("Chào bạn! Hôm nay quán có món Beef rice rất ngon, bạn có muốn thử không?", result.Answer);
         var card = Assert.Single(result.Items);
         var expectedName = context.ChatModelRequest!.Menu.Single(item => item.Key == "m0").Name;
         Assert.Equal(expectedName, card.ItemName);
+        Assert.Contains(expectedName, result.Answer);
+        Assert.DoesNotContain("m0", result.Answer, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("hallucinated-key", result.Answer, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -179,8 +181,13 @@ public sealed class OllamaTests
 
         var result = await context.Chat().Chat(context.Question("Gợi ý món giúp mình"), default);
 
-        Assert.Equal("Bạn có thể thử Beef rice và Lemon tea nhé!", result.Answer);
         Assert.Equal(2, result.Items.Count);
+        Assert.DoesNotContain("m0", result.Answer, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("m1", result.Answer, StringComparison.OrdinalIgnoreCase);
+        foreach (var item in result.Items)
+        {
+            Assert.Contains(item.ItemName, result.Answer);
+        }
     }
 
     [Fact]

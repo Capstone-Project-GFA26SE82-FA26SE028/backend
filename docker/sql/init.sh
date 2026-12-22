@@ -59,6 +59,9 @@ echo "Applying CatalogDb upgrade: CatalogCreatedAt.sql"
 echo "Applying CatalogDb upgrade: CatalogUnusedReturn.sql"
 "${sqlcmd[@]}" -d CatalogDb -i /init/upgrades/CatalogUnusedReturn.sql
 
+echo "Applying CatalogDb upgrade: CatalogCategoryKitchenPriority.sql"
+"${sqlcmd[@]}" -d CatalogDb -i /init/upgrades/CatalogCategoryKitchenPriority.sql
+
 echo "Applying CustomerDb upgrade: CustomerCreatedAt.sql"
 "${sqlcmd[@]}" -d CustomerDb -i /init/upgrades/CustomerCreatedAt.sql
 
