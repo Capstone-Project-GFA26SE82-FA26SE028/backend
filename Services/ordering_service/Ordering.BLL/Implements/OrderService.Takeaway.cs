@@ -263,9 +263,12 @@ public sealed partial class OrderService
         return MapTakeaway(order, actor);
     }
 
-    public Task<OrderDTO> CancelTakeaway(Guid restaurantId, Guid id, string version, CancellationToken ct)
+    public Task<OrderDTO> CancelTakeaway(Guid restaurantId, Guid id, string version, CancellationToken ct, string? reason = null)
     {
-        return CancelOnline(restaurantId, id, version, false, "Khách hàng hủy đơn trước khi được chấp nhận", ct);
+        var resolvedReason = string.IsNullOrWhiteSpace(reason)
+            ? "Khách hàng hủy đơn trước khi được chấp nhận"
+            : reason.Trim();
+        return CancelOnline(restaurantId, id, version, false, resolvedReason, ct);
     }
 
     public Task<OrderDTO> RejectTakeaway(Guid restaurantId, Guid id, string version, string reason, CancellationToken ct)

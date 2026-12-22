@@ -22,7 +22,7 @@ public interface IOrderService
 
     Task<OrderDTO> CollectTakeaway(Guid restaurantId, Guid id, string version, string pickupCode, bool handoverConfirmed, CancellationToken ct);
 
-    Task<OrderDTO> CancelTakeaway(Guid restaurantId, Guid id, string version, CancellationToken ct);
+    Task<OrderDTO> CancelTakeaway(Guid restaurantId, Guid id, string version, CancellationToken ct, string? reason = null);
 
     Task<OrderDTO> AcceptTakeaway(Guid restaurantId, Guid id, string version, CancellationToken ct);
 

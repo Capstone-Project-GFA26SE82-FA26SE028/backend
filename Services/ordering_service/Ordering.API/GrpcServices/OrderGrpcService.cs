@@ -263,7 +263,7 @@ public sealed class OrderGrpcService(IOrderService service, RestaurantDataScope 
     public override async Task<OrderInfo> CancelTakeaway(TakeawayIdRequest request, ServerCallContext context)
     {
         return OrderingMapping.Map(await service.CancelTakeaway(Guid.Parse(request.RestaurantId),
-            Guid.Parse(request.OrderId), request.Version, context.CancellationToken));
+            Guid.Parse(request.OrderId), request.Version, context.CancellationToken, request.Reason));
     }
 
     public override async Task<OrderInfo> AcceptTakeaway(TakeawayIdRequest request, ServerCallContext context)

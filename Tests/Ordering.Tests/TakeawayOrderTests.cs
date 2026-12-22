@@ -340,6 +340,26 @@ public sealed class TakeawayOrderTests
         Assert.Single(updated.Items);
     }
 
+    [Fact]
+    public async Task CustomerCanCancelPaidOrderBeforeAcceptanceWithCustomReason()
+    {
+        using var app = new OrderingFlowTests.Fixture();
+        app.PaymentState = "Paid";
+        var order = (await app.Orders.CreateTakeaway(app.Restaurant, "cancel-paid-reason", await Cart(app), default)).Order;
+        Assert.Equal("PendingConfirmation", order.Status);
+
+        var cancelled = await app.Orders.CancelTakeaway(
+            app.Restaurant,
+            order.OrderId,
+            order.Version,
+            default,
+            "Lỡ thanh toán nhầm");
+
+        Assert.Equal("Cancelled", cancelled.Status);
+        Assert.Equal("RefundPending", cancelled.PaymentStatus);
+        Assert.Equal("Lỡ thanh toán nhầm", cancelled.CancellationReason);
+    }
+
     private static async Task Error(int status, Func<Task> action)
     {
         Assert.Equal(status, (await Assert.ThrowsAsync<OrderingException>(action)).StatusCode);

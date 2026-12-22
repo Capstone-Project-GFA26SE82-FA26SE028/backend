@@ -169,7 +169,7 @@ public sealed class PopularItemsScopeTests
             throw new NotImplementedException();
         }
 
-        public Task<OrderDTO> CancelTakeaway(Guid restaurantId, Guid id, string version, CancellationToken ct)
+        public Task<OrderDTO> CancelTakeaway(Guid restaurantId, Guid id, string version, CancellationToken ct, string? reason = null)
         {
             throw new NotImplementedException();
         }
