@@ -339,6 +339,10 @@ public sealed class OrderingFlowTests
         app.Routes[appetizer] = app.Station;
         app.Routes[slowCook] = app.Station;
 
+        app.Priorities[dessert] = 20;
+        app.Priorities[appetizer] = 100;
+        app.Priorities[slowCook] = 70;
+
         app.Staff = true;
 
         // 1. DineIn Order
@@ -358,22 +362,23 @@ public sealed class OrderingFlowTests
         var appTask = tasks.Single(t => t.OrderItem.ItemRef == appetizer);
         var slowTask = tasks.Single(t => t.OrderItem.ItemRef == slowCook);
 
-        // DineIn: Dessert is placed on Hold (uniform FIFO Priority 0)
+        // DineIn: Dessert is placed on Hold with Category KitchenPriority (20)
         Assert.Equal("Hold", dessertTask.Status);
-        Assert.Equal(0, dessertTask.Priority);
+        Assert.Equal(20, dessertTask.Priority);
 
-        // Appetizer: Pending, Priority 0
+        // Appetizer: Pending, Category KitchenPriority (100)
         Assert.Equal("Pending", appTask.Status);
-        Assert.Equal(0, appTask.Priority);
+        Assert.Equal(100, appTask.Priority);
 
-        // Slow-cook: Pending, Priority 0
+        // Slow-cook: Pending, Category KitchenPriority (70)
         Assert.Equal("Pending", slowTask.Status);
-        Assert.Equal(0, slowTask.Priority);
+        Assert.Equal(70, slowTask.Priority);
 
         // 2. Takeaway Order
         var takeawayDessert = Guid.NewGuid();
         app.Names[takeawayDessert] = "Chè đậu đỏ";
         app.Routes[takeawayDessert] = app.Station;
+        app.Priorities[takeawayDessert] = 50;
 
         var takeawayOrder = await app.Orders.Create(app.Session, "takeaway-seq", new CreateOrderDTO
         {
@@ -387,9 +392,9 @@ public sealed class OrderingFlowTests
         var takeawayTask = await app.Db.KitchenTasks.Include(t => t.OrderItem)
             .SingleAsync(t => t.OrderItem.ItemRef == takeawayDessert);
 
-        // Takeaway: No course delay/Hold, immediate cooking queue with FIFO Priority 0
+        // Takeaway: No course delay/Hold, immediate cooking queue with Category KitchenPriority (50)
         Assert.Equal("Pending", takeawayTask.Status);
-        Assert.Equal(0, takeawayTask.Priority);
+        Assert.Equal(50, takeawayTask.Priority);
     }
 
     internal sealed class Fixture : IOrderingAccess, ICatalogOrderClient, ITakeawayAccess, ITakeawayPaymentClient, IImageStorage, IDisposable
@@ -410,6 +415,7 @@ public sealed class OrderingFlowTests
         public Guid? ItemStation { get; set; }
         public Dictionary<Guid, Guid> Routes { get; } = new();
         public Dictionary<Guid, string> Names { get; } = new();
+        public Dictionary<Guid, int> Priorities { get; } = new();
         public bool Staff { get; set; }
         public bool Closed { get; set; }
         public bool Valid { get; set; } = true;
@@ -579,6 +585,7 @@ public sealed class OrderingFlowTests
                     KitchenStationId = Routes.TryGetValue(item.ItemId, out var route) ? route : ItemStation,
                     Name = Names.TryGetValue(item.ItemId, out var name) ? name : "Pho",
                     RecipeVersionId = Recipe,
+                    CategoryKitchenPriority = Priorities.TryGetValue(item.ItemId, out var priority) ? priority : 0,
                     Quantity = item.Quantity,
                     UnitPrice = Price,
                     Options = item.Options.Select(option => new QuotedOptionDTO

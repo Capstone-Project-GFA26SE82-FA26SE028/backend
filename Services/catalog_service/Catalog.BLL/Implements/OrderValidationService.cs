@@ -197,6 +197,7 @@ public sealed class OrderValidationService(
             RecipeVersionId = recipeVersions[0].RecipeVersionId,
             KitchenStationId = item.KitchenStationRef,
             PreparationTimeMinutes = item.PreparationTimeMinutes,
+            CategoryKitchenPriority = item.Category.KitchenPriority,
             Quantity = selection.Quantity,
             UnitPriceSnapshot = price.Amount,
             OptionsTotalPerUnit = optionsTotal,

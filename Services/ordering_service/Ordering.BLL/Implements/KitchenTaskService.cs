@@ -276,11 +276,13 @@ public sealed class KitchenTaskService(
                 var first = orderedTasks[0];
                 var earliestQueuedAt = OrderingRules.Utc(first.QueuedAt).UtcDateTime;
                 var hasLateTask = earliestQueuedAt <= lateCutoff;
+                var maxPriority = orderedTasks.Max(t => t.Priority);
 
                 return new
                 {
                     HasLateTask = hasLateTask,
                     EarliestQueuedAt = earliestQueuedAt,
+                    MaxPriority = maxPriority,
                     Batch = new KitchenBatchGroupDTO
                     {
                         ItemId = g.Key.ItemRef,
@@ -305,6 +307,7 @@ public sealed class KitchenTaskService(
             })
             .OrderByDescending(x => x.HasLateTask)
             .ThenBy(x => x.HasLateTask ? x.EarliestQueuedAt : DateTime.MaxValue)
+            .ThenByDescending(x => x.MaxPriority)
             .ThenByDescending(x => x.Batch.TotalQuantity)
             .ThenBy(x => x.EarliestQueuedAt)
             .Select(x => x.Batch)

@@ -92,6 +92,8 @@ public sealed class GrpcFlowTests
         builder.Services.AddSingleton<ICatalogMenuClient>(data);
         builder.Services.AddSingleton<ICartClient>(data);
         builder.Services.AddSingleton<IAssistantModelClient>(data);
+        builder.Services.AddSingleton<IRestaurantChatClient, NullRestaurantChatClient>();
+        builder.Services.AddSingleton<IPopularMenuClient, NullPopularMenuClient>();
         customize?.Invoke(builder.Services);
         var host = builder.Build();
         host.MapGrpcService<ChatGrpcService>();
@@ -175,6 +177,27 @@ public sealed class GrpcFlowTests
         public Task<bool> IsReadyAsync(CancellationToken ct)
         {
             return Task.FromResult(true);
+        }
+    }
+
+    private sealed class NullRestaurantChatClient : IRestaurantChatClient
+    {
+        public Task<RestaurantChatProfile?> ReadAsync(Guid restaurantId, CancellationToken ct)
+        {
+            return Task.FromResult<RestaurantChatProfile?>(null);
+        }
+    }
+
+    private sealed class NullPopularMenuClient : IPopularMenuClient
+    {
+        public Task<PopularMenuContextDTO> GetMenuInsightsAsync(
+            GuestContext guest,
+            VerifiedGuest verifiedGuest,
+            int limit,
+            int days,
+            CancellationToken ct)
+        {
+            return Task.FromResult(new PopularMenuContextDTO([], [], false, null));
         }
     }
 }

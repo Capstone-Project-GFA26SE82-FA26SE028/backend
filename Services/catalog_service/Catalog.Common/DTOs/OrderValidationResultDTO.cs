@@ -24,6 +24,7 @@ public sealed class ValidatedOrderItemDTO
     public decimal UnitTotal { get; set; }
     public decimal LineTotal { get; set; }
     public int? PreparationTimeMinutes { get; set; } = 10;
+    public int CategoryKitchenPriority { get; set; }
     public List<ValidatedOrderOptionDTO> Options { get; set; } = [];
 }
 

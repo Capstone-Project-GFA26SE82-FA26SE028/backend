@@ -63,6 +63,52 @@ public sealed class CategoryFlowTests
             (await application.Client.GetAsync($"/api/categories/{id}")).StatusCode);
     }
 
+    [Fact]
+    public async Task KitchenPriorityCanBeCreatedUpdatedAndValidatedThroughGateway()
+    {
+        using var application = await TestApplication.Create();
+        var createResponse = await application.Client.PostAsJsonAsync("/api/categories", new
+        {
+            categoryName = "Khai vị",
+            kitchenPriority = 100
+        });
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = (await createResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("result");
+        var id = created.GetProperty("categoryId").GetGuid();
+        Assert.Equal(100, created.GetProperty("kitchenPriority").GetInt32());
+
+        var updateResponse = await application.Client.PutAsJsonAsync($"/api/categories/{id}", new
+        {
+            categoryName = "Khai vị đặc biệt",
+            kitchenPriority = 120
+        });
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        var updated = (await updateResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("result");
+        Assert.Equal(120, updated.GetProperty("kitchenPriority").GetInt32());
+
+        var preserveResponse = await application.Client.PutAsJsonAsync($"/api/categories/{id}", new
+        {
+            categoryName = "Khai vị giữ ưu tiên"
+        });
+        Assert.Equal(HttpStatusCode.OK, preserveResponse.StatusCode);
+        var preserved = (await preserveResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("result");
+        Assert.Equal(120, preserved.GetProperty("kitchenPriority").GetInt32());
+
+        var negativeCreate = await application.Client.PostAsJsonAsync("/api/categories", new
+        {
+            categoryName = "Danh mục âm",
+            kitchenPriority = -1
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, negativeCreate.StatusCode);
+
+        var negativeUpdate = await application.Client.PutAsJsonAsync($"/api/categories/{id}", new
+        {
+            categoryName = "Khai vị giữ ưu tiên",
+            kitchenPriority = -5
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, negativeUpdate.StatusCode);
+    }
+
     [Theory]
     [InlineData("Món chay", "mon-chay")]
     [InlineData("ĐỒ UỐNG", "do-uong")]

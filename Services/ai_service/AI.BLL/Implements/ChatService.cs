@@ -401,7 +401,7 @@ public sealed class ChatService(
         var modelRequest = NaturalModelRequest(request, state, keyed, activeReferences, source.Items, insights, wantsAlternative) with
         {
             RestaurantContext = restaurantContext,
-            MealPeriod = restaurantContext.LocalNow is { } local ? ResolveMealPeriod(local) : null
+            MealPeriod = ResolveMealPeriod(restaurantContext.LocalNow ?? clock.GetUtcNow().ToOffset(TimeSpan.FromHours(7)))
         };
         var plan = await model.ChatAsync(modelRequest, ct);
         AssistantRules.RequireSameGuest(guest, await guests.VerifyAsync(request.Guest, ct));

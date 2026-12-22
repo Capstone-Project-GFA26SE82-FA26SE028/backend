@@ -42,7 +42,8 @@ public sealed class CategoryRepository(
                 CategoryId = category.CategoryId,
                 CategoryCode = category.CategoryCode,
                 CategoryName = category.CategoryName,
-                IsActive = category.IsActive
+                IsActive = category.IsActive,
+                KitchenPriority = category.KitchenPriority
             })
             .ToListAsync(cancellationToken);
 
